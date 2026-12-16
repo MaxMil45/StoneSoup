@@ -10,6 +10,8 @@ from tempfile import NamedTemporaryFile
 from time import monotonic
 import re
 import struct
+import secrets
+from itertools import count
 from threading import Lock
 from collections import deque
 from datetime import datetime, timedelta, timezone
@@ -92,7 +94,7 @@ def radar_residual(observed, predicted):
 
 
 def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
-               tracks=25, ids=None):
+               tracks=25, ids=None, live=False):
     radar = scenario == "radar"
     if not radar and scenario != "linear":
         raise ValueError("Unknown scenario")
@@ -118,7 +120,7 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
     ids = range(1, tracks + 1) if ids is None else ids
     streams = {k: rng if tracks == 25 else np.random.default_rng([seed, k]) for k in ids}
     side = int(np.ceil(np.sqrt(tracks)))
-    for k in ids:
+    for k in (() if live else ids):
         rng = streams[k]
         x, y = divmod((k+11) % 25, 5)
         p = np.array([(x-2)*815., (y-2)*815., rng.uniform(230, 880)])
@@ -138,19 +140,17 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
         sigma_states = states.copy()
         sigma_predict = UnscentedKalmanPredictor(motion)
         sigma_update = UnscentedKalmanUpdater(sensor)
-    for tick in range(TICKS):
+    births, turns = {}, {}
+    serial = count(1)
+    for tick in (count() if live else range(TICKS)):
         t = tick/20
         stamp = start + timedelta(seconds=t)
         scores, sigma_scores = {}, {}
-        for k, a in truth.items():
+
+        # Measure and filter one track. The loop interleaves this with each
+        # track's truth step so its RNG draw order matches the original demo.
+        def observe(k, a):
             rng = streams[k]
-            if tick and radar:
-                noise = process @ rng.standard_normal((6, 1))
-                a[:] = motion.function(State(a), time_interval=step, noise=noise).ravel()
-            elif tick:
-                a[::2] += a[1::2]*.05
-            if turn and k == 1 and tick == 300:
-                a[1], a[3] = -50., 85.
             if radar:
                 noise = rng.normal(size=(3, 1)) * np.sqrt(sensor.covar().diagonal()).reshape(3, 1)
                 z = sensor.function(State(a), noise=noise)
@@ -167,6 +167,51 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
                             if radar else z - np.asarray(expected.state_vector).ravel())
                 nis[k] = residual @ np.linalg.solve(expected.covar, residual)
                 estimates[k] = updater.update(SingleHypothesis(prior, obs, expected))
+
+        for k in list(truth):
+            a = truth[k]
+            rng = streams[k]
+            if tick and radar:
+                noise = process @ rng.standard_normal((6, 1))
+                a[:] = motion.function(State(a), time_interval=step, noise=noise).ravel()
+            elif tick:
+                a[::2] += a[1::2]*.05
+            if live:
+                if max(abs(a[0]), abs(a[2])) > 2500 or tick - births[k] >= 1200:
+                    for table in (truth, states, streams, births, turns):
+                        table.pop(k, None)
+                    if compare:
+                        del sigma_states[k]
+                elif turns.get(k) == tick:
+                    a[1], a[3] = -a[3], a[1]
+            elif turn and k == 1 and tick == 300:
+                a[1], a[3] = -50., 85.
+            if not live:
+                observe(k, a)
+
+        while live and len(truth) < tracks:
+            k = next(serial)
+            rng = streams[k] = np.random.default_rng([seed, k])
+            edge = rng.choice([-2500., 2500.])
+            a = np.array([edge, -np.sign(edge)*rng.uniform(90, 180),
+                          rng.uniform(-2000, 2000), rng.uniform(-55, 55),
+                          rng.uniform(230, 880), rng.uniform(-2, 2)])
+            if rng.integers(2):
+                a[:4] = a[[2, 3, 0, 1]]
+            truth[k] = a
+            births[k] = tick
+            if turn and rng.random() < .2:
+                turns[k] = tick + rng.integers(140, 401)
+            mean = a.copy()
+            if radar:
+                mean += rng.multivariate_normal(np.zeros(6), initial)
+            states[k] = GaussianState(mean, initial, timestamp=stamp)
+            if compare:
+                sigma_states[k] = states[k]
+
+        if live:
+            for k, a in truth.items():
+                observe(k, a)
         packet = stream.plot_tracks(states, scores, t)
         if compare:
             packet += ukf.plot_tracks(sigma_states, sigma_scores, t, filter_type=2)
@@ -267,7 +312,7 @@ def metadata(scenario):
             "noise_std": {"elevation_rad": .10, "bearing_rad": .15, "range_m": 8},
         }
     return {
-        "format_version": 1, "scenario": scenario, "seed": 42,
+        "mode": "loop", "format_version": 1, "scenario": scenario, "seed": 42,
         "rate_hz": 20, "tick_count": TICKS, "loop_seconds": TICKS / 20,
         "track_count": 25, "measurement_model": model,
         "initial_std": [400, 30, 400, 30, 150, 10] if scenario == "radar" else [105, 12, 95, 12, 65, 5], "filters": ["EKF", "UKF"],
@@ -275,10 +320,58 @@ def metadata(scenario):
     }
 
 
+class LiveFeed:
+    def __init__(self, scenario, tracks, seed):
+        self.info = metadata(scenario)
+        del self.info["tick_count"], self.info["loop_seconds"]
+        self.info.update(mode="live", seed=seed, track_count=tracks, tick=None,
+                         active_tracks=0, total_tracks_created=0, lag_ms=0)
+        self.source = simulation(StoneSoupWebGPUStream(), scenario=scenario, tracks=tracks,
+                                 seed=seed, compare=True, live=True)
+        self.clients = {}
+        self.latest = None
+
+    async def send(self, socket, compare):
+        queue = asyncio.Queue(maxsize=2)
+        self.clients[queue] = compare
+        try:
+            if self.latest:
+                await socket.send(self.latest[compare])
+            while socket.close_code is None:
+                try:
+                    packet = await asyncio.wait_for(queue.get(), timeout=1)
+                except TimeoutError:
+                    continue
+                await socket.send(packet)
+        finally:
+            del self.clients[queue]
+
+    async def run(self):
+        start = monotonic()
+        for tick in count():
+            deadline = start + (tick + 1)/20
+            paired = await asyncio.to_thread(next, self.source)
+            await asyncio.sleep(max(0, deadline - monotonic()))
+            tracks = HEADER.unpack_from(paired)[2]
+            size = HEADER.size + tracks * ROW.size
+            # Survivors retain insertion order and new IDs append monotonically.
+            newest = struct.unpack_from("<I", paired, size - ROW.size)[0]
+            self.info.update(tick=tick, active_tracks=tracks, total_tracks_created=newest,
+                             lag_ms=round(max(0, monotonic() - deadline)*1000, 2))
+            self.latest = paired[:size], paired
+            for queue, compare in self.clients.items():
+                if queue.full():
+                    queue.get_nowait()
+                queue.put_nowait(self.latest[compare])
+
+
 def frame_server(factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=()):
     async def client(socket):
         try:
-            frames = factory(socket.request.path.partition("?")[0] == "/compare")
+            compare = socket.request.path.partition("?")[0] == "/compare"
+            if isinstance(factory, LiveFeed):
+                return await factory.send(socket, compare)
+            frames = factory(compare)
             if asyncio.iscoroutine(frames):
                 frames = await frames
             await StoneSoupWebGPUStream().run(socket, frames)
@@ -318,6 +411,13 @@ async def serve_frames(factory, *, metadata, host="127.0.0.1", port=8765, allow_
 
 
 async def main(args):
+    if args.live:
+        seed = secrets.randbits(32) if args.seed is None else args.seed
+        feed = LiveFeed(args.scenario, args.tracks, seed)
+        print(f"Live {args.scenario}, seed {seed}", flush=True)
+        await asyncio.gather(feed.run(), serve_frames(
+            feed, metadata=feed.info, allow_origins=args.allow_origin))
+        return
     info = metadata(args.scenario)
     info["track_count"] = args.tracks
     demo = DemoCache(args.scenario)
@@ -360,8 +460,23 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--scenario", choices=("linear", "radar"), default="linear")
     parser.add_argument("--allow-origin", action="append", default=[], metavar="ORIGIN")
-    parser.add_argument("--tracks", type=int, default=25)
+    parser.add_argument("--tracks", type=int)
+    parser.add_argument("--live", action="store_true")
+    parser.add_argument("--seed", type=int)
     args = parser.parse_args()
+    if args.tracks is None:
+        # Live radar costs ~2 ms per track per tick for both filters, so 20 tracks
+        # keeps 20 Hz on a typical machine; everything else keeps 25.
+        args.tracks = 20 if args.live and args.scenario == "radar" else 25
+    if args.seed is not None and (not args.live or not 0 <= args.seed < 2**32):
+        parser.error("--seed requires --live and an unsigned 32-bit integer")
+    if args.live:
+        limit = 32 if args.scenario == "linear" else 20
+        if args.tracks > max(limit, 25):
+            parser.error(f"Live {args.scenario} supports at most {max(limit, 25)} tracks")
+        if args.tracks > limit:
+            print(f"Warning: above {limit} radar tracks may lag behind 20 Hz. "
+                  "Check /metadata lag_ms or lower --tracks.", flush=True)
     if not 1 <= args.tracks <= 1024:
         parser.error("--tracks must be between 1 and 1024")
     asyncio.run(main(args))

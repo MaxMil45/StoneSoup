@@ -1,6 +1,6 @@
 # One-command launcher: sets up dependencies on first run, then starts the
 # producer and the viewer and opens the browser. Ctrl+C stops both.
-param([ValidateSet("linear", "radar")][string]$Scenario = "linear", [ValidateRange(1,1024)][int]$Tracks = 25)
+param([ValidateSet("linear", "radar")][string]$Scenario = "linear", [ValidateRange(1,1024)][int]$Tracks = 25, [switch]$Live)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $py = Join-Path $PSScriptRoot "backend\.venv\Scripts\python.exe"
@@ -25,9 +25,15 @@ if (-not (Test-Path frontend\node_modules\vite)) {
   try { npm ci; Assert-Ok "npm ci failed. Install Node 24 or newer." } finally { Pop-Location }
 }
 
-$producer = Start-Process -FilePath $py -ArgumentList "backend\stream.py", "--scenario", $Scenario, "--tracks", $Tracks -NoNewWindow -PassThru
+$producerArgs = @("backend\stream.py", "--scenario", $Scenario)
+if ($PSBoundParameters.ContainsKey("Tracks")) { $producerArgs += @("--tracks", $Tracks) }
+if ($Live) {
+  if ($Tracks -gt $(if ($Scenario -eq "radar") { 25 } else { 32 })) { throw "Live mode allows up to 32 linear or 25 radar tracks." }
+  $producerArgs += "--live"
+}
+$producer = Start-Process -FilePath $py -ArgumentList $producerArgs -NoNewWindow -PassThru
 try {
-  Write-Host "Producer running ($Scenario scenario). Opening the viewer; press Ctrl+C to stop."
+  Write-Host "Producer running ($Scenario scenario$(if ($Live) { ", live" })). Opening the viewer; press Ctrl+C to stop."
   Push-Location frontend
   node node_modules\vite\bin\vite.js --host 127.0.0.1 --open
 } finally {

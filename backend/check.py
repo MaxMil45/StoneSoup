@@ -2,13 +2,14 @@
 import asyncio
 import hashlib
 import json
+import struct
 from http.client import HTTPConnection
 from itertools import islice
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
-from stream import StoneSoupWebGPUStream, frame_server, metadata, simulation, unpack_frame
+from stream import LiveFeed, StoneSoupWebGPUStream, frame_server, metadata, simulation, unpack_frame
 
 
 def packets(scenario):
@@ -23,6 +24,21 @@ def check_packets():
     print("compare", paired.hexdigest(), "root", root.hexdigest())
     assert paired.hexdigest() == "042f257ab46ddb257fb970f40d9f3fc835f502e852ade2f45c1a4976204c31df"
     assert root.hexdigest() == "2911fd9e895839406ea5ff0eca61fae34b530dca8d2eb6da89715dce0d215f1d"
+
+    # Pin the radar stream too: its RNG order is easy to disturb unnoticed.
+    # Trig and LAPACK round differently across platforms, so compare values
+    # with a tolerance instead of hashing bytes. A reordered draw moves them
+    # by metres, not millimetres.
+    late = list(islice(packets("radar"), 100))[-1]
+    rows = [unpack_frame(late[i:i + 3216])[2][12] for i in (0, 3216)]
+    truth = struct.unpack_from("<6f", late, 6432 + 12 * 24)
+    expected = {
+        "truth": (1650.521, 3.708, 1537.405, -14.198, 595.066, -4.301),
+        "ekf": (1608.257, -29.465, 1521.626, -34.643, 579.437, -9.248),
+        "ukf": (1678.609, 19.600, 1551.518, -14.223, 585.303, -3.862),
+    }
+    for name, actual in (("truth", truth), ("ekf", rows[0][4:10]), ("ukf", rows[1][4:10])):
+        assert all(abs(x - y) < .05 for x, y in zip(actual, expected[name])), (name, actual)
 
     radar = list(islice(packets("radar"), 4))
     assert len(radar) == 4 and radar == list(islice(packets("radar"), 4))
@@ -60,5 +76,44 @@ async def check_server(packet):
         await asyncio.to_thread(fetch)
 
 
+async def check_live():
+    feed = LiveFeed("linear", 2, 17)
+    async with frame_server(feed, metadata=feed.info, port=0) as server:
+        port = server.sockets[0].getsockname()[1]
+        url = f"ws://127.0.0.1:{port}"
+        clock = asyncio.create_task(feed.run())
+        try:
+            async with asyncio.timeout(5), connect(url) as first:
+                for _ in range(4):
+                    await first.recv()
+                async with connect(url + "/compare") as late:
+                    packet = await late.recv()
+                    seq, _, _ = unpack_frame(packet[:272])
+                    assert seq >= 3
+                    # Compare the next tick since the initial snapshot may already
+                    # have been consumed on the first connection.
+                    packet = await late.recv()
+                    root = await first.recv()
+                    while unpack_frame(root)[0] < unpack_frame(packet[:272])[0]:
+                        root = await first.recv()
+                    assert packet.startswith(root)
+
+                def fetch():
+                    conn = HTTPConnection("127.0.0.1", port, timeout=3)
+                    conn.request("GET", "/metadata")
+                    with conn.getresponse() as response:
+                        info = json.load(response)
+                    conn.close()
+                    return info
+
+                info = await asyncio.to_thread(fetch)
+                assert info["mode"] == "live" and info["seed"] == 17
+                assert info["tick"] > seq and info["active_tracks"] == 2
+        finally:
+            clock.cancel()
+            await asyncio.gather(clock, return_exceptions=True)
+
+
 if __name__ == "__main__":
     asyncio.run(check_server(check_packets()))
+    asyncio.run(check_live())
