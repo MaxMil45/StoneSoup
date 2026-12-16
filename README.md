@@ -104,7 +104,7 @@ One worker computes both filters once per tick, even without viewers. Both endpo
 
 Tracks enter at an edge of the 5 × 5 km square and head inward. Each has a 20% chance of a scheduled unmodelled 90° turn between 7 and 20 seconds of age. Leaving the square or reaching 60 seconds retires the ID permanently and immediately creates a replacement. Select an earlier frame to inspect an ended track. CSV includes only frames where that ID existed. SSR2 preserves the live mode and seed.
 
-On a Windows host, 40 warm ticks with 25 tracks and both filters averaged 26 ms linear and 54 ms radar against a 50 ms budget. Live linear defaults to 25 tracks and allows up to 32. Live radar defaults to 20 and allows up to 25 with a warning; at 25 radar tracks a loaded test machine ran at 17.6 Hz and fell 6.3 s behind in 40 s. For slower machines reduce `--tracks` if `lag_ms` keeps growing. This measures how late the latest frame was against the shared schedule. The producer catches up without skipping simulation steps. Live `/metadata` replaces loop duration and tick count with `tick`, `active_tracks`, `total_tracks_created` and `lag_ms`, and reports `mode` and `seed`.
+On a Windows host, 100 ticks after 20 warm-up ticks with 25 tracks, seed 13 and both filters averaged 13.8 ms linear and 38.3 ms radar against a 50 ms budget. Live linear defaults to 25 tracks and allows up to 32. Live radar defaults to 20 and allows up to 25 with a warning; at 25 radar tracks a loaded test machine ran at 17.6 Hz and fell 6.3 s behind in 40 s. For slower machines reduce `--tracks` if `lag_ms` keeps growing. This measures how late the latest frame was against the shared schedule. The producer catches up without skipping simulation steps. Live `/metadata` replaces loop duration and tick count with `tick`, `active_tracks`, `total_tracks_created` and `lag_ms`, and reports `mode` and `seed`.
 
 ## External producers
 
@@ -211,7 +211,7 @@ An SSR1 recording starts with the four ASCII bytes SSR1, followed by repeated li
 
 ## Benchmark
 
-From frontend run `npm run benchmark` with Chrome installed. The script requests a high-performance adapter, reports the actual adapter, and writes [benchmark-results.json](frontend/benchmark-results.json). It renders 25, 100, 400 and 1,024 synthetic instances at 1280 × 720 using the production Gaussian shader. Each case uses ten warmups and 100 timed submissions. Wall time covers state upload, encoding, offscreen draw and queue completion. It excludes the grid, browser presentation, HUD, simulation and socket. These timings measure neither isolated GPU execution nor end-to-end FPS.
+From frontend run `npm run benchmark` with Chrome installed. The script requests a high-performance adapter, reports the actual adapter, and writes [benchmark-results.json](frontend/benchmark-results.json). It renders 25, 100, 400 and 1,024 synthetic instances at 1280 × 720 using the production Gaussian shader. The CPU computes the Cholesky factor before timing, as the viewer does when decoding a frame. Each case uses ten warmups and 100 timed submissions. Wall time covers state upload, encoding, offscreen draw and queue completion. It excludes the grid, browser presentation, HUD, simulation and socket. These timings measure neither isolated GPU execution nor end-to-end FPS.
 
 ## CI
 

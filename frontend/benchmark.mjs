@@ -1,3 +1,4 @@
+import { factor } from "./frame.ts";
 import { chromium } from "playwright-core";
 import { readFileSync, writeFileSync } from "node:fs";
 const browser = await chromium.launch({
@@ -14,7 +15,7 @@ try {
   );
   await page.goto("http://localhost/");
   const output = await page.evaluate(
-    async (code) => {
+    async ({ code, lower }) => {
       const adapter = await navigator.gpu?.requestAdapter({
         powerPreference: "high-performance",
       });
@@ -84,14 +85,7 @@ try {
             ((Math.floor(i / n) + 0.5) / n - 0.5) * 4000,
             500,
             +(i % 10 === 0),
-            2400,
-            0,
-            0,
-            1500,
-            0,
-            600,
-            0,
-            0,
+            ...lower, 0, 0,
           );
         }
         const states = new Float32Array(input),
@@ -140,7 +134,7 @@ try {
         results,
       };
     },
-    readFileSync("gaussian.wgsl", "utf8"),
+    { code: readFileSync("gaussian.wgsl", "utf8"), lower: factor([2400, 0, 0, 1500, 0, 600]) },
   );
   const report = JSON.stringify(
     { ...output, chrome: browser.version() },

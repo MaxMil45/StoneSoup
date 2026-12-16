@@ -40,14 +40,20 @@ class StoneSoupWebGPUStream:
             del self.history[key]
         buf = bytearray(HEADER.size + ROW.size * len(tracks))
         HEADER.pack_into(buf, 0, b"SS01", self.seq, len(tracks), seconds)
+        # Keep struct range checks for integer fields and write floats in place.
+        rows = np.frombuffer(buf, dtype="<f4", offset=HEADER.size).reshape(-1, 32)
         for i, (key, state) in enumerate(tracks.items()):
-            scores = self.history.setdefault(key, deque(maxlen=self.window))
+            scores = self.history.get(key)
+            if scores is None:
+                scores = self.history[key] = deque(maxlen=self.window)
             scores.append(float(nis[key]))
             avg = sum(scores)/len(scores)
             limit = self.bounds[len(scores)]
-            ROW.pack_into(buf, HEADER.size+i*ROW.size, key, filter_type,
-                          int(avg > limit), self.dof, *np.asarray(state.state_vector).reshape(6),
-                          *np.asarray(state.covar)[UPPER], scores[-1], avg, limit)
+            struct.pack_into("<IBBH", buf, HEADER.size+i*ROW.size, key, filter_type,
+                             int(avg > limit), self.dof)
+            rows[i, 2:8] = np.asarray(state.state_vector).reshape(6)
+            rows[i, 8:29] = np.asarray(state.covar)[UPPER]
+            rows[i, 29:] = scores[-1], avg, limit
         self.seq += 1
         return bytes(buf)
 
@@ -65,7 +71,7 @@ class StoneSoupWebGPUStream:
         async for frame in packets():
             await asyncio.sleep(max(0, deadline-loop.time()))
             await socket.send(frame)
-            deadline += 1/hz
+            deadline = max(deadline + 1/hz, loop.time())
 
 
 def radar_residual(observed, predicted):

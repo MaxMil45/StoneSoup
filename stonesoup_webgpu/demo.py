@@ -10,6 +10,7 @@ from time import monotonic
 import struct
 import secrets
 from itertools import count
+from functools import lru_cache
 from threading import Lock
 from datetime import datetime, timedelta, timezone
 
@@ -29,13 +30,30 @@ TICKS = 800
 CACHE_DIR = Path.home() / ".stonesoup-webgpu"
 
 
+class _DemoMotion(CombinedLinearGaussianTransitionModel):
+    # Fixed model parameters. Only births (zero) and normal steps differ.
+    def matrix(self, time_interval, **kwargs):
+        return self._matrix(time_interval)
+
+    @lru_cache(maxsize=8)
+    def _matrix(self, interval):
+        return super().matrix(time_interval=interval)
+
+    def covar(self, time_interval, **kwargs):
+        return self._covar(time_interval)
+
+    @lru_cache(maxsize=8)
+    def _covar(self, interval):
+        return super().covar(time_interval=interval)
+
+
 def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
                tracks=25, ids=None, live=False):
     radar = scenario == "radar"
     if not radar and scenario != "linear":
         raise ValueError("Unknown scenario")
     rng = np.random.default_rng(seed)
-    motion = CombinedLinearGaussianTransitionModel([ConstantVelocity(q) for q in (15., 9., 2.)])
+    motion = _DemoMotion([ConstantVelocity(q) for q in (15., 9., 2.)])
     sensor = LinearGaussian(6, [0, 2, 4], np.diag([380., 320., 210.])**2)
     if radar:
         sensor = CartesianToElevationBearingRange(
@@ -76,6 +94,7 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
         sigma_states = states.copy()
         sigma_predict = UnscentedKalmanPredictor(motion)
         sigma_update = UnscentedKalmanUpdater(sensor)
+    noise_std = np.sqrt(sensor.covar().diagonal()).reshape(3, 1) if radar else np.array([380., 320., 210.])
     births, turns = {}, {}
     serial = count(1)
     for tick in (count() if live else range(TICKS)):
@@ -83,19 +102,20 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
         stamp = start + timedelta(seconds=t)
         scores, sigma_scores = {}, {}
 
+        filters = [(predict, update, states, scores)]
+        if compare:
+            filters.append((sigma_predict, sigma_update, sigma_states, sigma_scores))
+
         # Measure and filter one track. The loop interleaves this with each
         # track's truth step so its RNG draw order matches the original demo.
         def observe(k, a):
             rng = streams[k]
             if radar:
-                noise = rng.normal(size=(3, 1)) * np.sqrt(sensor.covar().diagonal()).reshape(3, 1)
+                noise = rng.normal(size=(3, 1)) * noise_std
                 z = sensor.function(State(a), noise=noise)
             else:
-                z = a[::2] + rng.normal(size=3)*[380,320,210]
+                z = a[::2] + rng.normal(size=3)*noise_std
             obs = Detection(z, timestamp=stamp, measurement_model=sensor)
-            filters = [(predict, update, states, scores)]
-            if compare:
-                filters.append((sigma_predict, sigma_update, sigma_states, sigma_scores))
             for predictor, updater, estimates, nis in filters:
                 prior = predictor.predict(estimates[k], timestamp=stamp)
                 expected = updater.predict_measurement(prior)
@@ -264,13 +284,15 @@ class LiveFeed(SharedFeed):
         super().__init__()
 
     async def run(self):
+        tracks = self.info["track_count"]
+        size = HEADER.size + tracks * ROW.size
         start = monotonic()
         for tick in count():
             deadline = start + (tick + 1)/20
             paired = await asyncio.to_thread(next, self.source)
-            await asyncio.sleep(max(0, deadline - monotonic()))
-            tracks = HEADER.unpack_from(paired)[2]
-            size = HEADER.size + tracks * ROW.size
+            delay = deadline - monotonic()
+            if delay > 0:
+                await asyncio.sleep(delay)
             # Survivors retain insertion order and new IDs append monotonically.
             newest = struct.unpack_from("<I", paired, size - ROW.size)[0]
             self.info.update(tick=tick, active_tracks=tracks, total_tracks_created=newest,
