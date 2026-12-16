@@ -26,9 +26,9 @@ let ukf = false,
   revision = 0;
 let liveMetadata: Metadata = {}, fileMetadata: Metadata = {};
 function showSource() {
-  const { scenario, seed } = recorded ? fileMetadata : liveMetadata;
+  const { scenario, seed, mode } = recorded ? fileMetadata : liveMetadata;
   el("scenario").textContent = scenario === "linear" || scenario === "radar"
-    ? scenario.toUpperCase() + (Number.isInteger(seed) ? " · seed " + seed : "")
+    ? (mode === "live" ? "LIVE \u00b7 " : "") + scenario.toUpperCase() + (Number.isInteger(seed) ? " · seed " + seed : "")
     : (typeof scenario === "string"
         ? scenario.replace(/[^a-z0-9 _.-]/gi, "").trim().slice(0, 32)
         : "") || "UNKNOWN SOURCE";
@@ -194,6 +194,7 @@ function connect() {
     setTimeout(connect, 1500);
   };
 }
+let endTimer = 0;
 let pickerIds: number[] = [];
 function inspect(frame: Frame) {
   const { frames, cursor } = history;
@@ -564,8 +565,14 @@ async function start() {
       seen = revision;
     }
     button("live").disabled = !history.live.length;
-    if (frame && !frame.tracks.some((t) => t.id === selected))
+    if (frame && !frame.tracks.some((t) => t.id === selected)) {
+      if (!recorded && history.atLive && old?.tracks.some((t) => t.id === selected)) {
+        el("ended").textContent = nameOf(selected) + " ended";
+        clearTimeout(endTimer);
+        endTimer = window.setTimeout(() => (el("ended").textContent = ""), 2500);
+      }
       selected = frame.tracks[0].id;
+    }
     if (frame && (latest !== frames.at(-1) || oldId !== selected)) {
       latest = frames.at(-1);
       peaks = review(frames, selected).peaks;
