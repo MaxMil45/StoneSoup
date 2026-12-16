@@ -61,7 +61,7 @@ For a complete runnable example with clutter, GNN association, initiation and de
 - **Measurement dimension:** it sets the chi-square bounds and must stay fixed across the stream. ANIS averages up to ten consecutive scores against a 95% upper bound.
 - **State order:** `[x, vx, y, vy, z, vz]` in local ENU metres and m/s. Four-dimensional `[x, vx, y, vy]` states are drawn with zero altitude and unit vertical variance.
 - **Track IDs:** Stone Soup track IDs map to stable integer IDs for the session.
-- **Endpoints:** `/` and `/compare` receive the same single-filter frames.
+- **Endpoints:** With one tracker, `/` and `/compare` receive the same single-filter frames.
 - **Ground truth:** pass `monitor(tracker, truths=truth)` with the same ground-truth simulator used by the detector. The monitor reads its current paths without advancing it. A collection of `GroundTruthPath` objects or a callable `truths(timestamp)` returning paths also works. Use the same state order and dimensions as the tracker.
 - **Association:** only exact timestamp matches qualify. Consecutive updates keep their previous path within 200 m. Remaining tracks and paths are matched one-to-one within that gate, maximizing match count then minimizing total Euclidean position distance. A missed update releases the match.
 - **NEES:** matched tracks gain a truth overlay and NEES. ANEES and its 95% interval use the matched count. Association and gating can bias scores. The six-dimensional reference limits are illustrative for padded 2D states.
@@ -71,6 +71,18 @@ For a complete runnable example with clutter, GNN association, initiation and de
 Scans with no tracks appear as an empty scene.
 
 By default, `monitor` blocks until the tracker finishes. Stop an endless simulation with Ctrl+C.
+
+### Compare two trackers
+
+```python
+monitor(tracker_a, compare=tracker_b, name="Nominal", compare_name="High Q", truths=truth)
+```
+
+The monitor iterates `tracker_a.detector` once and calls both trackers' `update_tracker(time, detections)` with the same set each scan. It ignores `tracker_b.detector`. Both trackers must treat detections as read-only and return the scan timestamp. Each has independent IDs, innovation history and truth matches. Equal numeric IDs need not refer to the same target.
+
+The root feed carries tracker A. Open `/compare` (the viewer default) for both. The inspector compares track and alert counts, plus matched counts, ANEES with its 95% interval and mean position error when truth is available. Select a tracker to switch the scene, history and CSV, which has one `nees` column in this mode. Metadata reports `comparison: "trackers"` and lists `filters`, `active_tracks` and `total_tracks_created` in A, B order.
+
+Run `python examples/compare_trackers.py` or choose **Samples → Two trackers · process noise** to open [compare.ssr](examples/compare.ssr). Both trackers use GNN assignment. High Q assumes more process noise and requires five hits for confirmation instead of three. Run `python examples/compare_trackers.py --record` to regenerate the 240-scan sample with seed 42.
 
 ### In Jupyter
 
@@ -190,6 +202,8 @@ The producer binds to 127.0.0.1. WebSocket handshakes and HTTP requests accept H
 ### Comparison and recording formats
 
 The original root endpoint remains unchanged. The viewer connects to `ws://127.0.0.1:8765/compare`. One binary message contains an EKF SS01 frame, a matching UKF SS01 frame (filter type 2), then six little-endian float32 truth values per track in the same ID and state order. The total is 7,032 bytes for 25 tracks. The viewer also accepts a single SS01 frame, optionally followed by six little-endian float32 truth values per track in SS01 row and state order (`16 + 128n + 24n` bytes total with truth). Each truth row must be entirely finite or, for unmatched tracks in this single-filter variant only, six NaNs. Both SSR1 and SSR2 store these messages unchanged.
+
+For independent trackers the message starts with ASCII SSP1 followed by a little-endian uint32 byte length and the complete single SS01 message for A, then another little-endian uint32 byte length and the complete single SS01 message for B. Each length includes that tracker's optional truth suffix. Sequence and simulation seconds must agree. Counts (0 to 1,024 each), IDs and row order are independent. Both recording versions preserve SSP1 unchanged.
 
 An SSR1 recording starts with the four ASCII bytes SSR1, followed by repeated little-endian uint32 payload lengths and their corresponding binary messages. The viewer still reads SSR1, including turn.ssr.
 
