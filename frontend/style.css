@@ -229,6 +229,10 @@ td:first-child {
   display: flex;
   justify-content: space-between;
 }
+#modes button {
+  padding: 4px;
+  font-size: 11px;
+}
 #plot {
   margin: 10px 0;
   width: 100%;

@@ -4,6 +4,8 @@
 
 A live, GPU-rendered consistency monitor for [Stone Soup](https://github.com/dstl/Stone-Soup) trackers. Stone Soup's plotters show results after the fact. This viewer streams a running tracker at 20 Hz and draws every track's covariance as a 3-D Gaussian volume. It flags filter inconsistency as it happens, using NIS/ANIS from innovations and, with ground truth, NEES/ANEES. Sessions save as small recordings anyone can open in a browser.
 
+![Radar sample at 19.15 s: 25 tracks drawn as covariance volumes over the 5 km grid, with T-01 selected after its unmodelled turn, its truth trail, and EKF versus UKF NEES in the inspector](https://raw.githubusercontent.com/MaxMil45/StoneSoup/main/docs/hero.png)
+
 **Open the viewer:** https://maxmil45.github.io/StoneSoup/ (Chrome or Edge with WebGPU). Pick a recording from **Samples** or drop an `.ssr` file onto the page. Nothing is uploaded.
 
 **Share a session as a link:** put the `.ssr` anywhere served over HTTPS with CORS, such as a file in a GitHub repo, and add it as `?recording=`. For example, this link opens the radar sample: [maxmil45.github.io/StoneSoup/?recording=…radar.ssr](https://maxmil45.github.io/StoneSoup/?recording=https%3A%2F%2Fraw.githubusercontent.com%2FMaxMil45%2FStoneSoup%2Fmain%2Fexamples%2Fradar.ssr). The recording is fetched by the viewer's browser and nothing is uploaded.
@@ -63,12 +65,12 @@ For a complete runnable example with clutter, GNN association, initiation and de
 - **Track IDs:** Stone Soup track IDs map to stable integer IDs for the session.
 - **Endpoints:** With one tracker, `/` and `/compare` receive the same single-filter frames.
 - **Ground truth:** pass `monitor(tracker, truths=truth)` with the same ground-truth simulator used by the detector. The monitor reads its current paths without advancing it. A collection of `GroundTruthPath` objects or a callable `truths(timestamp)` returning paths also works. Use the same state order and dimensions as the tracker.
-- **Association:** only exact timestamp matches qualify. Consecutive updates keep their previous path within 200 m. Remaining tracks and paths are matched one-to-one within that gate, maximizing match count then minimizing total Euclidean position distance. A missed update releases the match.
+- **Association:** only exact timestamp matches qualify. Consecutive updates keep their previous path within the association gate (default 200 m). Set `truth_gate` to a positive, finite distance in metres for both trackers. The monitor reports it as `truth_gate_m` in `/metadata`. Remaining tracks and paths are matched one-to-one within that gate, maximizing match count then minimizing total Euclidean position distance. A missed update releases the match.
 - **NEES:** matched tracks gain a truth overlay and NEES. ANEES and its 95% interval use the matched count. Association and gating can bias scores. The six-dimensional reference limits are illustrative for padded 2D states.
 - **Origins:** browser access is limited to loopback origins and the hosted viewer at `https://maxmil45.github.io`. Pass `allow_origins=("https://your-viewer.example",)` to permit another one.
 - **Chrome:** the hosted page reaches your local producer at `127.0.0.1`, so Chrome may ask once for permission to access devices on your local network.
 
-Scans with no tracks appear as an empty scene.
+Scans with no tracks appear as an empty scene. More than 1,024 encoded updates per tracker in one scan raise `ValueError`.
 
 By default, `monitor` blocks until the tracker finishes. Stop an endless simulation with Ctrl+C.
 
@@ -149,6 +151,8 @@ For consistent Gaussian errors the two-sided 95% reference interval is [1.237, 1
 
 ## Review a track
 
+- **Fit view** frames the current estimates and visible truth positions. The grid spacing follows zoom. Sources other than `linear` and `radar` fit once on the first non-empty frame unless you have moved the camera.
+- The five-second plot shows **ANIS** and its upper bound. With matched truth in the window, choose **NEES** for the 95% band or **Error** for 3D position error in metres. The other filter appears faintly in paired EKF/UKF sessions. Independent trackers show only the selected tracker.
 - **Follow** centers the camera on the selected estimate. Pan to release the camera or use **Reset view** for the full grid.
 - **12 s trail** shows up to the last 240 estimated position changes. The white dashed line projects the current velocity three seconds forward. Neither is ground truth. The trail stops at sequence breaks.
 - Amber timeline marks show the highest ANIS in each uninterrupted run of alerts for the selected track. Use the chevrons to jump between peaks. The arrow keys step by 50 ms when the slider and selector are unfocused.
