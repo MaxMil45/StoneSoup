@@ -32,9 +32,9 @@ class StoneSoupWebGPUStream:
         self.history = {}
         self.seq = 0
 
-    def plot_tracks(self, tracks, nis, seconds, filter_type=1):
+    def plot_tracks(self, tracks, nis, seconds, filter_type=1, *, coasting=()):
         for key in tracks:
-            if key not in nis:
+            if key not in (self.history if key in coasting else nis):
                 raise ValueError(f"Missing NIS for track {key}")
         for key in self.history.keys() - tracks.keys():
             del self.history[key]
@@ -46,11 +46,12 @@ class StoneSoupWebGPUStream:
             scores = self.history.get(key)
             if scores is None:
                 scores = self.history[key] = deque(maxlen=self.window)
-            scores.append(float(nis[key]))
+            if key not in coasting:
+                scores.append(float(nis[key]))
             avg = sum(scores)/len(scores)
             limit = self.bounds[len(scores)]
             struct.pack_into("<IBBH", buf, HEADER.size+i*ROW.size, key, filter_type,
-                             int(avg > limit), self.dof)
+                             2 if key in coasting else int(avg > limit), self.dof)
             rows[i, 2:8] = np.asarray(state.state_vector).reshape(6)
             rows[i, 8:29] = np.asarray(state.covar)[UPPER]
             rows[i, 29:] = scores[-1], avg, limit

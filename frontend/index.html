@@ -38,13 +38,14 @@
       <canvas></canvas>
       <div id="tags"></div>
       <div id="legend">
+        <div id="credit"></div>
         LOCAL ENU &nbsp; / &nbsp; <span id="extent">5 × 5 KM</span><br /><i></i> 1σ &nbsp; ◎ 2σ &nbsp;
         <em>◌</em> ANIS ALERT
       </div>
       <div id="notice">Waiting for telemetry…</div>
       <div class="tools">
         <button id="truth" aria-pressed="true">Truth</button>
-        <button id="trail" aria-pressed="true">12 s trail</button>
+        <button id="trail" aria-pressed="true">Trail</button>
         <button id="follow" aria-pressed="false">Follow</button>
         <button id="fit">Fit view</button>
         <button id="reset">Reset view</button>
@@ -96,7 +97,7 @@
           <button aria-pressed="false" disabled>Error</button>
         </div>
         <svg id="plot" viewBox="0 0 220 68"></svg>
-        <div class="key" id="plotKey">ANIS &nbsp; / &nbsp; LAST 5 S</div>
+        <div class="key" id="plotKey">ANIS</div>
       </section>
       <div class="help">
         Drag to orbit · Shift-drag to pan<br />Scroll to zoom · Click to inspect
