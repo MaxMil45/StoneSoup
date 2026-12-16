@@ -59,7 +59,7 @@ export function decode(buf: ArrayBuffer, ukf = false) {
     size = 16 + 128 * n;
   const paired = buf.byteLength === 2 * size + 24 * n;
   const singleTruth = buf.byteLength === size + 24 * n;
-  if (!n || n > 1024 || (!paired && !singleTruth && buf.byteLength !== size))
+  if (n > 1024 || (!paired && !singleTruth && buf.byteLength !== size))
     throw Error("Invalid frame size");
   const base = unpack(buf.slice(0, size));
   const other = paired ? unpack(buf.slice(size, 2 * size)) : undefined;

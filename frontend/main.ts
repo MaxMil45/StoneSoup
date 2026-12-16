@@ -239,8 +239,9 @@ function inspect(frame: Frame) {
   slider.value = String(cursor);
   el("time").textContent = frame.time.toFixed(2) + " s";
   const t = tracks.find((t) => t.id === selected) ?? tracks[0];
-  if (!t) return;
-  selected = t.id;
+  pick.disabled = button("export").disabled = !t;
+  for (const section of document.querySelectorAll<HTMLElement>("aside section ~ section"))
+    section.hidden = !t;
   const i = tracks.indexOf(t),
     actual = frame.truth?.[i];
   const matched = frame.truth?.filter(Boolean).length ?? 0;
@@ -249,6 +250,11 @@ function inspect(frame: Frame) {
   el("nees").hidden = !actual;
   button("truth").disabled = !actual;
   button("save").disabled = false;
+  if (!t) {
+    el("state").textContent = "No tracks";
+    el("motion").textContent = "";
+    return;
+  }
   if (matched) {
     const format = (x: number) => Number.isFinite(x) ? x.toFixed(2) : "\u2014";
     const average = (rows: typeof tracks) =>
@@ -271,7 +277,6 @@ function inspect(frame: Frame) {
     el("ukf").textContent = "UKF " + b.toFixed(1) + " m";
     el("delta").textContent = "Δ ERROR  " + Math.abs(a - b).toFixed(2) + " m";
   }
-  button("export").disabled = false;
   el("motion").textContent =
     nameOf(t.id) +
     "   ·   " +
@@ -606,11 +611,12 @@ async function start() {
         clearTimeout(endTimer);
         endTimer = window.setTimeout(() => (el("ended").textContent = ""), 2500);
       }
-      selected = frame.tracks[0].id;
+      if (frame.tracks.length) selected = frame.tracks[0].id;
     }
-    if (frame && (latest !== frames.at(-1) || oldId !== selected)) {
+    if (frame && (latest !== frames.at(-1) || oldId !== selected ||
+        Boolean(old?.tracks.length) !== Boolean(frame.tracks.length))) {
       latest = frames.at(-1);
-      peaks = review(frames, selected).peaks;
+      peaks = frame.tracks.length ? review(frames, selected).peaks : [];
       el("events").innerHTML = peaks
         .map(
           (p) =>
