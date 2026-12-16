@@ -18,7 +18,7 @@ from stonesoup.types.update import GaussianStateUpdate
 from .stream import HEADER, SharedFeed, StoneSoupWebGPUStream, frame_server, radar_residual
 
 
-def _truth_rows(source, stamp, states, links):
+def _truth_rows(source, stamp, states, links, gate):
     if isinstance(source, GroundTruthReader):
         paths = source.groundtruth_paths  # Never advance the detector's simulator.
     else:
@@ -46,7 +46,6 @@ def _truth_rows(source, stamp, states, links):
         return rows.tobytes()
     estimates = [np.asarray(s.state_vector).ravel()[::2] for s in states.values()]
     distances = cdist(estimates, np.asarray(list(vectors.values()))[:, ::2])
-    gate = 200.0
     columns = {key: j for j, key in enumerate(ids)}
     free = []
     for i, key in enumerate(keys):
@@ -73,7 +72,8 @@ def _truth_rows(source, stamp, states, links):
 
 
 class _Encoder:
-    def __init__(self):
+    def __init__(self, truth_gate):
+        self.truth_gate = truth_gate
         self.ids = {}
         self.links = {}
         self.stream = None
@@ -111,13 +111,15 @@ class _Encoder:
                 raise ValueError("Expected [x, vx, y, vy] or [x, vx, y, vy, z, vz]")
             key = ids.setdefault(str(track.id), len(ids) + 1)
             states[key], scores[key] = state, score
+        if len(states) > 1024:
+            raise ValueError(f"Scan contains {len(states)} tracks, exceeding the limit of 1,024")
         if stream is None:
             # Initial empty scans have no measurement dimension yet.
             packet = HEADER.pack(b"SS01", tick, 0, seconds)
         else:
             packet = stream.plot_tracks(states, scores, seconds)
         if truths is not None:
-            packet += _truth_rows(truths, stamp, states, self.links)
+            packet += _truth_rows(truths, stamp, states, self.links, self.truth_gate)
         return packet, len(states), len(ids)
 
 
@@ -144,11 +146,11 @@ def _scans(tracker, compare):
                       for _, rows in outputs]
 
 
-def _frames(tracker, truths=None, compare=None):
+def _frames(tracker, truths=None, compare=None, truth_gate=200.0):
     if truths is not None and not callable(truths) and not isinstance(truths, GroundTruthReader):
         if iter(truths) is truths:
             truths = tuple(truths)
-    a, b = _Encoder(), _Encoder()
+    a, b = _Encoder(truth_gate), _Encoder(truth_gate)
     for tick, (stamp, groups) in enumerate(_scans(tracker, compare)):
         if not tick:
             start = stamp
@@ -225,16 +227,16 @@ class MonitorHandle:
                 'allow="local-network-access; fullscreen"></iframe>')
 
 
-async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, handle=None):
+async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, truth_gate, handle=None):
     info = {"format_version": 1, "mode": "live", "scenario": name,
-            "rate_hz": rate_hz, "filters": [name], "producer": {"name": name}}
+            "truth_gate_m": truth_gate, "rate_hz": rate_hz, "filters": [name], "producer": {"name": name}}
     feed = SharedFeed()
     if compare is not None:
         labels = [re.sub(r"[^a-zA-Z0-9 _.-]", "", label).strip()[:14] or fallback
                   for label, fallback in zip((name, compare_name), "AB")]
         info.update(comparison="trackers", filters=[name, compare_name],
                     scenario=" vs ".join(labels))
-    frames = _frames(tracker, truths, compare)
+    frames = _frames(tracker, truths, compare, truth_gate)
     loop = asyncio.get_running_loop()
     stopping = asyncio.Event()
     try:
@@ -273,7 +275,7 @@ async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, com
 
 
 def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allow_origins=(),
-            block=True, compare=None, compare_name="B"):
+            block=True, compare=None, compare_name="B", truth_gate: float = 200.0):
     """Broadcast one scan per tick on loopback until the tracker ends.
 
     By default this blocks. In Jupyter, pass block=False for a MonitorHandle
@@ -286,13 +288,17 @@ def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allo
     /compare sends both trackers. Each receives the same scan via update_tracker
     from the first detector. The second detector is ignored.
     truths accepts the detector's GroundTruthReader, an iterable of paths,
-    or a function returning paths for a timestamp. Matches use a 200 m gate.
+    or a function returning paths for a timestamp. truth_gate sets the maximum
+    association distance in metres for both trackers (default 200).
+    Each tracker may encode up to 1,024 updates per scan.
     """
+    if not isfinite(truth_gate) or truth_gate <= 0:
+        raise ValueError("truth_gate must be positive and finite")
     if not isfinite(rate_hz) or rate_hz <= 0:
         raise ValueError("rate_hz must be positive and finite")
     if compare is not None:
         _validate_pair(tracker, compare)
-    args = tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name
+    args = tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, truth_gate
     if not block:
         return MonitorHandle(*args)
     try:

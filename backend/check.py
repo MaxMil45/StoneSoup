@@ -3,6 +3,8 @@ import asyncio
 import hashlib
 import json
 import struct
+from math import isnan
+from types import SimpleNamespace
 from http.client import HTTPConnection
 from itertools import islice
 
@@ -17,6 +19,25 @@ from stonesoup_webgpu.monitor import _frames
 
 
 def check_comparison():
+    tracker, truth, _ = comparison()
+    for stamp, rows in tracker:
+        scan = [(stamp, rows)]
+        packet, count, _ = next(_frames(scan, truth))
+        if count and not isnan(struct.unpack_from("<f", packet, 16 + 128 * count)[0]):
+            tiny, _, _ = next(_frames(scan, truth, truth_gate=1e-9))
+            assert all(isnan(v) for v in struct.unpack_from(f"<{6 * count}f", tiny, 16 + 128 * count))
+            update = next(t.state for t in rows if getattr(t.state, "hypothesis", None))
+            many = [SimpleNamespace(id=i, state=update) for i in range(1025)]
+            try:
+                next(_frames([(stamp, many)]))
+            except ValueError as exc:
+                assert "1025" in str(exc) and "1,024" in str(exc)
+            else:
+                raise AssertionError("Oversized scan accepted")
+            break
+    else:
+        raise AssertionError("Expected a matched update")
+
     # Replay A through normal tracker iteration in the same deterministic row order.
     tracker, truth, _ = comparison()
     scans = ((stamp, sorted(rows, key=lambda t: tuple(t.state_vector.ravel())))
