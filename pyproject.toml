@@ -1,12 +1,32 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "stonesoup-webgpu"
 version = "0.1.0"
+description = "Live WebGPU consistency monitor for Stone Soup trackers"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "MaxMil45"}]
+keywords = ["tracking", "stonesoup", "webgpu", "kalman-filter", "visualization"]
+classifiers = [
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering",
+    "Environment :: Web Environment",
+]
 requires-python = ">=3.11"
 dependencies = ["stonesoup>=1.9,<2", "websockets>=14,<18", "numpy>=1.26", "scipy>=1.11"]
+
+[project.urls]
+Homepage = "https://maxmil45.github.io/StoneSoup/"
+Source = "https://github.com/MaxMil45/StoneSoup"
+Issues = "https://github.com/MaxMil45/StoneSoup/issues"
 
 [project.scripts]
 stonesoup-webgpu-demo = "stonesoup_webgpu.demo:cli"
