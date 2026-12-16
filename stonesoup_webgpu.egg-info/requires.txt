@@ -1,4 +1,0 @@
-stonesoup<2,>=1.9
-websockets<18,>=14
-numpy>=1.26
-scipy>=1.11

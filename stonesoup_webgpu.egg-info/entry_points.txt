@@ -1,2 +1,0 @@
-[console_scripts]
-stonesoup-webgpu-demo = stonesoup_webgpu.demo:cli
