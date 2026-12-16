@@ -1,5 +1,9 @@
 """Adapt a single Stone Soup tracker to a shared SS01 feed."""
 import asyncio
+import errno
+from html import escape
+from threading import Event, Thread
+from urllib.parse import quote
 from math import isfinite
 
 import numpy as np
@@ -112,17 +116,86 @@ def _frames(tracker, truths=None):
         yield packet, len(states), len(ids)
 
 
-async def _run(tracker, truths, port, rate_hz, name, allow_origins):
+class MonitorHandle:
+    """A background monitor returned by monitor(block=False)."""
+
+    def __init__(self, *args):
+        self._ready = Event()
+        self._error = None
+        self._thread = Thread(target=self._serve, args=args, daemon=True)
+        self._thread.start()
+        self._ready.wait()
+        if not hasattr(self, "url"):
+            self.wait()  # Propagate startup failures in the calling cell.
+
+    def _serve(self, *args):
+        try:
+            asyncio.run(_run(*args, handle=self))
+        except BaseException as exc:
+            self._error = exc
+        finally:
+            self._ready.set()
+
+    def _started(self, url, loop, stopping):
+        self.url = url
+        self.viewer_url = "https://maxmil45.github.io/StoneSoup/?producer=" + quote(url, safe="")
+        self._loop = loop
+        self._stopping = stopping
+        self._ready.set()
+
+    @property
+    def running(self):
+        return self._thread.is_alive()
+
+    def wait(self):
+        """Wait for shutdown and propagate any tracker error."""
+        self._thread.join()
+        if self._error is not None:
+            raise self._error
+
+    def stop(self):
+        """Finish any in-flight scan, close the server and wait for shutdown."""
+        if self.running:
+            try:
+                self._loop.call_soon_threadsafe(self._stopping.set)
+            except RuntimeError:
+                if not self._loop.is_closed():
+                    raise
+        self.wait()
+
+    def _repr_html_(self):
+        status = "running" if self.running else "stopped"
+        if self._error is not None:
+            status = "failed: " + escape(repr(self._error))
+        link = escape(self.viewer_url)
+        return (f'<p>Monitor {status} &middot; <a href="{link}" target="_blank" '
+                f'rel="noopener">Open viewer</a></p>'
+                f'<iframe title="Stone Soup viewer" src="{link}" width="100%" height="540" '
+                'allow="local-network-access; fullscreen"></iframe>')
+
+
+async def _run(tracker, truths, port, rate_hz, name, allow_origins, handle=None):
     info = {"format_version": 1, "mode": "live", "scenario": name,
             "rate_hz": rate_hz, "filters": [name], "producer": {"name": name}}
     feed = SharedFeed()
     frames = _frames(tracker, truths)
     loop = asyncio.get_running_loop()
-    async with frame_server(feed, metadata=info, port=port, allow_origins=allow_origins):
-        print(f"Streaming {name} at ws://127.0.0.1:{port}", flush=True)
+    stopping = asyncio.Event()
+    try:
+        server = await frame_server(feed, metadata=info, port=port, allow_origins=allow_origins)
+    except OSError as exc:
+        if exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) == 10048:
+            raise OSError(f"Monitor port {port} is already in use. Choose another port.") from exc
+        raise
+    async with server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        if handle is None:
+            print(f"Streaming {name} at {url}", flush=True)
+        else:
+            handle._started(url, loop, stopping)
         deadline = loop.time()
         tick = 0
-        while True:
+        while not stopping.is_set():
             deadline = max(deadline, loop.time() - 1 / rate_hz) + 1 / rate_hz
             result = await asyncio.to_thread(next, frames, None)
             if result is None:
@@ -132,11 +205,20 @@ async def _run(tracker, truths, port, rate_hz, name, allow_origins):
                         lag_ms=round(max(0, loop.time() - deadline) * 1000, 2))
             feed.publish(packet, packet)
             tick += 1
-            await asyncio.sleep(max(0, deadline - loop.time()))
+            delay = deadline - loop.time()
+            if delay > 0:
+                try:
+                    await asyncio.wait_for(stopping.wait(), delay)
+                except TimeoutError:
+                    pass
 
 
-def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allow_origins=()):
-    """Block until tracker ends, broadcasting one scan per tick on loopback.
+def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allow_origins=(),
+            block=True):
+    """Broadcast one scan per tick on loopback until the tracker ends.
+
+    By default this blocks. In Jupyter, pass block=False for a MonitorHandle
+    with url, viewer_url, running, stop() and wait().
 
     Supply datetime-stamped Gaussian updates with a single predicted measurement
     and fixed measurement dimension. Missing updates reset that track's ANIS.
@@ -147,4 +229,13 @@ def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allo
     """
     if not isfinite(rate_hz) or rate_hz <= 0:
         raise ValueError("rate_hz must be positive and finite")
-    asyncio.run(_run(tracker, truths, port, rate_hz, name, allow_origins))
+    args = tracker, truths, port, rate_hz, name, allow_origins
+    if not block:
+        return MonitorHandle(*args)
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError("An event loop is already running. Use monitor(..., block=False).")
+    asyncio.run(_run(*args))
