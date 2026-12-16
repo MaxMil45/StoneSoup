@@ -38,7 +38,7 @@
       <canvas></canvas>
       <div id="tags"></div>
       <div id="legend">
-        LOCAL ENU &nbsp; / &nbsp; 5 × 5 KM<br /><i></i> 1σ &nbsp; ◎ 2σ &nbsp;
+        LOCAL ENU &nbsp; / &nbsp; <span id="extent">5 × 5 KM</span><br /><i></i> 1σ &nbsp; ◎ 2σ &nbsp;
         <em>◌</em> ANIS ALERT
       </div>
       <div id="notice">Waiting for telemetry…</div>
@@ -46,6 +46,7 @@
         <button id="truth" aria-pressed="true">Truth</button>
         <button id="trail" aria-pressed="true">12 s trail</button>
         <button id="follow" aria-pressed="false">Follow</button>
+        <button id="fit">Fit view</button>
         <button id="reset">Reset view</button>
       </div>
       <div id="motion"></div>
@@ -89,8 +90,13 @@
       <section>
         INNOVATION · 95% χ²
         <div id="metrics"></div>
+        <div class="filters" id="modes">
+          <button aria-pressed="true">ANIS</button>
+          <button aria-pressed="false" disabled>NEES</button>
+          <button aria-pressed="false" disabled>Error</button>
+        </div>
         <svg id="plot" viewBox="0 0 220 68"></svg>
-        <div class="key">ANIS &nbsp; / &nbsp; LAST 5 S</div>
+        <div class="key" id="plotKey">ANIS &nbsp; / &nbsp; LAST 5 S</div>
       </section>
       <div class="help">
         Drag to orbit · Shift-drag to pan<br />Scroll to zoom · Click to inspect

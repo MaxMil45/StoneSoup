@@ -83,6 +83,7 @@ async function loadSession(source: Blob) {
     history.frames = session.frames;
     fileMetadata = session.metadata;
     recorded = true;
+    autoFit = true;
     showSource();
     slider.max = String(history.frames.length - 1);
     if (!renderFailed) el("notice").hidden = true;
@@ -133,9 +134,9 @@ samples.onchange = async () => {
 function follow(on: boolean) {
   following = on;
   button("follow").ariaPressed = String(on);
-  if (on) range = 1550;
+  if (on) range = 1550 * baseScale;
 }
-button("follow").onclick = () => follow(!following);
+button("follow").onclick = () => { autoFit = false; follow(!following); };
 button("trail").onclick = () => {
   trails = !trails;
   button("trail").ariaPressed = String(trails);
@@ -181,6 +182,7 @@ function playback(on: boolean) {
 el("pause").onclick = () => playback(!history.playing);
 slider.oninput = () => seek(+slider.value);
 el("live").onclick = () => {
+  if (recorded) autoFit = true;
   recorded = false;
   history.resumeLive();
   showSource();
@@ -201,6 +203,7 @@ function connect() {
     return;
   }
   ws.onopen = async () => {
+    metadataPending = true;
     liveMetadata = {};
     showSource();
     const url = new URL("/metadata", ws.url);
@@ -218,6 +221,8 @@ function connect() {
       }
     } catch {
       // Custom producers may only provide the WebSocket stream.
+    } finally {
+      metadataPending = false;
     }
   };
   ws.binaryType = "arraybuffer";
@@ -277,7 +282,7 @@ function trackerSummary(pair: NonNullable<Frame["pair"]>) {
 
 let pickerIds: number[] = [];
 function inspect(frame: Frame) {
-  const { frames, cursor } = history;
+  const { cursor } = history;
   const tracks = frame.tracks;
   if (
     pickerIds.length !== tracks.length ||
@@ -375,30 +380,88 @@ function inspect(frame: Frame) {
     "</span></div>";
   el("metrics").innerHTML =
     metric("NIS", t.nis, 7.8147279) + metric("ANIS", t.avg, t.limit);
-  const series = [t];
-  for (let age = 1; age <= Math.min(99, cursor); age++) {
-    const previous = frames[cursor - age];
-    const sample = previous.tracks.find((v) => v.id === selected);
-    if (!sample || previous.seq + age !== frame.seq) break;
-    series.push(sample);
+  drawPlot(frame);
+}
+
+const modes = [...document.querySelectorAll<HTMLButtonElement>("#modes button")];
+let mode = "ANIS";
+for (const option of modes) option.onclick = () => {
+  if (mode === option.textContent) return;
+  mode = option.textContent!;
+  drawPlot(history.frames[history.cursor]);
+};
+
+function drawPlot(frame: Frame) {
+  const { frames, cursor } = history;
+  type Track = Frame["tracks"][number];
+  const samples: { track: Track; truth?: Float32Array; other?: Track }[] = [];
+  for (let age = 0; age <= Math.min(99, cursor); age++) {
+    const f = frames[cursor - age];
+    const i = f.tracks.findIndex(t => t.id === selected);
+    if (i < 0 || f.seq + age !== frame.seq) break;
+    samples.push({
+      track: f.tracks[i], truth: f.truth?.[i],
+      other: f.sigma && (ukf ? f.ekf : f.sigma)[i],
+    });
   }
-  series.reverse();
-  const scale =
-    63 / Math.max(6, ...series.map((v) => Math.max(v.limit, v.avg)));
-  el("plot").innerHTML = (["limit", "avg"] as const)
-    .map(
-      (k) =>
-        '<polyline fill="none" stroke="' +
-        (k === "avg" ? "#66e6da" : '#ffc06a" stroke-dasharray="4 4') +
-        '" stroke-width="1.6" points="' +
-        series
-          .map((v, i) =>
-            [(100 - series.length + i) * 2.2, 66 - scale * v[k]].join(","),
-          )
-          .join(" ") +
-        '"/>',
-    )
-    .join("");
+  samples.reverse();
+  const matched = samples.some(s => s.truth);
+  if (!matched) mode = "ANIS";
+  for (const option of modes) {
+    option.disabled = !matched && option.textContent !== "ANIS";
+    option.ariaPressed = String(option.textContent === mode);
+  }
+  const series = (key: "track" | "other") => samples.map(s => {
+    const t = s[key];
+    if (!t) return NaN;
+    if (mode === "ANIS") return t.avg;
+    if (mode === "NEES") return t.nees;
+    const p = s.truth;
+    return p ? Math.hypot(t.mean[0]-p[0], t.mean[2]-p[2], t.mean[4]-p[4]) : NaN;
+  });
+  const primary = series("track"), secondary = frame.sigma ? series("other") : [];
+  const limits = mode === "ANIS" ? samples.map(s => s.track.limit) : [];
+  const maximum = Math.max(mode === "NEES" ? 14.449 : mode === "ANIS" ? 6 : 0.001,
+    ...limits, ...primary.filter(Number.isFinite), ...secondary.filter(Number.isFinite));
+  const y = (value: number) => 66 - 63 * value / maximum;
+  function path(values: number[], style: string) {
+    let d = "", start = true;
+    values.forEach((value, i) => {
+      if (!Number.isFinite(value)) { start = true; return; }
+      d += (start ? "M" : "L") + (100 - values.length + i) * 2.2 + "," + y(value);
+      if (start) d += "h0";
+      start = false;
+    });
+    return d ? `<path d="${d}" fill="none" stroke-width="1.6" stroke-linecap="round" ${style}/>` : "";
+  }
+  const reference = mode === "NEES"
+    ? `<rect width="220" y="${y(14.449)}" height="${y(1.237)-y(14.449)}" fill="#ffc06a22" stroke="#ffc06a88"/>`
+    : path(limits, 'stroke="#ffc06a" stroke-dasharray="4 4"');
+  el("plot").innerHTML = reference + path(secondary, 'stroke="#b8caff" opacity=".55"') +
+    path(primary, 'stroke="#66e6da"');
+  const key = mode === "Error" ? "3D ERROR (m)" : mode === "NEES" ? "NEES · 95% BAND" : "ANIS";
+  el("plotKey").textContent = key + " / LAST 5 S" + (frame.sigma ? (ukf ? " · EKF faint" : " · UKF faint") : "");
+}
+
+let autoFit = true, metadataPending = true, baseScale = 1;
+let origin = [0, 0, 0];
+function fit(frame: Frame) {
+  follow(false);
+  const positions = frame.tracks.map(t => pos(t.mean));
+  if (showTruth && frame.truth)
+    for (const row of frame.truth) if (row) positions.push(pos(row));
+  if (!positions.length) return reset();
+  target = [0, 1, 2].map(i => {
+    const axis = positions.map(p => p[i]);
+    return (Math.min(...axis) + Math.max(...axis)) / 2;
+  });
+  // A single estimate still needs room for its covariance shell.
+  const minimum = frame.tracks.length === 1 ? 3 * Math.sqrt(eigen(frame.tracks[0].cov)[0]) : 0;
+  const radius = Math.max(2, minimum, ...positions.map(p =>
+    Math.hypot(...p.map((v, i) => v - target[i]))));
+  range = radius * 2.8;
+  baseScale = range / 6550;
+  origin = [target[0], target[1], 0];
 }
 
 let yaw = 0,
@@ -413,11 +476,18 @@ function reset() {
   follow(false);
   yaw = 0.27;
   pitch = 0.74;
+  baseScale = 1;
+  origin = [0, 0, 0];
   range = 6550;
   target = [0, 0, -420];
 }
 reset();
-el("reset").onclick = reset;
+el("reset").onclick = () => { autoFit = false; reset(); };
+el("fit").onclick = () => {
+  autoFit = false;
+  const frame = history.frames[history.cursor];
+  if (frame) fit(frame);
+};
 const points = new Float64Array(3 * 1024);
 let pointSize = 0;
 canvas.oncontextmenu = (e) => e.preventDefault();
@@ -431,6 +501,7 @@ canvas.onpointermove = (e) => {
   const dx = e.clientX - last[0],
     dy = e.clientY - last[1];
   last = [e.clientX, e.clientY];
+  if (dx || dy) autoFit = false;
   move += Math.hypot(dx, dy);
   if (e.shiftKey || e.buttons !== 1) {
     follow(false);
@@ -456,7 +527,8 @@ canvas.onpointerup = (e) => {
 };
 canvas.onwheel = (e) => {
   e.preventDefault();
-  range = Math.min(18000, Math.max(140, range * Math.exp(0.001 * e.deltaY)));
+  autoFit = false;
+  range = Math.min(18000 * baseScale, Math.max(140 * baseScale, range * Math.exp(0.001 * e.deltaY)));
 };
 const dot = (a: number[], b: number[]) =>
   a.reduce((s, v, i) => s + v * b[i], 0);
@@ -494,8 +566,8 @@ function motion(t: Frame["tracks"][number]) {
     for (let j = 0; j < 3; j++) {
       const left = center.slice(),
         right = center.slice();
-      left[j] -= 42;
-      right[j] += 42;
+      left[j] -= 42 * range / 6550;
+      right[j] += 42 * range / 6550;
       line(left, right, 1, violet);
     }
     let end = center;
@@ -538,14 +610,31 @@ function circle(x: number, y: number, z: number, r: number, alpha: number) {
     start[1] = end[1];
   }
 }
-for (let i = -2500; i <= 2500; i += 100) {
-  const alpha = i === 0 ? 0.62 : i % 500 === 0 ? 0.28 : 0.09;
-  line([i, -2500, 0], [i, 2500, 0], alpha);
-  line([-2500, i, 0], [2500, i, 0], alpha);
+let fixed = 0, step = 0, gridOrigin = origin;
+function updateGrid() {
+  const raw = range / 65.5;
+  const unit = 10 ** Math.floor(Math.log10(raw));
+  const next = unit * (raw < 1.5 * unit ? 1 : raw < 3.5 * unit ? 2 : raw < 7.5 * unit ? 5 : 10);
+  // Keep a stable grid while panning until the focus approaches its edge.
+  if (Math.max(Math.abs(target[0] - origin[0]), Math.abs(target[1] - origin[1])) > 20 * next)
+    origin = [target[0], target[1], 0];
+  if (next === step && gridOrigin === origin) return false;
+  step = next;
+  gridOrigin = origin;
+  const [x, y] = origin, half = 25 * step;
+  lineSize = 0;
+  for (let i = -25; i <= 25; i++) {
+    const alpha = i === 0 ? 0.62 : i % 5 === 0 ? 0.28 : 0.09;
+    line([x+i*step, y-half, 0], [x+i*step, y+half, 0], alpha);
+    line([x-half, y+i*step, 0], [x+half, y+i*step, 0], alpha);
+  }
+  for (let i = 1; i <= 4; i++) circle(x, y, i * 2.5 * step, 5 * step, 0.15);
+  for (let i = 1; i <= 5; i++) circle(x, y, 0, i * 5 * step, 0.22);
+  fixed = lineSize;
+  const km = half >= 500, width = +(2 * half / (km ? 1000 : 1)).toPrecision(3);
+  el("extent").textContent = `${width} × ${width} ${km ? "KM" : "M"}`;
+  return true;
 }
-for (let i = 1; i <= 4; i++) circle(0, 0, i * 250, 500, 0.15);
-for (let i = 1; i <= 5; i++) circle(0, 0, 0, i * 500, 0.22);
-const fixed = lineSize;
 
 async function start() {
   const adapter = await navigator.gpu?.requestAdapter();
@@ -571,7 +660,7 @@ async function start() {
   const camera = buffer(64, GPUBufferUsage.UNIFORM),
     data = buffer(48 * 1024, GPUBufferUsage.STORAGE),
     mesh = buffer(lines.byteLength, GPUBufferUsage.VERTEX);
-  device.queue.writeBuffer(mesh, 0, lines, 0, fixed);
+
   const uniforms = new Float32Array(16), values = new Float32Array(12 * 1024);
   const tracks: Frame["tracks"] = [], sorted: number[] = [];
   const p = [0, 0, 0], ground = [0, 0, 0], v = [0, 0, 0];
@@ -682,6 +771,13 @@ async function start() {
     const perf = sorted[Math.ceil(samples.length * 0.95) - 1].toFixed(1);
     if (el("perf").textContent !== perf) el("perf").textContent = perf;
     const frame = frames[cursor];
+    if (autoFit && frame?.tracks.length && (recorded || !metadataPending)) {
+      autoFit = false;
+      const { scenario } = recorded ? fileMetadata : liveMetadata;
+      if (scenario !== "linear" && scenario !== "radar") fit(frame);
+      else if (baseScale !== 1) reset();
+      sceneDirty = true;
+    }
     if (seen !== revision) {
       latest = old = undefined;
       seen = revision;
@@ -756,6 +852,7 @@ async function start() {
       for (let i = 0; i < tracks.length; i++) tracks[i] = frame.tracks[i];
       tracks.sort((x, y) => depth(y.mean) - depth(x.mean));
       let offset = 0;
+      if (updateGrid()) device.queue.writeBuffer(mesh, 0, lines, 0, fixed);
       lineSize = fixed;
       if (focus) motion(focus);
       pointSize = 0;
@@ -783,8 +880,8 @@ async function start() {
             text +
             "</span>";
       }
-      label([0, 2500, 0], "N ↑");
-      label([2500, 0, 0], "E →");
+      label([origin[0], origin[1] + 25 * step, 0], "N ↑");
+      label([origin[0] + 25 * step, origin[1], 0], "E →");
       const actual = focus && frame.truth?.[frame.tracks.indexOf(focus)];
       if (showTruth && actual) {
         const truth = pos(actual);
@@ -800,7 +897,7 @@ async function start() {
         values.set(t.lower, offset + 4);
         offset += 12;
         line(ground, p, active ? 0.88 : 0.32);
-        if (active) circle(p[0], p[1], 0, 90, 0.9);
+        if (active) circle(p[0], p[1], 0, 90 * range / 6550, 0.9);
         label(
           p,
           active ? nameOf(t.id) + " · " + Math.round(p[2]) + " m" : "",

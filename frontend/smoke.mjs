@@ -52,6 +52,7 @@ try {
   );
   assert.equal(await page.isVisible("#notice"), false);
   await page.click("#pause");
+  await page.waitForFunction(() => document.querySelector("#status").textContent === "PAUSED");
   const t = await page.textContent("#time");
   await page.waitForTimeout(200);
   assert.equal(await page.textContent("#time"), t);
@@ -110,6 +111,11 @@ try {
     document.querySelector("#status").textContent.includes("LIVE"),
   );
   assert.deepEqual(errors, []);
+  await page.selectOption("#samples", "radar.ssr");
+  await page.waitForFunction(() => document.querySelector("#scenario").textContent.includes("RADAR"));
+  await page.click("#fit");
+  await page.click("#modes button:text-is('NEES')");
+  assert.match(await page.textContent("#plotKey"), /NEES/);
   await page.selectOption("#samples", "compare.ssr");
   await page.waitForFunction(() => document.querySelector("#ekf").textContent === "Nominal");
   await page.locator("input[type=range]").fill("2");
