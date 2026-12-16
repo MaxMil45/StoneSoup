@@ -407,3 +407,14 @@ input {
   font: 11px/1.6 Consolas, monospace;
   margin-bottom: 8px;
 }
+
+#scenario {
+  white-space: nowrap;
+  flex-shrink: 0;
+  max-width: 18em;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#ended:empty {
+  display: none;
+}

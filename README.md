@@ -37,6 +37,14 @@ To run the pieces by hand, start `backend/.venv/Scripts/python backend/stream.py
 
 Drag to orbit, Shift-drag or right-drag to pan, and scroll to zoom. Click a track or use the selector. P95 measures the last 120 animation frame intervals.
 
+## Live aircraft (ADS-B)
+
+Run `python examples/adsb_live.py --airport LHR` and connect the viewer to the local monitor. The example polls every 5 seconds within 30 nautical miles. Use `--airport JFK`, or supply `--lat` and `--lon` together. Options include `--radius` (nautical miles), `--interval` (at least 1 second), `--port` and `--ground`. Use `--record 30` to write 30 scans to an SSR2 file in the system temporary directory instead of streaming.
+
+One constant-velocity Kalman filter follows each ICAO address. Real turns and changes in speed can raise ANIS alerts. During gaps the clouds dim and grow as uncertainty increases. The example backs off on request errors and drops tracks after 60 seconds without a fresh fix. It subtracts `seen_pos` from the snapshot time and honours HTTP 429 `Retry-After`. The [keyless quota](https://www.adsb.lol/docs/open-data/api) of 500 requests per IP per day lasts about 42 minutes at this rate. Timing jitter, approximate measurement noise and fallback to barometric altitude can also cause alerts. This is a tracking demonstration, unsuitable for navigation.
+
+Data: adsb.lol (ODbL)
+
 ## Monitor your own Stone Soup tracker
 
 Install with Python 3.11 or newer:
@@ -59,18 +67,20 @@ For a complete runnable example with clutter, GNN association, initiation and de
 
 - **Feed:** the tracker runs in a worker thread. All viewers share one live feed, paced at `rate_hz` (default 20), and frame time follows the tracker's timestamps.
 - **NIS:** each Gaussian update needs a single hypothesis with a measurement prediction. NIS is computed from the innovation and its predicted covariance, using Stone Soup's angle arithmetic.
-- **Missed detections:** a track updated without a fresh measurement is left out of that tick, and its rolling ANIS history resets.
+- **Timing:** Updates after the previous scan and up to and including the current scan are drawn at their own update time.
+- **Missed detections:** with `coast=True` (default), a current Gaussian prediction after an update keeps the track visible and preserves the ANIS window. The inspector dims the last NIS and ANIS, the plot leaves a gap and no alert fires. Missing states and `coast=False` omit missed tracks and reset their history.
+- **Labels:** pass `label(track)` returning a string or None. By default the monitor checks track metadata for `label`, `name`, then `callsign`. Labels are limited to 16 printable characters. The viewer refreshes `/metadata` every two seconds and merges `labels` and `compare_labels` (tracker B), keyed by decimal track ID. Each map holds up to 2,048 recent entries within a 30,000-byte budget. Save session includes these maps and optional `attribution` in SSR2.
 - **Measurement dimension:** it sets the chi-square bounds and must stay fixed across the stream. ANIS averages up to ten consecutive scores against a 95% upper bound.
 - **State order:** `[x, vx, y, vy, z, vz]` in local ENU metres and m/s. Four-dimensional `[x, vx, y, vy]` states are drawn with zero altitude and unit vertical variance.
 - **Track IDs:** Stone Soup track IDs map to stable integer IDs for the session.
 - **Endpoints:** With one tracker, `/` and `/compare` receive the same single-filter frames.
 - **Ground truth:** pass `monitor(tracker, truths=truth)` with the same ground-truth simulator used by the detector. The monitor reads its current paths without advancing it. A collection of `GroundTruthPath` objects or a callable `truths(timestamp)` returning paths also works. Use the same state order and dimensions as the tracker.
-- **Association:** only exact timestamp matches qualify. Consecutive updates keep their previous path within the association gate (default 200 m). Set `truth_gate` to a positive, finite distance in metres for both trackers. The monitor reports it as `truth_gate_m` in `/metadata`. Remaining tracks and paths are matched one-to-one within that gate, maximizing match count then minimizing total Euclidean position distance. A missed update releases the match.
+- **Association:** only exact timestamp matches qualify. Consecutive updates keep their previous path within the association gate (default 200 m). Set `truth_gate` to a positive, finite distance in metres for both trackers. The monitor reports it as `truth_gate_m` in `/metadata`. Remaining tracks and paths are matched one-to-one within that gate, maximizing match count then minimizing total Euclidean position distance. Coasting retains eligibility. An omitted track releases its match.
 - **NEES:** matched tracks gain a truth overlay and NEES. ANEES and its 95% interval use the matched count. Association and gating can bias scores. The six-dimensional reference limits are illustrative for padded 2D states.
 - **Origins:** browser access is limited to loopback origins and the hosted viewer at `https://maxmil45.github.io`. Pass `allow_origins=("https://your-viewer.example",)` to permit another one.
 - **Chrome:** the hosted page reaches your local producer at `127.0.0.1`, so Chrome may ask once for permission to access devices on your local network.
 
-Scans with no tracks appear as an empty scene. More than 1,024 encoded updates per tracker in one scan raise `ValueError`.
+Scans with no tracks appear as an empty scene. More than 1,024 encoded rows per tracker in one scan raise `ValueError`.
 
 By default, `monitor` blocks until the tracker finishes. Stop an endless simulation with Ctrl+C.
 
@@ -177,7 +187,7 @@ async def publish(socket, observations):
     await stream.run(socket, frames, hz=20)
 ```
 
-Both mappings use integer track IDs. States are Stone Soup Gaussian states or tracks exposing state_vector and covar. Omitting an ID from the state mapping clears its scoring history. A missing score for a present track raises ValueError. The demo viewer assumes 20 Hz, 3 measurement DOF and at most 1,024 tracks.
+Both mappings use integer track IDs. States are Stone Soup Gaussian states or tracks exposing state_vector and covar. Omitting an ID from the state mapping clears its scoring history. A missing score for a present track raises ValueError unless its ID is in `coasting` and has a previous score. The demo viewer assumes 20 Hz, 3 measurement DOF and at most 1,024 tracks.
 
 ## SS01 binary format
 
@@ -187,7 +197,7 @@ One little-endian message per tick at ws://127.0.0.1:8765. Header fields are ASC
 |---|---|---|
 | 0 | u32 | Track ID |
 | 4 | u8 | Filter type (1 = EKF) |
-| 5 | u8 | Flags (bit 0 = high ANIS) |
+| 5 | u8 | Flags (bit 0 = high ANIS, bit 1 = coasting with repeated scores and bit 0 clear) |
 | 6 | u16 | Measurement DOF |
 | 8 | 6 f32 | East, east velocity, north, north velocity, up, up velocity in m and m/s |
 | 32 | 21 f32 | Upper triangle including diagonal in row order |

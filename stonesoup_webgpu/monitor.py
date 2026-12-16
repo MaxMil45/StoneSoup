@@ -1,5 +1,6 @@
 """Adapt Stone Soup trackers to a shared SS01 feed."""
 import asyncio
+import json
 import errno
 import re
 import struct
@@ -71,37 +72,55 @@ def _truth_rows(source, stamp, states, links, gate):
     return rows.tobytes()
 
 
+def _label(track):
+    metadata = getattr(track, "metadata", {}) or {}
+    return next((metadata[k] for k in ("label", "name", "callsign") if metadata.get(k)), None)
+
+
 class _Encoder:
-    def __init__(self, truth_gate):
+    def __init__(self, truth_gate, coast, label):
+        self.previous = None
+        self.coast = coast
+        self.label = label or _label
+        self.labels = {}
         self.truth_gate = truth_gate
         self.ids = {}
         self.links = {}
         self.stream = None
 
     def encode(self, tick, stamp, seconds, tracks, truths):
+        previous, self.previous = self.previous, stamp
         ids, stream = self.ids, self.stream
-        states, scores = {}, {}
+        states, scores, coasting = {}, {}, set()
         for track in tracks:
             state = track.state
-            if not isinstance(state, GaussianStateUpdate) or state.timestamp != stamp:
+            if (not isinstance(state, GaussianState) or state.timestamp is None
+                    or state.timestamp > stamp
+                    or (previous is not None and state.timestamp <= previous)):
                 continue
-            hypothesis = state.hypothesis
+            hypothesis = state.hypothesis if isinstance(state, GaussianStateUpdate) else None
             prediction = getattr(hypothesis, "measurement_prediction", None)
             if prediction is None or not hypothesis:
-                continue
-            measurement = hypothesis.measurement
-            delta = radar_residual(measurement.state_vector, prediction.state_vector)
-            dof = getattr(measurement.measurement_model, "ndim_meas", delta.size)
-            if dof != delta.size or not 1 <= dof <= 65535:
-                raise ValueError("Measurement dimension must match the innovation and fit uint16")
-            if stream is None:
-                self.stream = stream = StoneSoupWebGPUStream(dof=dof)
-                stream.seq = tick
-            elif dof != stream.dof:
-                raise ValueError("monitor requires a fixed measurement dimension across all tracks")
-            score = float(delta @ np.linalg.solve(prediction.covar, delta))
-            if not isfinite(score) or not 0 <= score <= np.finfo(np.float32).max:
-                raise ValueError(f"Invalid NIS for track {track.id}")
+                key = ids.get(str(track.id))
+                if state.timestamp != stamp or not self.coast or stream is None or key not in stream.history:
+                    continue
+                coasting.add(key)
+            else:
+                measurement = hypothesis.measurement
+                delta = radar_residual(measurement.state_vector, prediction.state_vector)
+                dof = getattr(measurement.measurement_model, "ndim_meas", delta.size)
+                if dof != delta.size or not 1 <= dof <= 65535:
+                    raise ValueError("Measurement dimension must match the innovation and fit uint16")
+                if stream is None:
+                    self.stream = stream = StoneSoupWebGPUStream(dof=dof)
+                    stream.seq = tick
+                elif dof != stream.dof:
+                    raise ValueError("monitor requires a fixed measurement dimension across all tracks")
+                score = float(delta @ np.linalg.solve(prediction.covar, delta))
+                if not isfinite(score) or not 0 <= score <= np.finfo(np.float32).max:
+                    raise ValueError(f"Invalid NIS for track {track.id}")
+                key = ids.setdefault(str(track.id), len(ids) + 1)
+                scores[key] = score
             if state.ndim == 4:
                 # The viewer requires a positive definite position covariance.
                 covar = np.pad(state.covar, ((0, 2), (0, 2)))
@@ -109,15 +128,26 @@ class _Encoder:
                 state = GaussianState(np.pad(state.state_vector, ((0, 2), (0, 0))), covar)
             elif state.ndim != 6:
                 raise ValueError("Expected [x, vx, y, vy] or [x, vx, y, vy, z, vz]")
-            key = ids.setdefault(str(track.id), len(ids) + 1)
-            states[key], scores[key] = state, score
+            states[key] = state
+            value = self.label(track)
+            if isinstance(value, str):
+                value = "".join(c for c in value if c.isprintable()).strip()[:16]
+                if value:
+                    self.labels.pop(str(key), None)
+                    self.labels[str(key)] = value
+        # Bound escaped JSON even for non-ASCII labels.
+        while len(self.labels) > 2048:
+            self.labels.pop(next(iter(self.labels)))
+        while len(json.dumps(self.labels)) > 30000:
+            for old in list(self.labels)[:max(1, len(self.labels) // 20)]:
+                del self.labels[old]
         if len(states) > 1024:
             raise ValueError(f"Scan contains {len(states)} tracks, exceeding the limit of 1,024")
         if stream is None:
             # Initial empty scans have no measurement dimension yet.
             packet = HEADER.pack(b"SS01", tick, 0, seconds)
         else:
-            packet = stream.plot_tracks(states, scores, seconds)
+            packet = stream.plot_tracks(states, scores, seconds, coasting=coasting)
         if truths is not None:
             packet += _truth_rows(truths, stamp, states, self.links, self.truth_gate)
         return packet, len(states), len(ids)
@@ -146,11 +176,11 @@ def _scans(tracker, compare):
                       for _, rows in outputs]
 
 
-def _frames(tracker, truths=None, compare=None, truth_gate=200.0):
+def _frames(tracker, truths=None, compare=None, truth_gate=200.0, *, coast=False, label=None, metadata=None):
     if truths is not None and not callable(truths) and not isinstance(truths, GroundTruthReader):
         if iter(truths) is truths:
             truths = tuple(truths)
-    a, b = _Encoder(truth_gate), _Encoder(truth_gate)
+    a, b = _Encoder(truth_gate, coast, label), _Encoder(truth_gate, coast, label)
     for tick, (stamp, groups) in enumerate(_scans(tracker, compare)):
         if not tick:
             start = stamp
@@ -159,10 +189,14 @@ def _frames(tracker, truths=None, compare=None, truth_gate=200.0):
         if compare is not None and callable(truths) and not isinstance(truths, GroundTruthReader):
             paths = tuple(truths(stamp))
         first = a.encode(tick, stamp, seconds, groups[0], paths)
+        if metadata is not None:
+            metadata["labels"] = a.labels.copy()
         if compare is None:
             yield first
             continue
         second = b.encode(tick, stamp, seconds, groups[1], paths)
+        if metadata is not None:
+            metadata["compare_labels"] = b.labels.copy()
         left, right = first[0], second[0]
         packet = (b"SSP1" + struct.pack("<I", len(left)) + left
                   + struct.pack("<I", len(right)) + right)
@@ -227,7 +261,7 @@ class MonitorHandle:
                 'allow="local-network-access; fullscreen"></iframe>')
 
 
-async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, truth_gate, handle=None):
+async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, truth_gate, coast, label, attribution, handle=None):
     info = {"format_version": 1, "mode": "live", "scenario": name,
             "truth_gate_m": truth_gate, "rate_hz": rate_hz, "filters": [name], "producer": {"name": name}}
     feed = SharedFeed()
@@ -236,7 +270,9 @@ async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, com
                   for label, fallback in zip((name, compare_name), "AB")]
         info.update(comparison="trackers", filters=[name, compare_name],
                     scenario=" vs ".join(labels))
-    frames = _frames(tracker, truths, compare, truth_gate)
+    if attribution:
+        info["attribution"] = attribution
+    frames = _frames(tracker, truths, compare, truth_gate, coast=coast, label=label, metadata=info)
     loop = asyncio.get_running_loop()
     stopping = asyncio.Event()
     try:
@@ -275,14 +311,18 @@ async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, com
 
 
 def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allow_origins=(),
-            block=True, compare=None, compare_name="B", truth_gate: float = 200.0):
+            block=True, compare=None, compare_name="B", truth_gate: float = 200.0,
+            coast=True, label=None, attribution=None):
     """Broadcast one scan per tick on loopback until the tracker ends.
 
     By default this blocks. In Jupyter, pass block=False for a MonitorHandle
     with url, viewer_url, running, stop() and wait().
 
     Supply datetime-stamped Gaussian updates with a single predicted measurement
-    and fixed measurement dimension. Missing updates reset that track's ANIS.
+    and fixed measurement dimension. Updates after the previous scan through
+    this scan are drawn at their own update time. With coast=True a Gaussian
+    prediction at the scan stamp preserves ANIS.
+    label(track) overrides metadata labels. attribution credits the source.
     States are interleaved ENU position/velocity pairs (2D adds zero z/vz with unit variances).
     By default both endpoints receive the same stream. With compare set,
     /compare sends both trackers. Each receives the same scan via update_tracker
@@ -290,7 +330,7 @@ def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allo
     truths accepts the detector's GroundTruthReader, an iterable of paths,
     or a function returning paths for a timestamp. truth_gate sets the maximum
     association distance in metres for both trackers (default 200).
-    Each tracker may encode up to 1,024 updates per scan.
+    Each tracker may encode up to 1,024 rows per scan.
     """
     if not isfinite(truth_gate) or truth_gate <= 0:
         raise ValueError("truth_gate must be positive and finite")
@@ -298,7 +338,7 @@ def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allo
         raise ValueError("rate_hz must be positive and finite")
     if compare is not None:
         _validate_pair(tracker, compare)
-    args = tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, truth_gate
+    args = tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, truth_gate, coast, label, attribution
     if not block:
         return MonitorHandle(*args)
     try:
