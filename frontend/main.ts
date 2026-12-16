@@ -1,6 +1,6 @@
 import { interval } from "./consistency.ts";
 import shader from "./gaussian.wgsl?raw";
-import { decode, eigen, saveSession, openSession } from "./frame.ts";
+import { type Metadata, decode, eigen, saveSession, openSession } from "./frame.ts";
 import { HistoryBuffer, review, csv, type Frame } from "./history.ts";
 
 const el = (id: string) => document.getElementById(id)!;
@@ -24,6 +24,13 @@ let ukf = false,
   showTruth = true,
   recorded = false,
   revision = 0;
+let liveMetadata: Metadata = {}, fileMetadata: Metadata = {};
+function showSource() {
+  const { scenario, seed } = recorded ? fileMetadata : liveMetadata;
+  el("scenario").textContent = scenario === "linear" || scenario === "radar"
+    ? scenario.toUpperCase() + (Number.isInteger(seed) ? " · seed " + seed : "")
+    : "UNKNOWN SOURCE";
+}
 function choose(sigma: boolean) {
   ukf = sigma;
   for (const f of [...history.live, ...history.frames])
@@ -40,7 +47,13 @@ button("truth").onclick = () => {
 };
 button("save").onclick = () => {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(saveSession(history.frames));
+  try {
+    link.href = URL.createObjectURL(saveSession(
+      history.frames, recorded ? fileMetadata : liveMetadata, recorded ? "file" : "live",
+    ));
+  } catch (error) {
+    return alert("Cannot save session. " + error);
+  }
   link.download = "stonesoup.ssr";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -53,8 +66,11 @@ file.onchange = async () => {
   file.value = "";
   try {
     if (source.size > 32 * 1024 * 1024) throw Error("32 MiB maximum");
-    history.frames = openSession(await source.arrayBuffer(), ukf);
+    const session = openSession(await source.arrayBuffer(), ukf);
+    history.frames = session.frames;
+    fileMetadata = session.metadata;
     recorded = true;
+    showSource();
     slider.max = String(history.frames.length - 1);
     if (!renderFailed) el("notice").hidden = true;
     seek(0);
@@ -115,12 +131,30 @@ slider.oninput = () => seek(+slider.value);
 el("live").onclick = () => {
   recorded = false;
   history.resumeLive();
+  showSource();
   slider.max = String(Math.max(0, history.frames.length - 1));
   playback(true);
 };
 pick.onchange = () => (selected = +pick.value);
 function connect() {
   const ws = new WebSocket("ws://127.0.0.1:8765/compare");
+  ws.onopen = async () => {
+    liveMetadata = {};
+    showSource();
+    const url = new URL("/metadata", ws.url);
+    url.protocol = url.protocol === "wss:" ? "https:" : "http:";
+    try {
+      const response = await fetch(url, { cache: "no-store" });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (ws.readyState === WebSocket.OPEN && data && typeof data === "object" && !Array.isArray(data)) {
+        liveMetadata = data;
+        showSource();
+      }
+    } catch {
+      // Custom producers may only provide the WebSocket stream.
+    }
+  };
   ws.binaryType = "arraybuffer";
   ws.onmessage = (e) => {
     let frame: Frame;
