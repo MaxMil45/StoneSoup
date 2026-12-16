@@ -3,14 +3,8 @@ struct Track { center:vec4f, abcd:vec4f, ef:vec4f }
 @group(0) @binding(0) var<uniform> cam:Camera;
 @group(0) @binding(1) var<storage,read> tracks:array<Track>;
 
-fn factor(v:vec4f,w:vec2f)->mat3x3f {
-  let a=sqrt(v.x);
-  let b=v.y/a;
-  let c=v.z/a;
-  let d=sqrt(v.w-b*b);
-  let e=(w.x-b*c)/d;
-  let f=sqrt(w.y-c*c-e*e);
-  return mat3x3f(vec3f(a,b,c),vec3f(0,d,e),vec3f(0,0,f));
+fn lower(t:Track)->mat3x3f {
+  return mat3x3f(t.abcd.xyz,vec3f(0,t.abcd.w,t.ef.x),vec3f(0,0,t.ef.y));
 }
 
 // Forward substitution evaluates inverse(L) * v.
@@ -38,7 +32,7 @@ struct Out {
 }
 @vertex fn cube(@builtin(vertex_index) i:u32,@builtin(instance_index) id:u32)->Out {
   let t=tracks[id];
-  let L=factor(t.abcd,t.ef.xy);
+  let L=lower(t);
   let k=array<u32,14>(0,1,2,3,7,1,5,0,4,2,6,7,4,5)[i];
   let corner=vec3f(f32(k&1u),f32((k>>1u)&1u),f32(k>>2u))-0.5;
   let p=t.center.xyz+L*(6.0*corner);
@@ -56,7 +50,7 @@ fn chordIntegral(r:f32,lo:f32,hi:f32,speed:f32)->f32 {
 }
 @fragment fn gaussian(in:Out)->@location(0) vec4f {
   let t=tracks[in.id];
-  let L=factor(t.abcd,t.ef.xy);
+  let L=lower(t);
   let o=whiten(L,cam.eye.xyz-t.center.xyz);
   let v=whiten(L,normalize(in.world-cam.eye.xyz));
   let speed=length(v);

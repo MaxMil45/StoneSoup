@@ -32,7 +32,11 @@ def _truth_rows(source, stamp, states, links):
         v = np.asarray(state.state_vector, dtype="<f4").ravel()
         if v.size not in (4, 6) or not np.isfinite(v).all():
             raise ValueError("Expected a finite 4D or 6D ground truth state")
-        vectors[path.id] = np.pad(v, (0, 6 - v.size))
+        if v.size == 4:
+            padded = np.zeros(6, dtype="<f4")
+            padded[:4] = v
+            v = padded
+        vectors[path.id] = v
 
     rows = np.full((len(states), 6), np.nan, dtype="<f4")
     keys, ids = list(states), list(vectors)
@@ -41,7 +45,7 @@ def _truth_rows(source, stamp, states, links):
     if not keys or not ids:
         return rows.tobytes()
     estimates = [np.asarray(s.state_vector).ravel()[::2] for s in states.values()]
-    distances = cdist(estimates, np.stack(list(vectors.values()))[:, ::2])
+    distances = cdist(estimates, np.asarray(list(vectors.values()))[:, ::2])
     gate = 200.0
     columns = {key: j for j, key in enumerate(ids)}
     free = []
@@ -53,6 +57,9 @@ def _truth_rows(source, stamp, states, links):
             distances[:, j] = np.inf
         else:
             free.append(i)
+
+    if not free:
+        return rows.tobytes()
 
     # One forbidden edge costs more than all feasible edges combined.
     cost = distances[free]

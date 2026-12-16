@@ -1,54 +1,49 @@
 import { nees } from "./consistency.ts";
 
-// Mirror the shader's Cholesky pivots in float32 before uploading a matrix.
-function usableCovariance([a, b, c, d, e, f]: number[]) {
+// Validate float32 pivots once and retain L in column order for GPU upload.
+export function factor([a, b, c, d, e, f]: number[]) {
   const round = Math.fround;
   const x = round(Math.sqrt(a));
   const y = round(b / x),
     z = round(c / x);
   const u = round(Math.sqrt(round(d - round(y * y))));
   const v = round(round(e - round(y * z)) / u);
-  return x > 0 && u > 0 && round(round(f - round(z * z)) - round(v * v)) > 0;
+  const w = round(round(f - round(z * z)) - round(v * v));
+  if (!(x > 0 && u > 0 && w > 0)) throw Error("Invalid SS01 state");
+  return [x, y, z, u, v, round(Math.sqrt(w))];
 }
 
-function unpack(buf: ArrayBuffer) {
-  const d = new DataView(buf),
+function unpack(buf: ArrayBuffer, offset: number, size: number) {
+  const d = new DataView(buf, offset, size),
     u = (o: number) => d.getUint32(o, true),
     f = (o: number) => d.getFloat32(o, true);
-  if (
-    buf.byteLength < 16 ||
-    u(0) !== 0x31305353 ||
-    buf.byteLength !== 16 + 128 * u(8)
-  )
+  if (u(0) !== 0x31305353 || size !== 16 + 128 * u(8))
     throw Error("Invalid SS01 frame");
-  const tracks = Array.from({ length: u(8) }, (_, i) => {
-    const p = 16 + i * 128;
-    const upper = Array.from({ length: 21 }, (_, j) => f(p + 32 + j * 4));
-    return {
+  if (!Number.isFinite(f(12))) throw Error("Invalid SS01 state");
+  const tracks = [], ids = new Set<number>();
+  const floats = new Float32Array(buf, offset, size / 4);
+  for (let p = 16; p < size; p += 128) {
+    if (ids.has(u(p))) throw Error("Invalid SS01 state");
+    ids.add(u(p));
+    for (let j = p / 4 + 2; j < p / 4 + 32; j++)
+      if (!Number.isFinite(floats[j])) throw Error("Invalid SS01 state");
+    const upper = floats.subarray(p / 4 + 8, p / 4 + 29);
+    const cov = [upper[0], upper[2], upper[4], upper[11], upper[13], upper[18]];
+    tracks.push({
       id: u(p),
       type: d.getUint8(p + 4),
       flags: d.getUint8(p + 5),
       dof: d.getUint16(p + 6, true),
-      mean: Array.from({ length: 6 }, (_, j) => f(p + 8 + j * 4)),
+      mean: floats.subarray(p / 4 + 2, p / 4 + 8),
       upper,
       nees: NaN,
-      cov: [0, 2, 4, 11, 13, 18].map((j) => upper[j]),
+      cov,
+      lower: factor(cov),
       nis: f(p + 116),
       avg: f(p + 120),
       limit: f(p + 124),
-    };
-  });
-  if (
-    !Number.isFinite(f(12)) ||
-    new Set(tracks.map((t) => t.id)).size !== tracks.length ||
-    tracks.some(
-      (t) =>
-        ![...t.mean, ...t.upper, t.nis, t.avg, t.limit].every(
-          Number.isFinite,
-        ) || !usableCovariance(t.cov),
-    )
-  )
-    throw Error("Invalid SS01 state");
+    });
+  }
   return { seq: u(4), time: f(12), tracks };
 }
 
@@ -61,8 +56,8 @@ function decodeSS01(buf: ArrayBuffer, ukf = false, singleOnly = false) {
   const singleTruth = buf.byteLength === size + 24 * n;
   if ((singleOnly && paired) || n > 1024 || (!paired && !singleTruth && buf.byteLength !== size))
     throw Error("Invalid frame size");
-  const base = unpack(buf.slice(0, size));
-  const other = paired ? unpack(buf.slice(size, 2 * size)) : undefined;
+  const base = unpack(buf, 0, size);
+  const other = paired ? unpack(buf, size, size) : undefined;
   if (
     other &&
     (other.seq !== base.seq ||
@@ -80,9 +75,7 @@ function decodeSS01(buf: ArrayBuffer, ukf = false, singleOnly = false) {
   const truth = paired || singleTruth
     ? ekf.map((t, i) => {
         const offset = (paired ? 2 : 1) * size + i * 24;
-        const row = Array.from({ length: 6 }, (_, j) =>
-          d.getFloat32(offset + j * 4, true),
-        );
+        const row = new Float32Array(buf, offset, 6);
         if (!paired && row.every(Number.isNaN)) return undefined;
         if (!row.every(Number.isFinite)) throw Error("Invalid ground truth");
         t.nees = nees(t.mean, row, t.upper);
