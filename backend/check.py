@@ -24,6 +24,12 @@ def check_packets():
     assert paired.hexdigest() == "042f257ab46ddb257fb970f40d9f3fc835f502e852ade2f45c1a4976204c31df"
     assert root.hexdigest() == "2911fd9e895839406ea5ff0eca61fae34b530dca8d2eb6da89715dce0d215f1d"
 
+    # Pin the radar stream too: its RNG order is easy to disturb unnoticed.
+    radar_hash = hashlib.sha256()
+    for packet in islice(packets("radar"), 100):
+        radar_hash.update(packet)
+    assert radar_hash.hexdigest() == "20e5bb77f3fe240aad8e62f50298421f2097880477873b2dd070e716e275f662"
+
     radar = list(islice(packets("radar"), 4))
     assert len(radar) == 4 and radar == list(islice(packets("radar"), 4))
     for tick, packet in enumerate(radar):

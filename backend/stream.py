@@ -146,6 +146,28 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
         t = tick/20
         stamp = start + timedelta(seconds=t)
         scores, sigma_scores = {}, {}
+
+        # Measure and filter one track. The loop interleaves this with each
+        # track's truth step so its RNG draw order matches the original demo.
+        def observe(k, a):
+            rng = streams[k]
+            if radar:
+                noise = rng.normal(size=(3, 1)) * np.sqrt(sensor.covar().diagonal()).reshape(3, 1)
+                z = sensor.function(State(a), noise=noise)
+            else:
+                z = a[::2] + rng.normal(size=3)*[380,320,210]
+            obs = Detection(z, timestamp=stamp, measurement_model=sensor)
+            filters = [(predict, update, states, scores)]
+            if compare:
+                filters.append((sigma_predict, sigma_update, sigma_states, sigma_scores))
+            for predictor, updater, estimates, nis in filters:
+                prior = predictor.predict(estimates[k], timestamp=stamp)
+                expected = updater.predict_measurement(prior)
+                residual = (radar_residual(obs.state_vector, expected.state_vector)
+                            if radar else z - np.asarray(expected.state_vector).ravel())
+                nis[k] = residual @ np.linalg.solve(expected.covar, residual)
+                estimates[k] = updater.update(SingleHypothesis(prior, obs, expected))
+
         for k in list(truth):
             a = truth[k]
             rng = streams[k]
@@ -164,6 +186,8 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
                     a[1], a[3] = -a[3], a[1]
             elif turn and k == 1 and tick == 300:
                 a[1], a[3] = -50., 85.
+            if not live:
+                observe(k, a)
 
         while live and len(truth) < tracks:
             k = next(serial)
@@ -185,24 +209,9 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
             if compare:
                 sigma_states[k] = states[k]
 
-        for k, a in truth.items():
-            rng = streams[k]
-            if radar:
-                noise = rng.normal(size=(3, 1)) * np.sqrt(sensor.covar().diagonal()).reshape(3, 1)
-                z = sensor.function(State(a), noise=noise)
-            else:
-                z = a[::2] + rng.normal(size=3)*[380,320,210]
-            obs = Detection(z, timestamp=stamp, measurement_model=sensor)
-            filters = [(predict, update, states, scores)]
-            if compare:
-                filters.append((sigma_predict, sigma_update, sigma_states, sigma_scores))
-            for predictor, updater, estimates, nis in filters:
-                prior = predictor.predict(estimates[k], timestamp=stamp)
-                expected = updater.predict_measurement(prior)
-                residual = (radar_residual(obs.state_vector, expected.state_vector)
-                            if radar else z - np.asarray(expected.state_vector).ravel())
-                nis[k] = residual @ np.linalg.solve(expected.covar, residual)
-                estimates[k] = updater.update(SingleHypothesis(prior, obs, expected))
+        if live:
+            for k, a in truth.items():
+                observe(k, a)
         packet = stream.plot_tracks(states, scores, t)
         if compare:
             packet += ukf.plot_tracks(sigma_states, sigma_scores, t, filter_type=2)
