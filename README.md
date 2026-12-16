@@ -161,6 +161,7 @@ For consistent Gaussian errors the two-sided 95% reference interval is [1.237, 1
 
 ## Review a track
 
+- When a covariance volume is too small to see, a diamond marks the track and a short tick shows its horizontal heading. **Labels** shows track names where they fit and starts on for sources with labels and up to 80 tracks.
 - **Fit view** frames the current estimates and visible truth positions. The grid spacing follows zoom. Sources other than `linear` and `radar` fit once on the first non-empty frame unless you have moved the camera.
 - The five-second plot shows **ANIS** and its upper bound. With matched truth in the window, choose **NEES** for the 95% band or **Error** for 3D position error in metres. The other filter appears faintly in paired EKF/UKF sessions. Independent trackers show only the selected tracker.
 - **Follow** centers the camera on the selected estimate. Pan to release the camera or use **Reset view** for the full grid.
