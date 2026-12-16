@@ -2,7 +2,7 @@ import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 const python =
   ["../backend/.venv/Scripts/python.exe", "../backend/.venv/bin/python"].find(
     existsSync,
@@ -127,6 +127,25 @@ try {
   await page.locator("input[type=range]").fill("100");
   await page.waitForFunction(() => document.querySelector("#state").textContent.includes("TRACKER B"));
   await page.click("#ekf");
+  // Wrap one synthetic demo packet in SSR2 with stale scores and an untrusted label.
+  const sample = readFileSync("../examples/turn.ssr");
+  const packet = sample.subarray(4, 8 + sample.readUInt32LE(4));
+  const labels = {};
+  for (let i = 0; i < packet.readUInt32LE(12); i++) {
+    const offset = 20 + i * 128;
+    labels[packet.readUInt32LE(offset)] = "<b>TEST</b>";
+    packet[offset + 5] = 2;
+  }
+  const meta = Buffer.from(JSON.stringify({ labels, attribution: "Test data" }));
+  const header = Buffer.alloc(8);
+  header.write("SSR2");
+  header.writeUInt32LE(meta.length, 4);
+  await page.setInputFiles("#file", { name: "coast.ssr", mimeType: "application/octet-stream",
+    buffer: Buffer.concat([header, meta, packet]) });
+  await page.waitForFunction(() => document.querySelector("#state").textContent.includes("COASTING"));
+  assert.equal(await page.locator("#pick option").first().textContent(), "<b>TEST</b>");
+  assert.equal(await page.locator("#tags b").count(), 0);
+  assert.equal(await page.textContent("#credit"), "Test data");
   await page.click("#live");
   await page.waitForFunction(() => document.querySelector("#status").textContent.includes("LIVE"));
   await page.evaluate(() => {
