@@ -8,7 +8,7 @@ from itertools import islice
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
-from stream import StoneSoupWebGPUStream, frame_server, metadata, simulation, unpack_frame
+from stream import LiveFeed, StoneSoupWebGPUStream, frame_server, metadata, simulation, unpack_frame
 
 
 def packets(scenario):
@@ -60,5 +60,44 @@ async def check_server(packet):
         await asyncio.to_thread(fetch)
 
 
+async def check_live():
+    feed = LiveFeed("linear", 2, 17)
+    async with frame_server(feed, metadata=feed.info, port=0) as server:
+        port = server.sockets[0].getsockname()[1]
+        url = f"ws://127.0.0.1:{port}"
+        clock = asyncio.create_task(feed.run())
+        try:
+            async with asyncio.timeout(5), connect(url) as first:
+                for _ in range(4):
+                    await first.recv()
+                async with connect(url + "/compare") as late:
+                    packet = await late.recv()
+                    seq, _, _ = unpack_frame(packet[:272])
+                    assert seq >= 3
+                    # Compare the next tick since the initial snapshot may already
+                    # have been consumed on the first connection.
+                    packet = await late.recv()
+                    root = await first.recv()
+                    while unpack_frame(root)[0] < unpack_frame(packet[:272])[0]:
+                        root = await first.recv()
+                    assert packet.startswith(root)
+
+                def fetch():
+                    conn = HTTPConnection("127.0.0.1", port, timeout=3)
+                    conn.request("GET", "/metadata")
+                    with conn.getresponse() as response:
+                        info = json.load(response)
+                    conn.close()
+                    return info
+
+                info = await asyncio.to_thread(fetch)
+                assert info["mode"] == "live" and info["seed"] == 17
+                assert info["tick"] > seq and info["active_tracks"] == 2
+        finally:
+            clock.cancel()
+            await asyncio.gather(clock, return_exceptions=True)
+
+
 if __name__ == "__main__":
     asyncio.run(check_server(check_packets()))
+    asyncio.run(check_live())

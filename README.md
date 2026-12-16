@@ -27,6 +27,16 @@ To run the pieces by hand, start `backend/.venv/Scripts/python backend/stream.py
 
 Drag to orbit, Shift-drag or right-drag to pan, and scroll to zoom. Click a track or use the selector. P95 measures the last 120 animation frame intervals.
 
+## Live mode
+
+Run `.\start.ps1 -Live` or `./start.sh --live`. For radar try `.\start.ps1 -Live -Scenario radar -Tracks 16` or `./start.sh --live radar 16`. To reproduce a run, start the backend directly with `python backend/stream.py --live --scenario radar --tracks 16 --seed 13`. The producer prints its random unsigned 32-bit seed when you omit `--seed`.
+
+One worker computes both filters once per tick, even without viewers. Both endpoints share a clock. Joining or reconnecting gives you the latest frame. A slow socket has two pending frames and loses the oldest on overflow. Simulation time is always tick / 20 seconds. The uint32 sequence lasts about 6.8 years at 20 Hz. The default loop still restarts independently for each connection every 40 seconds.
+
+Tracks enter at an edge of the 5 × 5 km square and head inward. Each has a 20% chance of a scheduled unmodelled 90° turn between 7 and 20 seconds of age. Leaving the square or reaching 60 seconds retires the ID permanently and immediately creates a replacement. Select an earlier frame to inspect an ended track. CSV includes only frames where that ID existed. SSR2 preserves the live mode and seed.
+
+On a Windows host, 40 warm ticks with 25 tracks and both filters averaged 26 ms linear and 54 ms radar against a 50 ms budget. Live linear defaults to 25 tracks and allows up to 32. Live radar defaults to 20 and allows up to 25 with a warning; at 25 radar tracks a loaded test machine ran at 17.6 Hz and fell 6.3 s behind in 40 s. For slower machines reduce `--tracks` if `lag_ms` keeps growing. This measures how late the latest frame was against the shared schedule. The producer catches up without skipping simulation steps. Live `/metadata` replaces loop duration and tick count with `tick`, `active_tracks`, `total_tracks_created` and `lag_ms`, and reports `mode` and `seed`.
+
 ## External producers
 
 With the demo stopped, run `backend/.venv/Scripts/python examples/producer.py` from the repository root (use `backend/.venv/bin/python` on Unix). In frontend run `npm run dev`. Open [the root feed](http://localhost:5173/?producer=ws://127.0.0.1:8765/) on the port Vite prints. The example tracks four orbiting targets indefinitely with its own EKF and serves single frames on both paths.
@@ -74,7 +84,7 @@ For consistent Gaussian errors the two-sided 95% reference interval is [1.237, 1
 - **12 s trail** shows up to the last 240 estimated position changes. The white dashed line projects the current velocity three seconds forward. Neither is ground truth. The trail stops at sequence breaks.
 - Amber timeline marks show the highest ANIS in each uninterrupted run of alerts for the selected track. Use the chevrons to jump between peaks. The arrow keys step by 50 ms when the slider and selector are unfocused.
 - Scrub to pause. Play resumes from the cursor. When the live buffer (up to 80 seconds) would overwrite a paused or replaying window, the viewer preserves that window until you click **Live**. Playback stops at the end of a preserved window.
-- **Export track CSV** downloads the selected track's entire review window, including sequence, simulation time, state, scores, threshold and alert flag. The simulation clock and sequence restart every 40 seconds.
+- **Export track CSV** downloads the selected track's entire review window, including sequence, simulation time, state, scores, threshold and alert flag. In loop mode the simulation clock and sequence restart every 40 seconds.
 
 ## Reproduce the warning
 
