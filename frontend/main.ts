@@ -34,9 +34,22 @@ function showSource() {
         : "") || "UNKNOWN SOURCE";
 }
 function choose(sigma: boolean) {
+  const frame = history.frames[history.cursor];
+  const from = frame?.pair && frame.tracks.find((t) => t.id === selected);
   ukf = sigma;
-  for (const f of [...history.live, ...history.frames])
-    f.tracks = ukf && f.sigma ? f.sigma : f.ekf;
+  for (const f of new Set([...history.live, ...history.frames])) {
+    if (f.pair) Object.assign(f, f.pair[Number(ukf)]);
+    else f.tracks = ukf && f.sigma ? f.sigma : f.ekf;
+  }
+  // Independent trackers share no IDs: keep the nearest track instead.
+  if (from) {
+    const p = pos(from.mean);
+    let best = Infinity;
+    for (const t of frame.tracks) {
+      const d = Math.hypot(...pos(t.mean).map((v, k) => v - p[k]));
+      if (d < best) [best, selected] = [d, t.id];
+    }
+  }
   button("ekf").ariaPressed = String(!ukf);
   button("ukf").ariaPressed = String(ukf);
   revision++;
@@ -198,6 +211,7 @@ function connect() {
       const data = await response.json();
       if (ws.readyState === WebSocket.OPEN && data && typeof data === "object" && !Array.isArray(data)) {
         liveMetadata = data;
+        if (!recorded) revision++;
         if (data.status === "computing" && !connected && !recorded && !renderFailed)
           el("notice").textContent = "Computing tracks - waiting for the first frame";
         showSource();
@@ -233,6 +247,34 @@ function connect() {
   };
 }
 let endTimer = 0;
+function trackerSummary(pair: NonNullable<Frame["pair"]>) {
+  const { filters } = recorded ? fileMetadata : liveMetadata;
+  const withTruth = pair.some((side) => side.truth && side.tracks.length);
+  const columns = pair.map(({ tracks, truth }, i) => {
+    const name = Array.isArray(filters) && filters[i];
+    button(i ? "ukf" : "ekf").textContent =
+      typeof name === "string" && name.trim() ? name : "AB"[i];
+    const column = document.createElement("div");
+    const lines = [tracks.length + " tracks", tracks.filter(t => t.flags & 1).length + " alerts"];
+    if (withTruth) {
+      let count = 0, score = 0, distance = 0;
+      truth?.forEach((row, j) => {
+        if (!row) return;
+        count++;
+        score += tracks[j].nees;
+        distance += Math.hypot(...pos(tracks[j].mean).map((x, k) => x - row[k * 2]));
+      });
+      lines.push(count + " matched",
+        "ANEES " + (count && Number.isFinite(score) ? (score / count).toFixed(2) : "-"),
+        "95% " + (count ? interval(count).map(x => x.toFixed(2)).join("-") : "-"),
+        "Mean " + (count ? (distance / count).toFixed(1) + " m" : "-"));
+    }
+    column.textContent = lines.join("\n");
+    return column;
+  });
+  el("summary").replaceChildren(...columns);
+}
+
 let pickerIds: number[] = [];
 function inspect(frame: Frame) {
   const { frames, cursor } = history;
@@ -256,8 +298,16 @@ function inspect(frame: Frame) {
   const i = tracks.indexOf(t),
     actual = frame.truth?.[i];
   const matched = frame.truth?.filter(Boolean).length ?? 0;
-  el("compare").hidden = !matched;
-  el("filters").hidden = !frame.sigma;
+  el("compare").hidden = !frame.pair && !matched;
+  el("filters").hidden = !frame.pair && !frame.sigma;
+  el("filterTitle").textContent = frame.pair ? "SELECT TRACKER" : "3D ERROR · SELECT FILTER";
+  el("summary").hidden = !frame.pair;
+  for (const id of ["delta", "anees", "bounds"]) el(id).hidden = !!frame.pair;
+  if (frame.pair) trackerSummary(frame.pair);
+  else if (frame.sigma && !actual) {
+    button("ekf").textContent = "EKF";
+    button("ukf").textContent = "UKF";
+  }
   el("nees").hidden = !actual;
   button("truth").disabled = !actual;
   button("save").disabled = false;
@@ -295,7 +345,7 @@ function inspect(frame: Frame) {
     " m/s   ·   Dashed line = 3 s projection";
   pick.value = String(selected);
   el("state").innerHTML =
-    (t.type === 1 ? "EKF" : t.type === 2 ? "UKF" : "FILTER " + t.type) +
+    (frame.pair ? "TRACKER " + (ukf ? "B" : "A") : t.type === 1 ? "EKF" : t.type === 2 ? "UKF" : "FILTER " + t.type) +
     " &nbsp; / &nbsp; " +
     (t.flags & 1 ? '<span class="warn">⚠ HIGH ANIS</span>' : "● NOMINAL");
   document.querySelector("tbody")!.innerHTML = ["E", "N", "U"]

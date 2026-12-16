@@ -34,14 +34,19 @@ def make_tracker():
     detector = SimpleDetectionSimulator(
         truth, sensor, np.array([[-3000, 3000], [-3000, 3000], [0, 1200]]),
         detection_probability=.97, clutter_rate=2)
+    return build_tracker(detector, initial, motion), truth
+
+
+def build_tracker(detector, initial, motion, min_points=3):
+    sensor = detector.measurement_model
     predictor = ExtendedKalmanPredictor(motion)
     updater = ExtendedKalmanUpdater(sensor)
     associator = GNNWith2DAssignment(
         DistanceHypothesiser(predictor, updater, Mahalanobis(), missed_distance=4.5))
     deleter = UpdateTimeDeleter(timedelta(seconds=.25))
     initiator = MultiMeasurementInitiator(initial, deleter, associator, updater,
-                                          measurement_model=sensor, min_points=3)
-    return MultiTargetTracker(initiator, deleter, detector, associator, updater), truth
+                                          measurement_model=sensor, min_points=min_points)
+    return MultiTargetTracker(initiator, deleter, detector, associator, updater)
 
 
 if __name__ == "__main__":

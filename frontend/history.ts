@@ -5,7 +5,7 @@ export type Frame = ReturnType<typeof decode>;
 // A detached paused window can coexist with the live window.
 const budget = 128 * 1024 * 1024;
 const cost = (f: Frame) =>
-  f.raw.byteLength + 512 + f.tracks.length * (f.sigma ? 2048 : 1024);
+  f.raw.byteLength + 512 + (f.ekf.length + (f.pair?.[1].tracks.length ?? f.sigma?.length ?? 0)) * 1024;
 
 // Preserve a bounded review window when the live ring starts evicting frames.
 export class HistoryBuffer {
@@ -80,8 +80,10 @@ function decimal(value: number) {
 }
 
 export function csv(frames: Frame[], id: number) {
+  const independent = frames.some((f) => f.pair);
   const header =
-    "sequence,time_s,track_id,east_m,ve_mps,north_m,vn_mps,up_m,vu_mps,nis,anis,anis_upper,alert,nees_ekf,nees_ukf";
+    "sequence,time_s,track_id,east_m,ve_mps,north_m,vn_mps,up_m,vu_mps,nis,anis,anis_upper,alert," +
+    (independent ? "nees" : "nees_ekf,nees_ukf");
   const rows = review(frames, id).samples.flatMap((t, i) =>
     t
       ? [
@@ -91,7 +93,7 @@ export function csv(frames: Frame[], id: number) {
             id,
             ...[...t.mean, t.nis, t.avg, t.limit].map(decimal),
             t.flags & 1,
-            ...[frames[i].ekf, frames[i].sigma].map((tracks) => {
+            ...(independent ? [frames[i].tracks] : [frames[i].ekf, frames[i].sigma]).map((tracks) => {
               const value = tracks?.find((v) => v.id === id)?.nees;
               return Number.isFinite(value) ? String(value) : "";
             }),

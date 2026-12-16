@@ -110,6 +110,19 @@ try {
     document.querySelector("#status").textContent.includes("LIVE"),
   );
   assert.deepEqual(errors, []);
+  await page.selectOption("#samples", "compare.ssr");
+  await page.waitForFunction(() => document.querySelector("#ekf").textContent === "Nominal");
+  await page.locator("input[type=range]").fill("2");
+  await page.waitForFunction(() => document.querySelector("#pick").options.length > 0);
+  assert.match(await page.innerText("#summary"), /ANEES [0-9.]+/);
+  assert.equal(await page.textContent("#ukf"), "High Q");
+  await page.click("#ukf");
+  await page.waitForFunction(() => document.querySelector("#pick").options.length === 0);
+  await page.locator("input[type=range]").fill("100");
+  await page.waitForFunction(() => document.querySelector("#state").textContent.includes("TRACKER B"));
+  await page.click("#ekf");
+  await page.click("#live");
+  await page.waitForFunction(() => document.querySelector("#status").textContent.includes("LIVE"));
   await page.evaluate(() => {
     const original = GPUCanvasContext.prototype.getCurrentTexture;
     GPUCanvasContext.prototype.getCurrentTexture = () => {

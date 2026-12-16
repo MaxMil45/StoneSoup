@@ -1,6 +1,8 @@
-"""Adapt a single Stone Soup tracker to a shared SS01 feed."""
+"""Adapt Stone Soup trackers to a shared SS01 feed."""
 import asyncio
 import errno
+import re
+import struct
 from html import escape
 from threading import Event, Thread
 from urllib.parse import quote
@@ -63,17 +65,14 @@ def _truth_rows(source, stamp, states, links):
     return rows.tobytes()
 
 
-def _frames(tracker, truths=None):
-    links = {}
-    if truths is not None and not callable(truths) and not isinstance(truths, GroundTruthReader):
-        if iter(truths) is truths:
-            truths = tuple(truths)
-    ids = {}
-    stream = None
-    start = None
-    for tick, (stamp, tracks) in enumerate(tracker):
-        if start is None:
-            start = stamp
+class _Encoder:
+    def __init__(self):
+        self.ids = {}
+        self.links = {}
+        self.stream = None
+
+    def encode(self, tick, stamp, seconds, tracks, truths):
+        ids, stream = self.ids, self.stream
         states, scores = {}, {}
         for track in tracks:
             state = track.state
@@ -89,7 +88,7 @@ def _frames(tracker, truths=None):
             if dof != delta.size or not 1 <= dof <= 65535:
                 raise ValueError("Measurement dimension must match the innovation and fit uint16")
             if stream is None:
-                stream = StoneSoupWebGPUStream(dof=dof)
+                self.stream = stream = StoneSoupWebGPUStream(dof=dof)
                 stream.seq = tick
             elif dof != stream.dof:
                 raise ValueError("monitor requires a fixed measurement dimension across all tracks")
@@ -105,15 +104,60 @@ def _frames(tracker, truths=None):
                 raise ValueError("Expected [x, vx, y, vy] or [x, vx, y, vy, z, vz]")
             key = ids.setdefault(str(track.id), len(ids) + 1)
             states[key], scores[key] = state, score
-        seconds = (stamp - start).total_seconds()
         if stream is None:
             # Initial empty scans have no measurement dimension yet.
             packet = HEADER.pack(b"SS01", tick, 0, seconds)
         else:
             packet = stream.plot_tracks(states, scores, seconds)
         if truths is not None:
-            packet += _truth_rows(truths, stamp, states, links)
-        yield packet, len(states), len(ids)
+            packet += _truth_rows(truths, stamp, states, self.links)
+        return packet, len(states), len(ids)
+
+
+def _validate_pair(tracker, compare):
+    if getattr(tracker, "detector", None) is None:
+        raise TypeError("Comparison requires a detector on the first tracker")
+    for item in (tracker, compare):
+        if not callable(getattr(item, "update_tracker", None)):
+            raise TypeError("Both trackers must implement update_tracker(time, detections)")
+
+
+def _scans(tracker, compare):
+    if compare is None:
+        for stamp, tracks in tracker:
+            yield stamp, (tracks,)
+        return
+    _validate_pair(tracker, compare)
+    for stamp, detections in tracker.detector:
+        outputs = [item.update_tracker(stamp, detections) for item in (tracker, compare)]
+        if any(time != stamp for time, _ in outputs):
+            raise ValueError("Tracker timestamps must match the detector scan")
+        # Stone Soup returns sets. Give seeded comparisons repeatable row order.
+        yield stamp, [sorted(rows, key=lambda t: tuple(t.state_vector.ravel()))
+                      for _, rows in outputs]
+
+
+def _frames(tracker, truths=None, compare=None):
+    if truths is not None and not callable(truths) and not isinstance(truths, GroundTruthReader):
+        if iter(truths) is truths:
+            truths = tuple(truths)
+    a, b = _Encoder(), _Encoder()
+    for tick, (stamp, groups) in enumerate(_scans(tracker, compare)):
+        if not tick:
+            start = stamp
+        seconds = (stamp - start).total_seconds()
+        paths = truths
+        if compare is not None and callable(truths) and not isinstance(truths, GroundTruthReader):
+            paths = tuple(truths(stamp))
+        first = a.encode(tick, stamp, seconds, groups[0], paths)
+        if compare is None:
+            yield first
+            continue
+        second = b.encode(tick, stamp, seconds, groups[1], paths)
+        left, right = first[0], second[0]
+        packet = (b"SSP1" + struct.pack("<I", len(left)) + left
+                  + struct.pack("<I", len(right)) + right)
+        yield packet, [first[1], second[1]], [first[2], second[2]]
 
 
 class MonitorHandle:
@@ -174,11 +218,16 @@ class MonitorHandle:
                 'allow="local-network-access; fullscreen"></iframe>')
 
 
-async def _run(tracker, truths, port, rate_hz, name, allow_origins, handle=None):
+async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, handle=None):
     info = {"format_version": 1, "mode": "live", "scenario": name,
             "rate_hz": rate_hz, "filters": [name], "producer": {"name": name}}
     feed = SharedFeed()
-    frames = _frames(tracker, truths)
+    if compare is not None:
+        labels = [re.sub(r"[^a-zA-Z0-9 _.-]", "", label).strip()[:14] or fallback
+                  for label, fallback in zip((name, compare_name), "AB")]
+        info.update(comparison="trackers", filters=[name, compare_name],
+                    scenario=" vs ".join(labels))
+    frames = _frames(tracker, truths, compare)
     loop = asyncio.get_running_loop()
     stopping = asyncio.Event()
     try:
@@ -189,6 +238,8 @@ async def _run(tracker, truths, port, rate_hz, name, allow_origins, handle=None)
         raise
     async with server:
         url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        if compare is not None:
+            url += "/compare"
         if handle is None:
             print(f"Streaming {name} at {url}", flush=True)
         else:
@@ -203,7 +254,8 @@ async def _run(tracker, truths, port, rate_hz, name, allow_origins, handle=None)
             packet, active, total = result
             info.update(tick=tick, active_tracks=active, total_tracks_created=total,
                         lag_ms=round(max(0, loop.time() - deadline) * 1000, 2))
-            feed.publish(packet, packet)
+            single = packet if compare is None else packet[8:8 + struct.unpack_from("<I", packet, 4)[0]]
+            feed.publish(single, packet)
             tick += 1
             delay = deadline - loop.time()
             if delay > 0:
@@ -214,7 +266,7 @@ async def _run(tracker, truths, port, rate_hz, name, allow_origins, handle=None)
 
 
 def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allow_origins=(),
-            block=True):
+            block=True, compare=None, compare_name="B"):
     """Broadcast one scan per tick on loopback until the tracker ends.
 
     By default this blocks. In Jupyter, pass block=False for a MonitorHandle
@@ -223,13 +275,17 @@ def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allo
     Supply datetime-stamped Gaussian updates with a single predicted measurement
     and fixed measurement dimension. Missing updates reset that track's ANIS.
     States are interleaved ENU position/velocity pairs (2D adds zero z/vz with unit variances).
-    Both / and /compare receive the same single-filter stream.
+    By default both endpoints receive the same stream. With compare set,
+    /compare sends both trackers. Each receives the same scan via update_tracker
+    from the first detector. The second detector is ignored.
     truths accepts the detector's GroundTruthReader, an iterable of paths,
     or a function returning paths for a timestamp. Matches use a 200 m gate.
     """
     if not isfinite(rate_hz) or rate_hz <= 0:
         raise ValueError("rate_hz must be positive and finite")
-    args = tracker, truths, port, rate_hz, name, allow_origins
+    if compare is not None:
+        _validate_pair(tracker, compare)
+    args = tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name
     if not block:
         return MonitorHandle(*args)
     try:

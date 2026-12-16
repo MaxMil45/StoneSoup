@@ -26,6 +26,7 @@
         <option value="">Samples</option>
         <option value="turn.ssr">Linear · unmodelled turn</option>
         <option value="radar.ssr">Radar · EKF vs UKF</option>
+        <option value="compare.ssr">Two trackers · process noise</option>
       </select>
       <button id="save" disabled>Save session</button
       ><button id="open">Open session</button>
@@ -55,11 +56,12 @@
         <div id="state"></div>
         <div id="compare">
           <div id="filters">
-            <div class="key">3D ERROR · SELECT FILTER</div>
+            <div class="key" id="filterTitle">3D ERROR · SELECT FILTER</div>
             <div class="filters">
               <button id="ekf" aria-pressed="true">EKF</button
               ><button id="ukf" aria-pressed="false">UKF</button>
             </div>
+            <div id="summary" hidden></div>
             <div class="key" id="delta"></div>
           </div>
           <div id="nees"></div>
