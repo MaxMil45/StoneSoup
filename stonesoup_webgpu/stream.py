@@ -1,0 +1,156 @@
+"""SS01 encoding and WebSocket transport."""
+import asyncio
+import json
+import re
+import struct
+from collections import deque
+
+import numpy as np
+from scipy.stats import chi2
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
+
+HEADER = struct.Struct("<4sIIf")
+ROW = struct.Struct("<IBBH30f")
+UPPER = np.triu_indices(6)
+
+
+def unpack_frame(buf):
+    magic, seq, count, seconds = HEADER.unpack_from(buf)
+    if magic != b"SS01" or len(buf) != HEADER.size + count * ROW.size:
+        raise ValueError("Invalid SS01 frame")
+    return seq, seconds, list(ROW.iter_unpack(buf[HEADER.size:]))
+
+
+class StoneSoupWebGPUStream:
+    """Call plot_tracks with {id: GaussianState or Track} and fresh NIS scores."""
+
+    def __init__(self, window=10, dof=3):
+        self.window = window
+        self.dof = dof
+        self.bounds = [0.] + [chi2.ppf(.95, n*dof)/n for n in range(1, window+1)]
+        self.history = {}
+        self.seq = 0
+
+    def plot_tracks(self, tracks, nis, seconds, filter_type=1):
+        for key in tracks:
+            if key not in nis:
+                raise ValueError(f"Missing NIS for track {key}")
+        for key in self.history.keys() - tracks.keys():
+            del self.history[key]
+        buf = bytearray(HEADER.size + ROW.size * len(tracks))
+        HEADER.pack_into(buf, 0, b"SS01", self.seq, len(tracks), seconds)
+        for i, (key, state) in enumerate(tracks.items()):
+            scores = self.history.setdefault(key, deque(maxlen=self.window))
+            scores.append(float(nis[key]))
+            avg = sum(scores)/len(scores)
+            limit = self.bounds[len(scores)]
+            ROW.pack_into(buf, HEADER.size+i*ROW.size, key, filter_type,
+                          int(avg > limit), self.dof, *np.asarray(state.state_vector).reshape(6),
+                          *np.asarray(state.covar)[UPPER], scores[-1], avg, limit)
+        self.seq += 1
+        return bytes(buf)
+
+    async def run(self, socket, frames, hz=20):
+        loop = asyncio.get_running_loop()
+        deadline = loop.time()
+        async def packets():
+            if hasattr(frames, "__aiter__"):
+                async for frame in frames:
+                    yield frame
+            else:
+                for frame in frames:
+                    yield frame
+
+        async for frame in packets():
+            await asyncio.sleep(max(0, deadline-loop.time()))
+            await socket.send(frame)
+            deadline += 1/hz
+
+
+def radar_residual(observed, predicted):
+    # Preserve Stone Soup Bearing and Elevation arithmetic until after subtraction.
+    return np.asarray(observed - predicted, dtype=float).ravel()
+
+
+LOOPBACK = re.compile(r"https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", re.I)
+# The project's published viewer on GitHub Pages may read a local producer by default.
+HOSTED_VIEWERS = ("https://maxmil45.github.io",)
+
+
+class SharedFeed:
+    """Keep a snapshot for late joiners and drop old packets for slow clients."""
+
+    def __init__(self):
+        self.clients = {}
+        self.latest = None
+
+    async def send(self, socket, compare):
+        queue = asyncio.Queue(maxsize=2)
+        self.clients[queue] = compare
+        try:
+            if self.latest:
+                await socket.send(self.latest[compare])
+            while socket.close_code is None:
+                try:
+                    packet = await asyncio.wait_for(queue.get(), timeout=1)
+                except TimeoutError:
+                    continue
+                await socket.send(packet)
+        finally:
+            del self.clients[queue]
+
+    def publish(self, single, paired):
+        self.latest = single, paired
+        for queue, compare in self.clients.items():
+            if queue.full():
+                queue.get_nowait()
+            queue.put_nowait(self.latest[compare])
+
+
+def frame_server(factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=()):
+    async def client(socket):
+        try:
+            compare = socket.request.path.partition("?")[0] == "/compare"
+            if isinstance(factory, SharedFeed):
+                return await factory.send(socket, compare)
+            frames = factory(compare)
+            if asyncio.iscoroutine(frames):
+                frames = await frames
+            await StoneSoupWebGPUStream().run(socket, frames)
+        except ConnectionClosed:
+            pass
+
+    # One origin check for every handshake and HTTP request, independent of the
+    # websockets release. Requests without Origin come from non-browser clients.
+    def process_request(connection, request):
+        origins = request.headers.get_all("Origin")
+        origin = origins[0] if origins else None
+        if len(origins) > 1 or (
+            origin is not None
+            and not LOOPBACK.fullmatch(origin)
+            and origin not in allow_origins
+            and origin not in HOSTED_VIEWERS
+        ):
+            return connection.respond(403, "Forbidden\n")
+        if request.path == "/metadata":
+            response = connection.respond(200, json.dumps(metadata() if callable(metadata) else metadata))
+            del response.headers["Content-Type"]
+            response.headers["Content-Type"] = "application/json"
+            response.headers["Vary"] = "Origin"
+            if origin:
+                response.headers["Access-Control-Allow-Origin"] = origin
+            return response
+        return None
+
+    return serve(client, host, port, compression=None, process_request=process_request)
+
+
+async def serve_frames(factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=()):
+    """Call factory(compare) for a fresh sync or async packet iterable per client."""
+    async with frame_server(factory, metadata=metadata, host=host, port=port,
+                            allow_origins=allow_origins) as server:
+        print(f"Streaming ws://{host}:{port}", flush=True)
+        await server.serve_forever()
+
+

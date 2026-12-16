@@ -62,10 +62,8 @@ button("save").onclick = () => {
 };
 const file = el("file") as HTMLInputElement;
 button("open").onclick = () => file.click();
-file.onchange = async () => {
-  const source = file.files?.[0];
-  if (!source) return;
-  file.value = "";
+// Recordings arrive from the file picker, drag and drop or the bundled samples.
+async function loadSession(source: Blob) {
   try {
     if (source.size > 32 * 1024 * 1024) throw Error("32 MiB maximum");
     const session = openSession(await source.arrayBuffer(), ukf);
@@ -78,6 +76,34 @@ file.onchange = async () => {
     seek(0);
   } catch (e) {
     alert("Cannot open session. " + e);
+  }
+}
+file.onchange = () => {
+  const source = file.files?.[0];
+  file.value = "";
+  if (source) loadSession(source);
+};
+document.addEventListener("dragover", (e) => {
+  if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
+});
+document.addEventListener("drop", (e) => {
+  const source = e.dataTransfer?.files[0];
+  if (!source) return;
+  e.preventDefault();
+  loadSession(source);
+});
+const samples = el("samples") as HTMLSelectElement;
+samples.onchange = async () => {
+  const name = samples.value;
+  samples.value = "";
+  if (!name) return;
+  try {
+    // Relative URL so the viewer works from any base path, e.g. GitHub Pages.
+    const response = await fetch(new URL("samples/" + name, location.href));
+    if (!response.ok) throw Error("HTTP " + response.status);
+    await loadSession(await response.blob());
+  } catch (e) {
+    alert("Cannot load sample. " + e);
   }
 };
 function follow(on: boolean) {
@@ -188,7 +214,8 @@ function connect() {
   ws.onclose = () => {
     connected = false;
     if (!renderFailed && !recorded) {
-      el("notice").textContent = "Stream offline - Retrying " + new URL(ws.url).host;
+      el("notice").textContent = "No producer at " + new URL(ws.url).host +
+        " - retrying. Open a sample, drop an .ssr recording, or start a producer";
       el("notice").hidden = false;
     }
     setTimeout(connect, 1500);
