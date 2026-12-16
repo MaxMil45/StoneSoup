@@ -144,6 +144,10 @@ section {
   margin: 4px 0;
 }
 .filters button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   flex: 1;
   padding: 7px 2px;
   font:
@@ -388,4 +392,14 @@ input {
   section {
     padding: 10px 0;
   }
+}
+
+#summary:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  white-space: pre-line;
+  text-align: center;
+  font: 11px/1.6 Consolas, monospace;
+  margin-bottom: 8px;
 }

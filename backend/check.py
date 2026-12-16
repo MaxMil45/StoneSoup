@@ -12,6 +12,41 @@ from websockets.exceptions import InvalidStatus
 from stream import LiveFeed, StoneSoupWebGPUStream, frame_server, metadata, simulation, unpack_frame
 
 
+from examples.compare_trackers import comparison
+from stonesoup_webgpu.monitor import _frames
+
+
+def check_comparison():
+    # Replay A through normal tracker iteration in the same deterministic row order.
+    tracker, truth, _ = comparison()
+    scans = ((stamp, sorted(rows, key=lambda t: tuple(t.state_vector.ravel())))
+             for stamp, rows in tracker)
+    singles = [packet for packet, _, _ in islice(_frames(scans, truth, compare=None), 24)]
+    a, truth, b = comparison()
+    b.detector = None
+    different = False
+    for tick, (packet, active, totals) in enumerate(islice(_frames(a, truth, b), 24)):
+        assert packet[:4] == b"SSP1"
+        offset, ids, times = 4, [], []
+        for side in range(2):
+            size, = struct.unpack_from("<I", packet, offset)
+            offset += 4
+            frame = packet[offset:offset + size]
+            offset += size
+            if not side:
+                assert frame == singles[tick]
+            n = active[side]
+            assert len(frame) == size == 16 + 152 * n
+            seq, seconds, rows = unpack_frame(frame[:16 + 128 * n])
+            assert seq == tick
+            times.append(seconds)
+            ids.append({row[0] for row in rows})
+            assert len(ids[-1]) == n and all(1 <= key <= totals[side] for key in ids[-1])
+        assert times[0] == times[1] and offset == len(packet)
+        different |= ids[0] != ids[1]
+    assert tick == 23 and different and min(totals) > 0
+
+
 def packets(scenario):
     return simulation(StoneSoupWebGPUStream(), scenario=scenario, compare=True)
 
@@ -115,5 +150,6 @@ async def check_live():
 
 
 if __name__ == "__main__":
+    check_comparison()
     asyncio.run(check_server(check_packets()))
     asyncio.run(check_live())
