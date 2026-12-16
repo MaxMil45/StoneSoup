@@ -2,11 +2,17 @@
 
 [![CI](https://github.com/MaxMil45/StoneSoup/actions/workflows/ci.yml/badge.svg)](https://github.com/MaxMil45/StoneSoup/actions/workflows/ci.yml)
 
-Render a deterministic 40-second Stone Soup simulation on a loop or open a local recording. Each WebSocket client starts at zero with its own playback clock. The default demo computes the 800 paired frames once on demand in a worker thread and shares the cached packets across clients and loops. The UI uses WebGPU only.
+A live, GPU-rendered consistency monitor for [Stone Soup](https://github.com/dstl/Stone-Soup) trackers. Stone Soup's plotters show results after the fact. This viewer streams a running tracker at 20 Hz and draws every track's covariance as a 3-D Gaussian volume. It flags filter inconsistency as it happens, using NIS/ANIS from innovations and, with ground truth, NEES/ANEES. Sessions save as small recordings anyone can open in a browser.
+
+**Open the viewer:** https://maxmil45.github.io/StoneSoup/ (Chrome or Edge with WebGPU). Pick a recording from **Samples** or drop an `.ssr` file onto the page. Nothing is uploaded.
+
+**Monitor your tracker:** `pip install git+https://github.com/MaxMil45/StoneSoup`, then `monitor(tracker)`. See [Monitor your own Stone Soup tracker](#monitor-your-own-stone-soup-tracker).
+
+The bundled demo renders a deterministic 40-second Stone Soup simulation on a loop or opens a local recording. Each WebSocket client starts at zero with its own playback clock. The default demo computes the 800 paired frames once on demand in a worker thread and shares the cached packets across clients and loops. The UI uses WebGPU only.
 
 ## Inspect the example without Python
 
-From frontend run `npm ci` and `npm run dev`. Open the local URL in a WebGPU browser, click **Open session** and select [turn.ssr](examples/turn.ssr). Press Play or scrub to 19.15 s. Select T-01 and click **Follow**. The violet cross and trail show the simulated position and true path. The connecting segment shows the displacement from the estimate. Toggle **Truth** to hide the overlay.
+Open the [hosted viewer](https://maxmil45.github.io/StoneSoup/) and choose **Samples → Linear · unmodelled turn**, or locally run `npm ci` and `npm run dev` in frontend and open [turn.ssr](examples/turn.ssr) with **Open session** or by dropping it on the page. **Samples → Radar · EKF vs UKF** is [radar.ssr](examples/radar.ssr), a full radar loop recorded as SSR2 with its scenario metadata. Press Play or scrub to 19.15 s. Select T-01 and click **Follow**. The violet cross and trail show the simulated position and true path. The connecting segment shows the displacement from the estimate. Toggle **Truth** to hide the overlay.
 
 The inspector compares instantaneous Euclidean position errors in metres. Click **EKF** or **UKF** to switch all estimates, covariance shells, alerts, history and CSV output. Both filters receive the same observations and prior. The constant-velocity and Cartesian measurement models are linear, so the extended and unscented filters agree within floating-point precision. The unmodeled turn affects both. At 19.15 s the position error is about 355.47 m.
 
@@ -26,6 +32,38 @@ On macOS or Linux run `./start.sh` or `./start.sh radar`. The first run creates 
 To run the pieces by hand, start `backend/.venv/Scripts/python backend/stream.py` (add `--scenario radar` if wanted) and, in another terminal, `npm run dev -- --host 127.0.0.1` from frontend.
 
 Drag to orbit, Shift-drag or right-drag to pan, and scroll to zoom. Click a track or use the selector. P95 measures the last 120 animation frame intervals.
+
+## Monitor your own Stone Soup tracker
+
+Install with Python 3.11 or newer:
+
+```bash
+pip install git+https://github.com/MaxMil45/StoneSoup
+```
+
+Pass an existing Stone Soup tracker (anything yielding `(time, tracks)`, such as `MultiTargetTracker`) to the monitor, then open the [hosted viewer](https://maxmil45.github.io/StoneSoup/) or a local one:
+
+```python
+from stonesoup_webgpu import monitor
+
+tracker = MultiTargetTracker(initiator=..., deleter=..., detector=...,
+                             data_associator=..., updater=...)
+monitor(tracker, name="My tracker")  # streams ws://127.0.0.1:8765 until the tracker ends
+```
+
+For a complete runnable example with clutter, GNN association, initiation and deletion, run `python examples/stonesoup_tracker.py` from the repository.
+
+- **Feed:** the tracker runs in a worker thread. All viewers share one live feed, paced at `rate_hz` (default 20), and frame time follows the tracker's timestamps.
+- **NIS:** each Gaussian update needs a single hypothesis with a measurement prediction. NIS is computed from the innovation and its predicted covariance, using Stone Soup's angle arithmetic.
+- **Missed detections:** a track updated without a fresh measurement is left out of that tick, and its rolling ANIS history resets.
+- **Measurement dimension:** it sets the chi-square bounds and must stay fixed across the stream. ANIS averages up to ten consecutive scores against a 95% upper bound.
+- **State order:** `[x, vx, y, vy, z, vz]` in local ENU metres and m/s. Four-dimensional `[x, vx, y, vy]` states are drawn with zero altitude and unit vertical variance.
+- **Track IDs:** Stone Soup track IDs map to stable integer IDs for the session.
+- **Endpoints:** `/` and `/compare` receive the same single-filter frames. Ground truth and NEES are not available through the adapter yet.
+- **Origins:** browser access is limited to loopback origins and the hosted viewer at `https://maxmil45.github.io`. Pass `allow_origins=("https://your-viewer.example",)` to permit another one.
+- **Chrome:** the hosted page reaches your local producer at `127.0.0.1`, so Chrome may ask once for permission to access devices on your local network.
+
+`monitor` blocks until the tracker finishes. Stop an endless simulation with Ctrl+C.
 
 ## Live mode
 
@@ -47,7 +85,7 @@ Use `?producer=ws://host:port/path` or `wss://` to override the default `ws://12
 - Supply one packet every 50 ms (the helper paces sends at 20 Hz). Use the exact SS01 layout below, or concatenate matching EKF and UKF frames and truth as described under Comparison and recording formats. Match sequence, seconds, count and ID order across filters. Single frames omit truth and consistency diagnostics.
 - Use 1 to 1,024 unique uint32 IDs per tick. Keep each ID stable for its target. Tracks can appear or disappear. Supply finite ENU states, positive definite covariance and a fresh three-DOF NIS per update.
 - Pass a JSON object or zero-argument callable as metadata. See Local access and metadata for the demo fields. For a live tracker, supply `format_version: 1`, a short `scenario` name, `rate_hz: 20`, `filters` and the nominal `track_count`. Omit inapplicable loop fields. The badge keeps up to 32 ASCII letters, digits, spaces, dots, underscores and hyphens, falling back to UNKNOWN SOURCE.
-- The helper binds 127.0.0.1:8765 by default. Both HTTP and WebSocket requests accept loopback browser origins and clients without Origin. Pass exact additional viewer origins in `allow_origins` or use the demo's repeatable `--allow-origin`.
+- The helper binds 127.0.0.1:8765 by default. Both HTTP and WebSocket requests accept loopback browser origins, the hosted viewer at https://maxmil45.github.io and clients without Origin. Pass exact additional viewer origins in `allow_origins` or use the demo's repeatable `--allow-origin`.
 
 ## Scaling
 
@@ -126,7 +164,7 @@ The renderer takes rows and columns 0, 2 and 4 of the covariance. Each cube span
 
 ### Local access and metadata
 
-The producer binds to 127.0.0.1. WebSocket handshakes and HTTP requests accept HTTP or HTTPS origins on localhost, 127.0.0.1 or [::1] at any port, plus clients without an Origin header. Other origins receive HTTP 403. Repeat `--allow-origin https://viewer.example` for additional exact origins. This browser restriction does not authenticate clients.
+The producer binds to 127.0.0.1. WebSocket handshakes and HTTP requests accept HTTP or HTTPS origins on localhost, 127.0.0.1 or [::1] at any port, the hosted viewer origin https://maxmil45.github.io, plus clients without an Origin header. Other origins receive HTTP 403. Repeat `--allow-origin https://viewer.example` for additional exact origins. This browser restriction does not authenticate clients.
 
 `GET http://127.0.0.1:8765/metadata` returns JSON and echoes an allowed Origin for CORS. Fields include `format_version`, `scenario`, `seed`, `rate_hz`, `tick_count`, `loop_seconds`, `track_count`, `initial_std` (prior standard deviations in state order), `filters` and `producer` (name and version). The `measurement_model` describes linear ENU noise (`noise_std_m`) or radar position (`sensor_enu_m`) and noise (`noise_std`, angles in radians and range in metres). The header shows UNKNOWN SOURCE when scenario metadata is unavailable.
 

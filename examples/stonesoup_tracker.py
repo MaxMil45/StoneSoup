@@ -1,4 +1,5 @@
-"""Install the package, then run python examples/stonesoup_tracker.py."""
+"""Run python examples/stonesoup_tracker.py from a checkout or after pip install."""
+import sys
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -15,6 +16,10 @@ from stonesoup.tracker.simple import MultiTargetTracker
 from stonesoup.types.state import GaussianState
 from stonesoup.updater.kalman import ExtendedKalmanUpdater
 
+from pathlib import Path
+
+# Use the checkout's package when it is not installed.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from stonesoup_webgpu import monitor
 
 
