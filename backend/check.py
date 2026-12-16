@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import struct
 from http.client import HTTPConnection
 from itertools import islice
 
@@ -25,10 +26,19 @@ def check_packets():
     assert root.hexdigest() == "2911fd9e895839406ea5ff0eca61fae34b530dca8d2eb6da89715dce0d215f1d"
 
     # Pin the radar stream too: its RNG order is easy to disturb unnoticed.
-    radar_hash = hashlib.sha256()
-    for packet in islice(packets("radar"), 100):
-        radar_hash.update(packet)
-    assert radar_hash.hexdigest() == "20e5bb77f3fe240aad8e62f50298421f2097880477873b2dd070e716e275f662"
+    # Trig and LAPACK round differently across platforms, so compare values
+    # with a tolerance instead of hashing bytes. A reordered draw moves them
+    # by metres, not millimetres.
+    late = list(islice(packets("radar"), 100))[-1]
+    rows = [unpack_frame(late[i:i + 3216])[2][12] for i in (0, 3216)]
+    truth = struct.unpack_from("<6f", late, 6432 + 12 * 24)
+    expected = {
+        "truth": (1650.521, 3.708, 1537.405, -14.198, 595.066, -4.301),
+        "ekf": (1608.257, -29.465, 1521.626, -34.643, 579.437, -9.248),
+        "ukf": (1678.609, 19.600, 1551.518, -14.223, 585.303, -3.862),
+    }
+    for name, actual in (("truth", truth), ("ekf", rows[0][4:10]), ("ukf", rows[1][4:10])):
+        assert all(abs(x - y) < .05 for x, y in zip(actual, expected[name])), (name, actual)
 
     radar = list(islice(packets("radar"), 4))
     assert len(radar) == 4 and radar == list(islice(packets("radar"), 4))
