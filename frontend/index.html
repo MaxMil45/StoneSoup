@@ -54,12 +54,14 @@
         TRACK INSPECTOR<select aria-label="Track" id="pick"></select>
         <div id="state"></div>
         <div id="compare">
-          <div class="key">3D ERROR · SELECT FILTER</div>
-          <div class="filters">
-            <button id="ekf" aria-pressed="true">EKF</button
-            ><button id="ukf" aria-pressed="false">UKF</button>
+          <div id="filters">
+            <div class="key">3D ERROR · SELECT FILTER</div>
+            <div class="filters">
+              <button id="ekf" aria-pressed="true">EKF</button
+              ><button id="ukf" aria-pressed="false">UKF</button>
+            </div>
+            <div class="key" id="delta"></div>
           </div>
-          <div class="key" id="delta"></div>
           <div id="nees"></div>
           <div id="anees"></div>
           <div class="key" id="bounds"></div>
