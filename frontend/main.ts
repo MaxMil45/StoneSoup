@@ -92,6 +92,19 @@ document.addEventListener("drop", (e) => {
   e.preventDefault();
   loadSession(source);
 });
+// Fetch a recording over http(s), e.g. a bundled sample or a shared link.
+async function openRecording(url: URL) {
+  if (!["http:", "https:"].includes(url.protocol)) throw Error("Use an http or https URL");
+  const response = await fetch(url);
+  if (!response.ok) throw Error("HTTP " + response.status);
+  await loadSession(await response.blob());
+}
+// ?recording=<url> opens a shared session on load, e.g. a raw GitHub file.
+const shared = new URLSearchParams(location.search).get("recording");
+if (shared)
+  openRecording(new URL(shared, location.href)).catch((e) =>
+    alert("Cannot open shared recording. " + e),
+  );
 const samples = el("samples") as HTMLSelectElement;
 samples.onchange = async () => {
   const name = samples.value;
@@ -99,9 +112,7 @@ samples.onchange = async () => {
   if (!name) return;
   try {
     // Relative URL so the viewer works from any base path, e.g. GitHub Pages.
-    const response = await fetch(new URL("samples/" + name, location.href));
-    if (!response.ok) throw Error("HTTP " + response.status);
-    await loadSession(await response.blob());
+    await openRecording(new URL("samples/" + name, location.href));
   } catch (e) {
     alert("Cannot load sample. " + e);
   }
