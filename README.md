@@ -66,6 +66,8 @@ For a complete runnable example with clutter, GNN association, initiation and de
 - **Origins:** browser access is limited to loopback origins and the hosted viewer at `https://maxmil45.github.io`. Pass `allow_origins=("https://your-viewer.example",)` to permit another one.
 - **Chrome:** the hosted page reaches your local producer at `127.0.0.1`, so Chrome may ask once for permission to access devices on your local network.
 
+Scans with no tracks appear as an empty scene.
+
 By default, `monitor` blocks until the tracker finishes. Stop an endless simulation with Ctrl+C.
 
 ### In Jupyter
