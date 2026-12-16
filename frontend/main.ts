@@ -330,7 +330,7 @@ function inspect(frame: Frame) {
       interval(matched).map(format).join("-");
   }
   if (actual && frame.sigma) {
-    const error = (mean: number[]) =>
+    const error = (mean: ArrayLike<number>) =>
       Math.hypot(...pos(mean).map((v, j) => v - actual[j * 2]));
     const a = error(frame.ekf[i].mean),
       b = error(frame.sigma[i].mean);
@@ -418,7 +418,8 @@ function reset() {
 }
 reset();
 el("reset").onclick = reset;
-let points: number[][] = [];
+const points = new Float64Array(3 * 1024);
+let pointSize = 0;
 canvas.oncontextmenu = (e) => e.preventDefault();
 canvas.onpointerdown = (e) => {
   canvas.setPointerCapture(e.pointerId);
@@ -445,11 +446,11 @@ canvas.onpointermove = (e) => {
 canvas.onpointerup = (e) => {
   if (move > 5) return;
   let best = 36;
-  for (const [x, y, id] of points) {
-    const d = Math.hypot(e.offsetX - x, e.offsetY - y);
+  for (let i = 0; i < pointSize; i += 3) {
+    const d = Math.hypot(e.offsetX - points[i], e.offsetY - points[i + 1]);
     if (d < best) {
       best = d;
-      selected = id;
+      selected = points[i + 2];
     }
   }
 };
@@ -459,15 +460,24 @@ canvas.onwheel = (e) => {
 };
 const dot = (a: number[], b: number[]) =>
   a.reduce((s, v, i) => s + v * b[i], 0);
-const pos = (m: number[]) => [m[0], m[2], m[4]];
-const lines: number[] = [];
+const pos = (m: ArrayLike<number>) => [m[0], m[2], m[4]];
+// Match the mesh buffer. Grid, 1024 drops, selection and both trails fit.
+const lines = new Float32Array(1024 * 1024 / 4);
+let lineSize = 0;
+const blue = [0.25, 0.61, 0.77];
 function line(
   a: number[],
   b: number[],
   alpha: number,
-  color = [0.25, 0.61, 0.77],
+  color = blue,
 ) {
-  for (const p of [a, b]) lines.push(...p, ...color, alpha);
+  lines.set(a, lineSize);
+  lines.set(color, lineSize + 3);
+  lines[lineSize + 6] = alpha;
+  lines.set(b, lineSize + 7);
+  lines.set(color, lineSize + 10);
+  lines[lineSize + 13] = alpha;
+  lineSize += 14;
 }
 function motion(t: Frame["tracks"][number]) {
   const { frames, cursor } = history;
@@ -519,12 +529,14 @@ function motion(t: Frame["tracks"][number]) {
   }
 }
 function circle(x: number, y: number, z: number, r: number, alpha: number) {
-  const point = (i: number) => [
-    x + r * Math.cos((i * Math.PI) / 96),
-    y + r * Math.sin((i * Math.PI) / 96),
-    z,
-  ];
-  for (let i = 0; i < 192; i++) line(point(i), point(i + 1), alpha);
+  const start = [x + r, y, z], end = [0, 0, z];
+  for (let i = 1; i <= 192; i++) {
+    end[0] = x + r * Math.cos((i * Math.PI) / 96);
+    end[1] = y + r * Math.sin((i * Math.PI) / 96);
+    line(start, end, alpha);
+    start[0] = end[0];
+    start[1] = end[1];
+  }
 }
 for (let i = -2500; i <= 2500; i += 100) {
   const alpha = i === 0 ? 0.62 : i % 500 === 0 ? 0.28 : 0.09;
@@ -533,7 +545,7 @@ for (let i = -2500; i <= 2500; i += 100) {
 }
 for (let i = 1; i <= 4; i++) circle(0, 0, i * 250, 500, 0.15);
 for (let i = 1; i <= 5; i++) circle(0, 0, 0, i * 500, 0.22);
-const fixed = lines.length;
+const fixed = lineSize;
 
 async function start() {
   const adapter = await navigator.gpu?.requestAdapter();
@@ -558,7 +570,15 @@ async function start() {
     device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
   const camera = buffer(64, GPUBufferUsage.UNIFORM),
     data = buffer(48 * 1024, GPUBufferUsage.STORAGE),
-    mesh = buffer(1024 * 1024, GPUBufferUsage.VERTEX);
+    mesh = buffer(lines.byteLength, GPUBufferUsage.VERTEX);
+  device.queue.writeBuffer(mesh, 0, lines, 0, fixed);
+  const uniforms = new Float32Array(16), values = new Float32Array(12 * 1024);
+  const tracks: Frame["tracks"] = [], sorted: number[] = [];
+  const p = [0, 0, 0], ground = [0, 0, 0], v = [0, 0, 0];
+  let lastTags = "", lastEvents = "";
+  let sceneDirty = true, lastYaw = NaN, lastPitch = NaN, lastRange = NaN,
+    lastTarget = target, lastWidth = 0, lastHeight = 0, lastTruth = showTruth,
+    lastTrails = trails, lastFollow = following;
   async function pipeline(grid: boolean) {
     const pipeline = await device.createRenderPipelineAsync({
       layout: "auto",
@@ -645,7 +665,7 @@ async function start() {
     const cursor = history.cursor;
     if (playing && frames !== history.live && cursor === frames.length - 1)
       playback(false);
-    el("status").textContent = recorded
+    const status = recorded
       ? history.playing
         ? "FILE ▶"
         : "FILE Ⅱ"
@@ -656,10 +676,11 @@ async function start() {
           : cursor < frames.length - 1
             ? "REPLAY"
             : "● LIVE";
-    el("perf").textContent = samples
-      .slice()
-      .sort((a, b) => a - b)
-      [Math.ceil(samples.length * 0.95) - 1].toFixed(1);
+    if (el("status").textContent !== status) el("status").textContent = status;
+    for (let i = 0; i < samples.length; i++) sorted[i] = samples[i];
+    sorted.sort((a, b) => a - b);
+    const perf = sorted[Math.ceil(samples.length * 0.95) - 1].toFixed(1);
+    if (el("perf").textContent !== perf) el("perf").textContent = perf;
     const frame = frames[cursor];
     if (seen !== revision) {
       latest = old = undefined;
@@ -678,7 +699,7 @@ async function start() {
         Boolean(old?.tracks.length) !== Boolean(frame.tracks.length))) {
       latest = frames.at(-1);
       peaks = frame.tracks.length ? review(frames, selected).peaks : [];
-      el("events").innerHTML = peaks
+      const events = peaks
         .map(
           (p) =>
             '<span style="left:' +
@@ -686,10 +707,12 @@ async function start() {
             '%"></span>',
         )
         .join("");
+      if (events !== lastEvents) el("events").innerHTML = lastEvents = events;
     }
     button("previous").disabled = !peaks.some((i) => i < cursor);
     button("next").disabled = !peaks.some((i) => i > cursor);
     if (frame && (old !== frame || oldId !== selected)) {
+      sceneDirty = true;
       inspect(frame);
       old = frame;
       oldId = selected;
@@ -705,84 +728,103 @@ async function start() {
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
     }
-    const c = Math.cos(yaw),
-      s = Math.sin(yaw),
-      a = Math.cos(pitch),
-      b = Math.sin(pitch);
-    right = [c, s, 0];
-    up = [-s * b, c * b, a];
-    const forward = [-s * a, c * a, -b],
-      focus = frame?.tracks.find((t) => t.id === selected);
-    if (following && focus) target = pos(focus.mean);
-    const eye = target.map((x, i) => x - range * forward[i]);
-    const focal = Math.min(w, h) * 1.03;
-    device.queue.writeBuffer(
-      camera,
-      0,
-      new Float32Array([
-        ...eye,
-        now * 0.001,
-        ...right,
-        (2 * focal) / w,
-        ...up,
-        (2 * focal) / h,
-        ...forward,
-        0,
-      ]),
-    );
-    const depth = (m: number[]) =>
-      m[0] * forward[0] + m[2] * forward[1] + m[4] * forward[2];
-    const tracks = (frame?.tracks ?? [])
-      .slice()
-      .sort((x, y) => depth(y.mean) - depth(x.mean));
-    const values: number[] = [];
-    lines.length = fixed;
-    if (focus) motion(focus);
-    points = [];
-    let tags = "";
-    function label(p: number[], text: string, id?: number, radius = 0) {
-      const v = p.map((x, i) => x - eye[i]),
-        z = dot(v, forward);
-      if (z <= 0) return;
-      const x = w / 2 + (dot(v, right) * focal) / z,
-        y = h / 2 - (dot(v, up) * focal) / z;
-      if (id !== undefined) points.push([x, y, id]);
-      if (text)
-        tags +=
-          '<span class="' +
-          (id !== undefined ? "selected" : "") +
-          '" style="left:' +
-          (x + 10) +
-          "px;top:" +
-          (y - 18 - (radius * focal) / z) +
-          'px">' +
-          text +
-          "</span>";
+    if (sceneDirty || yaw !== lastYaw || pitch !== lastPitch ||
+        range !== lastRange || target !== lastTarget || w !== lastWidth ||
+        h !== lastHeight || showTruth !== lastTruth || trails !== lastTrails ||
+        following !== lastFollow) {
+      const c = Math.cos(yaw),
+        s = Math.sin(yaw),
+        a = Math.cos(pitch),
+        b = Math.sin(pitch);
+      right = [c, s, 0];
+      up = [-s * b, c * b, a];
+      const forward = [-s * a, c * a, -b],
+        focus = frame?.tracks.find((t) => t.id === selected);
+      if (following && focus) target = pos(focus.mean);
+      const eye = target.map((x, i) => x - range * forward[i]);
+      const focal = Math.min(w, h) * 1.03;
+      uniforms.set(eye);
+      uniforms[4] = right[0];
+      uniforms[5] = right[1];
+      uniforms[7] = (2 * focal) / w;
+      uniforms.set(up, 8);
+      uniforms[11] = (2 * focal) / h;
+      uniforms.set(forward, 12);
+      const depth = (m: ArrayLike<number>) =>
+        m[0] * forward[0] + m[2] * forward[1] + m[4] * forward[2];
+      tracks.length = frame?.tracks.length ?? 0;
+      for (let i = 0; i < tracks.length; i++) tracks[i] = frame.tracks[i];
+      tracks.sort((x, y) => depth(y.mean) - depth(x.mean));
+      let offset = 0;
+      lineSize = fixed;
+      if (focus) motion(focus);
+      pointSize = 0;
+      let tags = "";
+      function label(p: number[], text: string, id?: number, radius = 0) {
+        for (let i = 0; i < 3; i++) v[i] = p[i] - eye[i];
+        const z = dot(v, forward);
+        if (z <= 0) return;
+        const x = w / 2 + (dot(v, right) * focal) / z,
+          y = h / 2 - (dot(v, up) * focal) / z;
+        if (id !== undefined) {
+          points[pointSize++] = x;
+          points[pointSize++] = y;
+          points[pointSize++] = id;
+        }
+        if (text)
+          tags +=
+            '<span class="' +
+            (id !== undefined ? "selected" : "") +
+            '" style="left:' +
+            (x + 10) +
+            "px;top:" +
+            (y - 18 - (radius * focal) / z) +
+            'px">' +
+            text +
+            "</span>";
+      }
+      label([0, 2500, 0], "N ↑");
+      label([2500, 0, 0], "E →");
+      const actual = focus && frame.truth?.[frame.tracks.indexOf(focus)];
+      if (showTruth && actual) {
+        const truth = pos(actual);
+        label(truth, "✛ TRUTH");
+      }
+      for (const t of tracks) {
+        ground[0] = p[0] = t.mean[0];
+        ground[1] = p[1] = t.mean[2];
+        p[2] = t.mean[4];
+        const active = t.id === selected;
+        values.set(p, offset);
+        values[offset + 3] = t.flags & 1;
+        values.set(t.lower, offset + 4);
+        offset += 12;
+        line(ground, p, active ? 0.88 : 0.32);
+        if (active) circle(p[0], p[1], 0, 90, 0.9);
+        label(
+          p,
+          active ? nameOf(t.id) + " · " + Math.round(p[2]) + " m" : "",
+          t.id,
+          active ? 3 * Math.sqrt(eigen(t.cov)[0]) : 0,
+        );
+      }
+      if (tags !== lastTags) el("tags").innerHTML = lastTags = tags;
+      if (lineSize > fixed)
+        device.queue.writeBuffer(mesh, fixed * 4, lines, fixed, lineSize - fixed);
+      if (offset) device.queue.writeBuffer(data, 0, values, 0, offset);
+      lastYaw = yaw;
+      lastPitch = pitch;
+      lastRange = range;
+      lastTarget = target;
+      lastWidth = w;
+      lastHeight = h;
+      lastTruth = showTruth;
+      lastTrails = trails;
+      lastFollow = following;
+      sceneDirty = false;
     }
-    label([0, 2500, 0], "N ↑");
-    label([2500, 0, 0], "E →");
-    const actual = focus && frame.truth?.[frame.tracks.indexOf(focus)];
-    if (showTruth && actual) {
-      const truth = pos(actual);
-      label(truth, "✛ TRUTH");
-    }
-    for (const t of tracks) {
-      const p = pos(t.mean),
-        active = t.id === selected;
-      values.push(...p, t.flags & 1, ...t.cov, 0, 0);
-      line([p[0], p[1], 0], p, active ? 0.88 : 0.32);
-      if (active) circle(p[0], p[1], 0, 90, 0.9);
-      label(
-        p,
-        active ? nameOf(t.id) + " · " + Math.round(p[2]) + " m" : "",
-        t.id,
-        active ? 3 * Math.sqrt(eigen(t.cov)[0]) : 0,
-      );
-    }
-    el("tags").innerHTML = tags;
-    device.queue.writeBuffer(mesh, 0, new Float32Array(lines));
-    if (values.length)
-      device.queue.writeBuffer(data, 0, new Float32Array(values));
+    uniforms[3] = now * 0.001;
+    device.queue.writeBuffer(camera, 0, uniforms);
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
@@ -796,7 +838,7 @@ async function start() {
     });
     grid(pass);
     pass.setVertexBuffer(0, mesh);
-    pass.draw(lines.length / 7);
+    pass.draw(lineSize / 7);
     if (tracks.length) {
       clouds(pass);
       pass.draw(14, tracks.length);

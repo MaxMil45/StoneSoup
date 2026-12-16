@@ -1,8 +1,8 @@
 // Factor P = LLᵀ and solve Ly = estimate - truth in binary64.
 // Walking the lower triangle by column consumes the packed upper triangle in order.
-export function nees(mean: number[], truth: number[], upper: number[]) {
-  const L = new Float64Array(36);
-  const y = mean.map((x, i) => x - truth[i]);
+const L = new Float64Array(36), y = new Float64Array(6);
+export function nees(mean: ArrayLike<number>, truth: ArrayLike<number>, upper: ArrayLike<number>) {
+  for (let i = 0; i < 6; i++) y[i] = mean[i] - truth[i];
   let next = 0;
   for (let j = 0; j < 6; j++) {
     for (let i = j; i < 6; i++) {
