@@ -99,21 +99,53 @@ export function decode(buf: ArrayBuffer, ukf = false) {
   };
 }
 
-export function saveSession(frames: ReturnType<typeof decode>[]) {
-  const parts: BlobPart[] = ["SSR1"];
+export type Metadata = Record<string, unknown>;
+const maxMetadata = 64 * 1024;
+const maxRecording = 32 * 1024 * 1024;
+
+export function saveSession(
+  frames: ReturnType<typeof decode>[],
+  metadata: Metadata,
+  source: "live" | "file",
+) {
+  const json = new TextEncoder().encode(JSON.stringify({
+    ...metadata, saved_at: new Date().toISOString(), frame_count: frames.length, source,
+  }));
+  if (json.length > maxMetadata) throw Error("Metadata exceeds 64 KiB");
+  const size = new DataView(new ArrayBuffer(4));
+  size.setUint32(0, json.length, true);
+  const parts: BlobPart[] = ["SSR2", size.buffer, json];
   for (const f of frames) {
     const length = new DataView(new ArrayBuffer(4));
     length.setUint32(0, f.raw.byteLength, true);
     parts.push(length.buffer, f.raw);
   }
-  return new Blob(parts, { type: "application/octet-stream" });
+  const blob = new Blob(parts, { type: "application/octet-stream" });
+  if (blob.size > maxRecording || !frames.length || frames.length > 1600)
+    throw Error("Invalid recording size");
+  return blob;
 }
 export function openSession(data: ArrayBuffer, ukf = false) {
   const d = new DataView(data),
     frames: ReturnType<typeof decode>[] = [];
-  if (data.byteLength < 8 || d.getUint32(0) !== 0x53535231)
+  if (data.byteLength < 8 || data.byteLength > maxRecording)
+    throw Error("Invalid recording size");
+  let offset = 4;
+  let metadata: Metadata = {};
+  if (d.getUint32(0) === 0x53535232) {
+    const length = d.getUint32(4, true);
+    offset = 8 + length;
+    if (length > maxMetadata || offset >= data.byteLength)
+      throw Error("Invalid metadata length");
+    metadata = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(
+      new Uint8Array(data, 8, length),
+    ));
+    if (!metadata || typeof metadata !== "object" || Array.isArray(metadata))
+      throw Error("Invalid metadata");
+  } else if (d.getUint32(0) !== 0x53535231)
     throw Error("Invalid recording");
-  for (let offset = 4; offset < data.byteLength;) {
+  while (offset < data.byteLength) {
+    if (offset + 4 > data.byteLength) throw Error("Missing frame length");
     const length = d.getUint32(offset, true);
     offset += 4;
     if (frames.length >= 1600 || offset + length > data.byteLength)
@@ -122,7 +154,7 @@ export function openSession(data: ArrayBuffer, ukf = false) {
     frames.push(f);
     offset += length;
   }
-  return frames;
+  return { frames, metadata };
 }
 
 // Eigenvalues of a real symmetric matrix from its centered characteristic polynomial.

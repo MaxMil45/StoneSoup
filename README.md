@@ -92,9 +92,17 @@ One little-endian message per tick at ws://127.0.0.1:8765. Header fields are ASC
 
 The renderer takes rows and columns 0, 2 and 4 of the covariance. Each cube spans ±3 in Cholesky coordinates. Forward substitution whitens the ray. The shader integrates a unit-peak Gaussian between the clipped sphere intersections using the error function and converts the integral to opacity. Derivative-based contours mark projected Mahalanobis radii 1 and 2. Translucent instances are sorted by center depth, so intersecting volumes can show blending artifacts.
 
+### Local access and metadata
+
+The producer binds to 127.0.0.1. WebSocket handshakes and HTTP requests accept HTTP or HTTPS origins on localhost, 127.0.0.1 or [::1] at any port, plus clients without an Origin header. Other origins receive HTTP 403. Repeat `--allow-origin https://viewer.example` for additional exact origins. This browser restriction does not authenticate clients.
+
+`GET http://127.0.0.1:8765/metadata` returns JSON and echoes an allowed Origin for CORS. Fields include `format_version`, `scenario`, `seed`, `rate_hz`, `tick_count`, `loop_seconds`, `track_count`, `initial_std` (prior standard deviations in state order), `filters` and `producer` (name and version). The `measurement_model` describes linear ENU noise (`noise_std_m`) or radar position (`sensor_enu_m`) and noise (`noise_std`, angles in radians and range in metres). The header shows UNKNOWN SOURCE when scenario metadata is unavailable.
+
 ### Comparison and recording formats
 
-The original root endpoint remains unchanged. The viewer connects to `ws://127.0.0.1:8765/compare`. One binary message contains an EKF SS01 frame, a matching UKF SS01 frame (filter type 2), then six little-endian float32 truth values per track in the same ID and state order. The total is 7,032 bytes for 25 tracks. The viewer also accepts a single SS01 frame from a custom producer. An SSR1 recording starts with the four ASCII bytes SSR1, followed by repeated little-endian uint32 payload lengths and their corresponding binary messages.
+The original root endpoint remains unchanged. The viewer connects to `ws://127.0.0.1:8765/compare`. One binary message contains an EKF SS01 frame, a matching UKF SS01 frame (filter type 2), then six little-endian float32 truth values per track in the same ID and state order. The total is 7,032 bytes for 25 tracks. The viewer also accepts a single SS01 frame from a custom producer. An SSR1 recording starts with the four ASCII bytes SSR1, followed by repeated little-endian uint32 payload lengths and their corresponding binary messages. The viewer still reads SSR1, including turn.ssr.
+
+**Save session** writes ASCII SSR2, a little-endian uint32 metadata byte length, a UTF-8 JSON object (up to 64 KiB), then the same length-prefixed messages as SSR1. Metadata includes available producer fields plus `saved_at` (ISO UTC), `frame_count` and `source` (live or file).
 
 ## Benchmark
 
