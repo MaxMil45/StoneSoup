@@ -52,14 +52,14 @@ function unpack(buf: ArrayBuffer) {
   return { seq: u(4), time: f(12), tracks };
 }
 
-export function decode(buf: ArrayBuffer, ukf = false) {
+function decodeSS01(buf: ArrayBuffer, ukf = false, singleOnly = false) {
   if (buf.byteLength < 16) throw Error("Missing header");
   const d = new DataView(buf),
     n = d.getUint32(8, true),
     size = 16 + 128 * n;
   const paired = buf.byteLength === 2 * size + 24 * n;
   const singleTruth = buf.byteLength === size + 24 * n;
-  if (n > 1024 || (!paired && !singleTruth && buf.byteLength !== size))
+  if ((singleOnly && paired) || n > 1024 || (!paired && !singleTruth && buf.byteLength !== size))
     throw Error("Invalid frame size");
   const base = unpack(buf.slice(0, size));
   const other = paired ? unpack(buf.slice(size, 2 * size)) : undefined;
@@ -98,6 +98,25 @@ export function decode(buf: ArrayBuffer, ukf = false) {
     truth,
     raw: buf,
   };
+}
+
+type Single = Pick<ReturnType<typeof decodeSS01>, "tracks" | "truth">;
+type Frame = ReturnType<typeof decodeSS01> & { pair?: Single[] };
+
+export function decode(buf: ArrayBuffer, ukf = false): Frame {
+  const d = new DataView(buf);
+  if (buf.byteLength < 4 || d.getUint32(0) !== 0x53535031)
+    return decodeSS01(buf, ukf);
+  if (buf.byteLength < 44) throw Error("Incomplete SSP1 frame");
+  const end = 8 + d.getUint32(4, true);
+  if (end + 4 > buf.byteLength || end + 4 + d.getUint32(end, true) !== buf.byteLength)
+    throw Error("Invalid SSP1 lengths");
+  const a = decodeSS01(buf.slice(8, end), false, true);
+  const b = decodeSS01(buf.slice(end + 4), false, true);
+  if (a.seq !== b.seq || a.time !== b.time)
+    throw Error("Unmatched tracker frames");
+  const pair = [a, b].map(({ tracks, truth }) => ({ tracks, truth }));
+  return { ...a, ...pair[Number(ukf)], pair, raw: buf };
 }
 
 export type Metadata = Record<string, unknown>;
