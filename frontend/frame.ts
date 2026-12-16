@@ -58,7 +58,8 @@ export function decode(buf: ArrayBuffer, ukf = false) {
     n = d.getUint32(8, true),
     size = 16 + 128 * n;
   const paired = buf.byteLength === 2 * size + 24 * n;
-  if (!n || n > 1024 || (!paired && buf.byteLength !== size))
+  const singleTruth = buf.byteLength === size + 24 * n;
+  if (!n || n > 1024 || (!paired && !singleTruth && buf.byteLength !== size))
     throw Error("Invalid frame size");
   const base = unpack(buf.slice(0, size));
   const other = paired ? unpack(buf.slice(size, 2 * size)) : undefined;
@@ -76,19 +77,19 @@ export function decode(buf: ArrayBuffer, ukf = false) {
     throw Error("Unmatched filter frames");
   const ekf = base.tracks,
     sigma = other?.tracks;
-  const truth = paired
-    ? ekf.map((_, i) =>
-        Array.from({ length: 6 }, (_, j) =>
-          d.getFloat32(size * 2 + i * 24 + j * 4, true),
-        ),
-      )
+  const truth = paired || singleTruth
+    ? ekf.map((t, i) => {
+        const offset = (paired ? 2 : 1) * size + i * 24;
+        const row = Array.from({ length: 6 }, (_, j) =>
+          d.getFloat32(offset + j * 4, true),
+        );
+        if (!paired && row.every(Number.isNaN)) return undefined;
+        if (!row.every(Number.isFinite)) throw Error("Invalid ground truth");
+        t.nees = nees(t.mean, row, t.upper);
+        if (sigma) sigma[i].nees = nees(sigma[i].mean, row, sigma[i].upper);
+        return row;
+      })
     : undefined;
-  if (truth?.some((p) => !p.every(Number.isFinite)))
-    throw Error("Invalid ground truth");
-  if (truth && sigma) {
-    for (const tracks of [ekf, sigma])
-      tracks.forEach((t, i) => (t.nees = nees(t.mean, truth[i], t.upper)));
-  }
   return {
     ...base,
     tracks: ukf && sigma ? sigma : ekf,

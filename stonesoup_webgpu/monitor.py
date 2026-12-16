@@ -3,13 +3,67 @@ import asyncio
 from math import isfinite
 
 import numpy as np
+from scipy.optimize import linear_sum_assignment
+from scipy.spatial.distance import cdist
+from stonesoup.reader.base import GroundTruthReader
 from stonesoup.types.state import GaussianState
 from stonesoup.types.update import GaussianStateUpdate
 
 from .stream import HEADER, SharedFeed, StoneSoupWebGPUStream, frame_server, radar_residual
 
 
-def _frames(tracker):
+def _truth_rows(source, stamp, states, links):
+    if isinstance(source, GroundTruthReader):
+        paths = source.groundtruth_paths  # Never advance the detector's simulator.
+    else:
+        paths = source(stamp) if callable(source) else source
+    vectors = {}
+    for path in paths:
+        try:
+            state = path[stamp]
+        except IndexError:
+            continue
+        v = np.asarray(state.state_vector, dtype="<f4").ravel()
+        if v.size not in (4, 6) or not np.isfinite(v).all():
+            raise ValueError("Expected a finite 4D or 6D ground truth state")
+        vectors[path.id] = np.pad(v, (0, 6 - v.size))
+
+    rows = np.full((len(states), 6), np.nan, dtype="<f4")
+    keys, ids = list(states), list(vectors)
+    previous = links.copy()
+    links.clear()
+    if not keys or not ids:
+        return rows.tobytes()
+    estimates = [np.asarray(s.state_vector).ravel()[::2] for s in states.values()]
+    distances = cdist(estimates, np.stack(list(vectors.values()))[:, ::2])
+    gate = 200.0
+    columns = {key: j for j, key in enumerate(ids)}
+    free = []
+    for i, key in enumerate(keys):
+        j = columns.get(previous.get(key))
+        if j is not None and distances[i, j] <= gate:
+            links[key] = ids[j]
+            rows[i] = vectors[ids[j]]
+            distances[:, j] = np.inf
+        else:
+            free.append(i)
+
+    # One forbidden edge costs more than all feasible edges combined.
+    cost = distances[free]
+    cost[cost > gate] = gate * (len(free) + 1)
+    for r, j in zip(*linear_sum_assignment(cost)):
+        if cost[r, j] <= gate:
+            i = free[r]
+            links[keys[i]] = ids[j]
+            rows[i] = vectors[ids[j]]
+    return rows.tobytes()
+
+
+def _frames(tracker, truths=None):
+    links = {}
+    if truths is not None and not callable(truths) and not isinstance(truths, GroundTruthReader):
+        if iter(truths) is truths:
+            truths = tuple(truths)
     ids = {}
     stream = None
     start = None
@@ -53,14 +107,16 @@ def _frames(tracker):
             packet = HEADER.pack(b"SS01", tick, 0, seconds)
         else:
             packet = stream.plot_tracks(states, scores, seconds)
+        if truths is not None:
+            packet += _truth_rows(truths, stamp, states, links)
         yield packet, len(states), len(ids)
 
 
-async def _run(tracker, port, rate_hz, name, allow_origins):
+async def _run(tracker, truths, port, rate_hz, name, allow_origins):
     info = {"format_version": 1, "mode": "live", "scenario": name,
             "rate_hz": rate_hz, "filters": [name], "producer": {"name": name}}
     feed = SharedFeed()
-    frames = _frames(tracker)
+    frames = _frames(tracker, truths)
     loop = asyncio.get_running_loop()
     async with frame_server(feed, metadata=info, port=port, allow_origins=allow_origins):
         print(f"Streaming {name} at ws://127.0.0.1:{port}", flush=True)
@@ -79,14 +135,16 @@ async def _run(tracker, port, rate_hz, name, allow_origins):
             await asyncio.sleep(max(0, deadline - loop.time()))
 
 
-def monitor(tracker, *, port=8765, rate_hz=20, name="tracker", allow_origins=()):
+def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allow_origins=()):
     """Block until tracker ends, broadcasting one scan per tick on loopback.
 
     Supply datetime-stamped Gaussian updates with a single predicted measurement
     and fixed measurement dimension. Missing updates reset that track's ANIS.
     States are interleaved ENU position/velocity pairs (2D adds zero z/vz with unit variances).
-    Both / and /compare receive the same single-filter stream, without truth.
+    Both / and /compare receive the same single-filter stream.
+    truths accepts the detector's GroundTruthReader, an iterable of paths,
+    or a function returning paths for a timestamp. Matches use a 200 m gate.
     """
     if not isfinite(rate_hz) or rate_hz <= 0:
         raise ValueError("rate_hz must be positive and finite")
-    asyncio.run(_run(tracker, port, rate_hz, name, allow_origins))
+    asyncio.run(_run(tracker, truths, port, rate_hz, name, allow_origins))
