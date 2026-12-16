@@ -74,6 +74,7 @@ fn chordIntegral(r:f32,lo:f32,hi:f32,speed:f32)->f32 {
   let pulse=0.7+0.3*sin(cam.eye.w*5.);
   let rim=1.-smoothstep(0.25,1.5,abs(r-2.78)/width);
   let wire=1.-smoothstep(0.1,0.85,min(bands.x,min(bands.y,bands.z)));
+  if(t.center.w>=2.) { return vec4f(0.32,0.65,0.86,density*0.55); }
   let warning=t.center.w>0.;
   let shell=select(0.,pulse*max(wire*dash,rim*(0.25+0.75*dash)),warning);
   let tint=select(vec3f(0.09,0.73,1.),vec3f(1.,0.49,0.07),warning);

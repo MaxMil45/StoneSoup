@@ -26,6 +26,8 @@ let ukf = false,
   revision = 0;
 let liveMetadata: Metadata = {}, fileMetadata: Metadata = {};
 function showSource() {
+  const credit = (recorded ? fileMetadata : liveMetadata).attribution;
+  el("credit").textContent = typeof credit === "string" ? clean(credit, 96) : "";
   const { scenario, seed, mode } = recorded ? fileMetadata : liveMetadata;
   el("scenario").textContent = scenario === "linear" || scenario === "radar"
     ? (mode === "live" ? "LIVE \u00b7 " : "") + scenario.toUpperCase() + (Number.isInteger(seed) ? " · seed " + seed : "")
@@ -146,7 +148,7 @@ button("export").onclick = () => {
   a.href = URL.createObjectURL(
     new Blob([csv(history.frames, selected)], { type: "text/csv" }),
   );
-  a.download = nameOf(selected) + ".csv";
+  a.download = nameOf(selected).replace(/[\\/:*?"<>|]/g, "_") + ".csv";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
@@ -173,7 +175,38 @@ document.addEventListener("keydown", (e) => {
     seek(history.cursor + (e.key === "ArrowRight" ? 1 : -1));
   }
 });
-const nameOf = (id: number) => "T-" + String(id).padStart(2, "0");
+function clean(value: string, length = 16) {
+  return Array.from(value.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").trim()).slice(0, length).join("");
+}
+function mergeLabels(old: unknown, incoming: unknown) {
+  const labels = new Map<string, string>();
+  for (const source of [old, incoming]) {
+    if (!source || typeof source !== "object" || Array.isArray(source)) continue;
+    for (const [id, value] of Object.entries(source)) {
+      if (!/^\d{1,10}$/.test(id) || typeof value !== "string") continue;
+      const name = clean(value);
+      if (name) {
+        labels.delete(id);
+        labels.set(id, name);
+      }
+    }
+  }
+  const encoder = new TextEncoder();
+  let bytes = 0, count = 0;
+  const result: Record<string, string> = {};
+  for (const [id, name] of [...labels].reverse()) {
+    bytes += encoder.encode(JSON.stringify(name)).length + id.length + 4;
+    if (bytes > 30000 || count++ >= 2048) break;
+    result[id] = name;
+  }
+  return result;
+}
+function nameOf(id: number) {
+  const data = recorded ? fileMetadata : liveMetadata;
+  const labels = ukf && history.frames[history.cursor]?.pair ? data.compare_labels : data.labels;
+  const value = (labels as Record<string, unknown> | undefined)?.[id];
+  return (typeof value === "string" && clean(value)) || "T-" + String(id).padStart(2, "0");
+}
 function playback(on: boolean) {
   history.playing = on;
   el("pause").textContent = on ? "Ⅱ" : "▶";
@@ -202,17 +235,23 @@ function connect() {
     el("notice").hidden = false;
     return;
   }
-  ws.onopen = async () => {
+  ws.onopen = () => {
     metadataPending = true;
     liveMetadata = {};
     showSource();
+    void refresh();
+  };
+  async function refresh() {
+    if (ws.readyState !== WebSocket.OPEN) return;
     const url = new URL("/metadata", ws.url);
     url.protocol = url.protocol === "wss:" ? "https:" : "http:";
     try {
-      const response = await fetch(url, { cache: "no-store" });
+      const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(5000) });
       if (!response.ok) return;
       const data = await response.json();
       if (ws.readyState === WebSocket.OPEN && data && typeof data === "object" && !Array.isArray(data)) {
+        for (const key of ["labels", "compare_labels"])
+          if (data[key] || liveMetadata[key]) data[key] = mergeLabels(liveMetadata[key], data[key]);
         liveMetadata = data;
         if (!recorded) revision++;
         if (data.status === "computing" && !connected && !recorded && !renderFailed)
@@ -222,7 +261,10 @@ function connect() {
     } catch {
       // Custom producers may only provide the WebSocket stream.
     } finally {
-      metadataPending = false;
+      if (ws.readyState === WebSocket.OPEN) {
+        metadataPending = false;
+        setTimeout(refresh, 2000);
+      }
     }
   };
   ws.binaryType = "arraybuffer";
@@ -286,7 +328,7 @@ function inspect(frame: Frame) {
   const tracks = frame.tracks;
   if (
     pickerIds.length !== tracks.length ||
-    tracks.some((t, i) => pickerIds[i] !== t.id)
+    tracks.some((t, i) => pickerIds[i] !== t.id || pick.options[i]?.text !== nameOf(t.id))
   ) {
     pickerIds = tracks.map((t) => t.id);
     pick.replaceChildren(
@@ -352,7 +394,7 @@ function inspect(frame: Frame) {
   el("state").innerHTML =
     (frame.pair ? "TRACKER " + (ukf ? "B" : "A") : t.type === 1 ? "EKF" : t.type === 2 ? "UKF" : "FILTER " + t.type) +
     " &nbsp; / &nbsp; " +
-    (t.flags & 1 ? '<span class="warn">⚠ HIGH ANIS</span>' : "● NOMINAL");
+    (t.flags & 2 ? "\u25cc COASTING" : t.flags & 1 ? '<span class="warn">⚠ HIGH ANIS</span>' : "● NOMINAL");
   document.querySelector("tbody")!.innerHTML = ["E", "N", "U"]
     .map(
       (a, i) =>
@@ -378,6 +420,7 @@ function inspect(frame: Frame) {
     " / " +
     y.toFixed(2) +
     "</span></div>";
+  el("metrics").style.filter = t.flags & 2 ? "grayscale(1) opacity(.55)" : "";
   el("metrics").innerHTML =
     metric("NIS", t.nis, 7.8147279) + metric("ANIS", t.avg, t.limit);
   drawPlot(frame);
@@ -414,7 +457,7 @@ function drawPlot(frame: Frame) {
   const series = (key: "track" | "other") => samples.map(s => {
     const t = s[key];
     if (!t) return NaN;
-    if (mode === "ANIS") return t.avg;
+    if (mode === "ANIS") return t.flags & 2 ? NaN : t.avg;
     if (mode === "NEES") return t.nees;
     const p = s.truth;
     return p ? Math.hypot(t.mean[0]-p[0], t.mean[2]-p[2], t.mean[4]-p[4]) : NaN;
@@ -440,7 +483,9 @@ function drawPlot(frame: Frame) {
   el("plot").innerHTML = reference + path(secondary, 'stroke="#b8caff" opacity=".55"') +
     path(primary, 'stroke="#66e6da"');
   const key = mode === "Error" ? "3D ERROR (m)" : mode === "NEES" ? "NEES · 95% BAND" : "ANIS";
-  el("plotKey").textContent = key + " / LAST 5 S" + (frame.sigma ? (ukf ? " · EKF faint" : " · UKF faint") : "");
+  const span = samples.length ? frame.time - frames[cursor - samples.length + 1].time : 0;
+  const seconds = span < 4.9 ? Number(span.toFixed(2)) : Math.round(span);
+  el("plotKey").textContent = key + " / LAST " + seconds + " S" + (frame.sigma ? (ukf ? " · EKF faint" : " · UKF faint") : "");
 }
 
 let autoFit = true, metadataPending = true, baseScale = 1;
@@ -877,7 +922,7 @@ async function start() {
             "px;top:" +
             (y - 18 - (radius * focal) / z) +
             'px">' +
-            text +
+            text.replaceAll("&", "&amp;").replaceAll("<", "&lt;") +
             "</span>";
       }
       label([origin[0], origin[1] + 25 * step, 0], "N ↑");
@@ -893,7 +938,7 @@ async function start() {
         p[2] = t.mean[4];
         const active = t.id === selected;
         values.set(p, offset);
-        values[offset + 3] = t.flags & 1;
+        values[offset + 3] = t.flags & 3;
         values.set(t.lower, offset + 4);
         offset += 12;
         line(ground, p, active ? 0.88 : 0.32);
