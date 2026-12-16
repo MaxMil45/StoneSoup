@@ -135,6 +135,8 @@ try {
     const offset = 20 + i * 128;
     labels[packet.readUInt32LE(offset)] = "<b>TEST</b>";
     packet[offset + 5] = 2;
+    packet.writeFloatLE((i % 5 - 2) * 12500, offset + 8);
+    packet.writeFloatLE((Math.floor(i / 5) - 2) * 12500, offset + 16);
   }
   const meta = Buffer.from(JSON.stringify({ labels, attribution: "Test data" }));
   const header = Buffer.alloc(8);
@@ -144,6 +146,10 @@ try {
     buffer: Buffer.concat([header, meta, packet]) });
   await page.waitForFunction(() => document.querySelector("#state").textContent.includes("COASTING"));
   assert.equal(await page.locator("#pick option").first().textContent(), "<b>TEST</b>");
+  assert.equal(await page.getAttribute("#labels", "aria-pressed"), "true");
+  assert.ok(await page.locator("#tags .track").count() > 0);
+  await page.click("#labels");
+  await page.waitForFunction(() => !document.querySelector("#tags .track"));
   assert.equal(await page.locator("#tags b").count(), 0);
   assert.equal(await page.textContent("#credit"), "Test data");
   await page.click("#live");

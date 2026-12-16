@@ -201,10 +201,19 @@ function mergeLabels(old: unknown, incoming: unknown) {
   }
   return result;
 }
-function nameOf(id: number) {
+function trackLabels() {
   const data = recorded ? fileMetadata : liveMetadata;
-  const labels = ukf && history.frames[history.cursor]?.pair ? data.compare_labels : data.labels;
-  const value = (labels as Record<string, unknown> | undefined)?.[id];
+  return ukf && history.frames[history.cursor]?.pair ? data.compare_labels : data.labels;
+}
+
+let labelChoice: boolean | undefined;
+button("labels").onclick = () => {
+  labelChoice = button("labels").ariaPressed !== "true";
+  revision++;
+};
+
+function nameOf(id: number) {
+  const value = (trackLabels() as Record<string, unknown> | undefined)?.[id];
   return (typeof value === "string" && clean(value)) || "T-" + String(id).padStart(2, "0");
 }
 function playback(on: boolean) {
@@ -490,6 +499,10 @@ function drawPlot(frame: Frame) {
 
 let autoFit = true, metadataPending = true, baseScale = 1;
 let origin = [0, 0, 0];
+function isDemo() {
+  const { scenario } = recorded ? fileMetadata : liveMetadata;
+  return scenario === "linear" || scenario === "radar";
+}
 function fit(frame: Frame) {
   follow(false);
   const positions = frame.tracks.map(t => pos(t.mean));
@@ -505,6 +518,19 @@ function fit(frame: Frame) {
   const radius = Math.max(2, minimum, ...positions.map(p =>
     Math.hypot(...p.map((v, i) => v - target[i]))));
   range = radius * 2.8;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (w && h && !isDemo()) {
+    // Solve perspective projection for distance, leaving 10% at each edge.
+    const focal = Math.min(w, h) * 1.03;
+    const { horizontal, vertical, forward } = cameraAxes();
+    range = Math.max(2.8 * minimum, 5.6, radius * 1.35);
+    for (const point of positions) {
+      const delta = point.map((x, i) => x - target[i]);
+      const span = Math.max(Math.abs(dot(delta, horizontal)) / w,
+        Math.abs(dot(delta, vertical)) / h);
+      range = Math.max(range, focal * span / 0.4 - dot(delta, forward));
+    }
+  }
   baseScale = range / 6550;
   origin = [target[0], target[1], 0];
 }
@@ -517,6 +543,10 @@ let yaw = 0,
   up: number[] = [],
   last = [0, 0],
   move = 0;
+function cameraAxes() {
+  const c = Math.cos(yaw), s = Math.sin(yaw), a = Math.cos(pitch), b = Math.sin(pitch);
+  return { horizontal: [c, s, 0], vertical: [-s * b, c * b, a], forward: [-s * a, c * a, -b] };
+}
 function reset() {
   follow(false);
   yaw = 0.27;
@@ -578,7 +608,7 @@ canvas.onwheel = (e) => {
 const dot = (a: number[], b: number[]) =>
   a.reduce((s, v, i) => s + v * b[i], 0);
 const pos = (m: ArrayLike<number>) => [m[0], m[2], m[4]];
-// Match the mesh buffer. Grid, 1024 drops, selection and both trails fit.
+// 18,724 segments cover the grid (1,830), 1,024 drops + diamonds + ticks (6,144) and selection (<700).
 const lines = new Float32Array(1024 * 1024 / 4);
 let lineSize = 0;
 const blue = [0.25, 0.61, 0.77];
@@ -595,6 +625,28 @@ function line(
   lines.set(color, lineSize + 10);
   lines[lineSize + 13] = alpha;
   lineSize += 14;
+}
+const corners = Array.from({ length: 4 }, () => [0, 0, 0]);
+const tip = [0, 0, 0], nominal = [0.23, 0.9, 1], alertColor = [1, 0.67, 0.22], coast = [0.47, 0.61, 0.72];
+function marker(t: Frame["tracks"][number], p: number[], pixel: number) {
+  // Approximate the 2-sigma diameter using the widest coordinate axis.
+  if (4 * Math.sqrt(Math.max(t.cov[0], t.cov[3], t.cov[5])) >= 7 * pixel) return;
+  const color = t.flags & 2 ? coast : t.flags & 1 ? alertColor : nominal;
+  const r = pixel * (t.flags & 2 ? 3 : 3.5);
+  for (let i = 0; i < 3; i++) {
+    corners[0][i] = p[i] + right[i] * r;
+    corners[1][i] = p[i] + up[i] * r;
+    corners[2][i] = p[i] - right[i] * r;
+    corners[3][i] = p[i] - up[i] * r;
+  }
+  for (let i = 0; i < 4; i++) line(corners[i], corners[(i + 1) % 4], 1, color);
+  const x = right[0] * t.mean[1] + right[1] * t.mean[3];
+  const y = up[0] * t.mean[1] + up[1] * t.mean[3];
+  const speed = Math.hypot(x, y);
+  if (!speed) return;
+  for (let i = 0; i < 3; i++)
+    tip[i] = p[i] + (right[i] * x + up[i] * y) * 13 * pixel / speed;
+  line(p, tip, 1, color);
 }
 function motion(t: Frame["tracks"][number]) {
   const { frames, cursor } = history;
@@ -709,6 +761,7 @@ async function start() {
   const uniforms = new Float32Array(16), values = new Float32Array(12 * 1024);
   const tracks: Frame["tracks"] = [], sorted: number[] = [];
   const p = [0, 0, 0], ground = [0, 0, 0], v = [0, 0, 0];
+  const occupied = new Set<number>();
   let lastTags = "", lastEvents = "";
   let sceneDirty = true, lastYaw = NaN, lastPitch = NaN, lastRange = NaN,
     lastTarget = target, lastWidth = 0, lastHeight = 0, lastTruth = showTruth,
@@ -818,8 +871,7 @@ async function start() {
     const frame = frames[cursor];
     if (autoFit && frame?.tracks.length && (recorded || !metadataPending)) {
       autoFit = false;
-      const { scenario } = recorded ? fileMetadata : liveMetadata;
-      if (scenario !== "linear" && scenario !== "radar") fit(frame);
+      if (!isDemo()) fit(frame);
       else if (baseScale !== 1) reset();
       sceneDirty = true;
     }
@@ -873,14 +925,10 @@ async function start() {
         range !== lastRange || target !== lastTarget || w !== lastWidth ||
         h !== lastHeight || showTruth !== lastTruth || trails !== lastTrails ||
         following !== lastFollow) {
-      const c = Math.cos(yaw),
-        s = Math.sin(yaw),
-        a = Math.cos(pitch),
-        b = Math.sin(pitch);
-      right = [c, s, 0];
-      up = [-s * b, c * b, a];
-      const forward = [-s * a, c * a, -b],
-        focus = frame?.tracks.find((t) => t.id === selected);
+      const { horizontal, vertical, forward } = cameraAxes();
+      right = horizontal;
+      up = vertical;
+      const focus = frame?.tracks.find((t) => t.id === selected);
       if (following && focus) target = pos(focus.mean);
       const eye = target.map((x, i) => x - range * forward[i]);
       const focal = Math.min(w, h) * 1.03;
@@ -902,7 +950,12 @@ async function start() {
       if (focus) motion(focus);
       pointSize = 0;
       let tags = "";
-      function label(p: number[], text: string, id?: number, radius = 0) {
+      const eyeDepth = dot(eye, forward);
+      const showMarkers = !isDemo() || range > 6550;
+      const showLabels = labelChoice ?? (!!trackLabels() && tracks.length <= 80);
+      button("labels").ariaPressed = String(showLabels);
+      occupied.clear();
+      function label(p: number[], text: string, id?: number, radius = 0, secondary = false) {
         for (let i = 0; i < 3; i++) v[i] = p[i] - eye[i];
         const z = dot(v, forward);
         if (z <= 0) return;
@@ -913,17 +966,30 @@ async function start() {
           points[pointSize++] = y;
           points[pointSize++] = id;
         }
-        if (text)
-          tags +=
-            '<span class="' +
-            (id !== undefined ? "selected" : "") +
-            '" style="left:' +
-            (x + 10) +
-            "px;top:" +
-            (y - 18 - (radius * focal) / z) +
-            'px">' +
-            text.replaceAll("&", "&amp;").replaceAll("<", "&lt;") +
-            "</span>";
+        if (!text) return;
+        const top = y - 18 - (radius * focal) / z;
+        if (showLabels && x > -300 && x < w && top > -30 && top < h) {
+          // Reserve small cells for the selected tag and scene annotations first.
+          const left = Math.floor((x + 10) / 16);
+          const end = Math.ceil((x + 10 + text.length * 7 + (secondary ? 0 : 28)) / 16);
+          const row = Math.floor((top - (secondary ? 0 : 11)) / 8);
+          const bottom = Math.ceil((top + 13) / 8);
+          for (let j = row; j < bottom; j++)
+            for (let i = left; i < end; i++)
+              if (secondary && occupied.has(j * 65536 + i)) return;
+          for (let j = row; j < bottom; j++)
+            for (let i = left; i < end; i++) occupied.add(j * 65536 + i);
+        } else if (secondary) return;
+        tags +=
+          '<span class="' +
+          (secondary ? "track" : id !== undefined ? "selected" : "") +
+          '" style="left:' +
+          (x + 10) +
+          "px;top:" +
+          top +
+          'px">' +
+          text.replaceAll("&", "&amp;").replaceAll("<", "&lt;") +
+          "</span>";
       }
       label([origin[0], origin[1] + 25 * step, 0], "N ↑");
       label([origin[0] + 25 * step, origin[1], 0], "E →");
@@ -931,6 +997,11 @@ async function start() {
       if (showTruth && actual) {
         const truth = pos(actual);
         label(truth, "✛ TRUTH");
+      }
+      if (focus) {
+        const center = pos(focus.mean);
+        label(center, nameOf(focus.id) + " · " + Math.round(center[2]) + " m",
+          focus.id, 3 * Math.sqrt(eigen(focus.cov)[0]));
       }
       for (const t of tracks) {
         ground[0] = p[0] = t.mean[0];
@@ -943,12 +1014,8 @@ async function start() {
         offset += 12;
         line(ground, p, active ? 0.88 : 0.32);
         if (active) circle(p[0], p[1], 0, 90 * range / 6550, 0.9);
-        label(
-          p,
-          active ? nameOf(t.id) + " · " + Math.round(p[2]) + " m" : "",
-          t.id,
-          active ? 3 * Math.sqrt(eigen(t.cov)[0]) : 0,
-        );
+        if (showMarkers) marker(t, p, (depth(t.mean) - eyeDepth) / focal);
+        if (!active) label(p, showLabels ? nameOf(t.id) : "", t.id, 0, true);
       }
       if (tags !== lastTags) el("tags").innerHTML = lastTags = tags;
       if (lineSize > fixed)
