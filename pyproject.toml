@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stonesoup-webgpu"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["stonesoup>=1.9,<2", "websockets>=14,<18", "numpy>=1.26", "scipy>=1.11"]
+
+[project.scripts]
+stonesoup-webgpu-demo = "stonesoup_webgpu.demo:cli"
+
+[tool.setuptools]
+packages = ["stonesoup_webgpu"]
