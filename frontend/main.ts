@@ -243,18 +243,26 @@ function inspect(frame: Frame) {
   selected = t.id;
   const i = tracks.indexOf(t),
     actual = frame.truth?.[i];
-  el("compare").hidden = !actual;
+  const matched = frame.truth?.filter(Boolean).length ?? 0;
+  el("compare").hidden = !matched;
+  el("filters").hidden = !frame.sigma;
+  el("nees").hidden = !actual;
   button("truth").disabled = !actual;
   button("save").disabled = false;
-  if (actual && frame.sigma) {
+  if (matched) {
     const format = (x: number) => Number.isFinite(x) ? x.toFixed(2) : "\u2014";
     const average = (rows: typeof tracks) =>
-      format(rows.reduce((sum, row) => sum + row.nees, 0) / rows.length);
+      format(rows.reduce((sum, row, j) =>
+        sum + (frame.truth?.[j] ? row.nees : 0), 0) / matched);
     el("nees").textContent = "NEES " + format(t.nees) + " (95% 1.24-14.45)";
-    el("anees").textContent =
-      "ANEES  EKF " + average(frame.ekf) + " / UKF " + average(frame.sigma);
+    el("anees").textContent = frame.sigma
+      ? "ANEES  EKF " + average(frame.ekf) + " / UKF " + average(frame.sigma)
+      : "ANEES " + average(tracks);
     el("bounds").textContent =
-      "95% ALL " + tracks.length + " TRACKS  " + interval(tracks.length).map(format).join("-");
+      "95% " + matched + (frame.sigma ? " TRACKS  " : " MATCHED  ") +
+      interval(matched).map(format).join("-");
+  }
+  if (actual && frame.sigma) {
     const error = (mean: number[]) =>
       Math.hypot(...pos(mean).map((v, j) => v - actual[j * 2]));
     const a = error(frame.ekf[i].mean),
@@ -686,8 +694,9 @@ async function start() {
     }
     label([0, 2500, 0], "N ↑");
     label([2500, 0, 0], "E →");
-    if (showTruth && focus && frame.truth) {
-      const truth = pos(frame.truth[frame.tracks.indexOf(focus)]);
+    const actual = focus && frame.truth?.[frame.tracks.indexOf(focus)];
+    if (showTruth && actual) {
+      const truth = pos(actual);
       label(truth, "✛ TRUTH");
     }
     for (const t of tracks) {

@@ -59,7 +59,10 @@ For a complete runnable example with clutter, GNN association, initiation and de
 - **Measurement dimension:** it sets the chi-square bounds and must stay fixed across the stream. ANIS averages up to ten consecutive scores against a 95% upper bound.
 - **State order:** `[x, vx, y, vy, z, vz]` in local ENU metres and m/s. Four-dimensional `[x, vx, y, vy]` states are drawn with zero altitude and unit vertical variance.
 - **Track IDs:** Stone Soup track IDs map to stable integer IDs for the session.
-- **Endpoints:** `/` and `/compare` receive the same single-filter frames. Ground truth and NEES are not available through the adapter yet.
+- **Endpoints:** `/` and `/compare` receive the same single-filter frames.
+- **Ground truth:** pass `monitor(tracker, truths=truth)` with the same ground-truth simulator used by the detector. The monitor reads its current paths without advancing it. A collection of `GroundTruthPath` objects or a callable `truths(timestamp)` returning paths also works. Use the same state order and dimensions as the tracker.
+- **Association:** only exact timestamp matches qualify. Consecutive updates keep their previous path within 200 m. Remaining tracks and paths are matched one-to-one within that gate, maximizing match count then minimizing total Euclidean position distance. A missed update releases the match.
+- **NEES:** matched tracks gain a truth overlay and NEES. ANEES and its 95% interval use the matched count. Association and gating can bias scores. The six-dimensional reference limits are illustrative for padded 2D states.
 - **Origins:** browser access is limited to loopback origins and the hosted viewer at `https://maxmil45.github.io`. Pass `allow_origins=("https://your-viewer.example",)` to permit another one.
 - **Chrome:** the hosted page reaches your local producer at `127.0.0.1`, so Chrome may ask once for permission to access devices on your local network.
 
@@ -82,7 +85,7 @@ With the demo stopped, run `backend/.venv/Scripts/python examples/producer.py` f
 Use `?producer=ws://host:port/path` or `wss://` to override the default `ws://127.0.0.1:8765/compare`. URL-encode the value if it contains query parameters. The viewer fetches `/metadata` at the same host and port over HTTP or HTTPS and retries dropped sockets.
 
 - Import `serve_frames` and `StoneSoupWebGPUStream` from backend/stream.py. Run `asyncio.run(serve_frames(factory, metadata=info))`. Each connection calls `factory(compare)` with True for /compare. Return a fresh iterable or async iterable of binary packets. Keep slow computation off the event loop.
-- Supply one packet every 50 ms (the helper paces sends at 20 Hz). Use the exact SS01 layout below, or concatenate matching EKF and UKF frames and truth as described under Comparison and recording formats. Match sequence, seconds, count and ID order across filters. Single frames omit truth and consistency diagnostics.
+- Supply one packet every 50 ms (the helper paces sends at 20 Hz). Use the exact SS01 layout below, or concatenate matching EKF and UKF frames and truth as described under Comparison and recording formats. Match sequence, seconds, count and ID order across filters. Single frames can also carry the optional truth suffix described below.
 - Use 1 to 1,024 unique uint32 IDs per tick. Keep each ID stable for its target. Tracks can appear or disappear. Supply finite ENU states, positive definite covariance and a fresh three-DOF NIS per update.
 - Pass a JSON object or zero-argument callable as metadata. See Local access and metadata for the demo fields. For a live tracker, supply `format_version: 1`, a short `scenario` name, `rate_hz: 20`, `filters` and the nominal `track_count`. Omit inapplicable loop fields. The badge keeps up to 32 ASCII letters, digits, spaces, dots, underscores and hyphens, falling back to UNKNOWN SOURCE.
 - The helper binds 127.0.0.1:8765 by default. Both HTTP and WebSocket requests accept loopback browser origins, the hosted viewer at https://maxmil45.github.io and clients without Origin. Pass exact additional viewer origins in `allow_origins` or use the demo's repeatable `--allow-origin`.
@@ -170,7 +173,9 @@ The producer binds to 127.0.0.1. WebSocket handshakes and HTTP requests accept H
 
 ### Comparison and recording formats
 
-The original root endpoint remains unchanged. The viewer connects to `ws://127.0.0.1:8765/compare`. One binary message contains an EKF SS01 frame, a matching UKF SS01 frame (filter type 2), then six little-endian float32 truth values per track in the same ID and state order. The total is 7,032 bytes for 25 tracks. The viewer also accepts a single SS01 frame from a custom producer. An SSR1 recording starts with the four ASCII bytes SSR1, followed by repeated little-endian uint32 payload lengths and their corresponding binary messages. The viewer still reads SSR1, including turn.ssr.
+The original root endpoint remains unchanged. The viewer connects to `ws://127.0.0.1:8765/compare`. One binary message contains an EKF SS01 frame, a matching UKF SS01 frame (filter type 2), then six little-endian float32 truth values per track in the same ID and state order. The total is 7,032 bytes for 25 tracks. The viewer also accepts a single SS01 frame, optionally followed by six little-endian float32 truth values per track in SS01 row and state order (`16 + 128n + 24n` bytes total with truth). Each truth row must be entirely finite or, for unmatched tracks in this single-filter variant only, six NaNs. Both SSR1 and SSR2 store these messages unchanged.
+
+An SSR1 recording starts with the four ASCII bytes SSR1, followed by repeated little-endian uint32 payload lengths and their corresponding binary messages. The viewer still reads SSR1, including turn.ssr.
 
 **Save session** writes ASCII SSR2, a little-endian uint32 metadata byte length, a UTF-8 JSON object (up to 64 KiB), then the same length-prefixed messages as SSR1. Metadata includes available producer fields plus `saved_at` (ISO UTC), `frame_count` and `source` (live or file).
 

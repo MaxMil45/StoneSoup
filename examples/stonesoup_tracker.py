@@ -41,9 +41,9 @@ def make_tracker():
     deleter = UpdateTimeDeleter(timedelta(seconds=.25))
     initiator = MultiMeasurementInitiator(initial, deleter, associator, updater,
                                           measurement_model=sensor, min_points=3)
-    return MultiTargetTracker(initiator, deleter, detector, associator, updater)
+    return MultiTargetTracker(initiator, deleter, detector, associator, updater), truth
 
 
 if __name__ == "__main__":
-    tracker = make_tracker()
-    monitor(tracker)
+    tracker, truth = make_tracker()
+    monitor(tracker, truths=truth)
