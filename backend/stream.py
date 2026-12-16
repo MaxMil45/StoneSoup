@@ -1,6 +1,8 @@
 """Stone Soup Gaussian state stream in local ENU metres."""
 import argparse
 import asyncio
+import json
+import re
 import struct
 from threading import Lock
 from collections import deque
@@ -198,10 +200,57 @@ async def client(socket):
         pass
 
 
-async def main():
+LOOPBACK = re.compile(r"https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", re.I)
+
+
+def metadata(scenario):
+    model = {
+        "description": "LinearGaussian Cartesian ENU position",
+        "noise_std_m": [380, 320, 210],
+    }
+    if scenario == "radar":
+        model = {
+            "description": "CartesianToElevationBearingRange",
+            "sensor_enu_m": [2200, 400, 0],
+            "noise_std": {"elevation_rad": .10, "bearing_rad": .15, "range_m": 8},
+        }
+    return {
+        "format_version": 1, "scenario": scenario, "seed": 42,
+        "rate_hz": 20, "tick_count": TICKS, "loop_seconds": TICKS / 20,
+        "track_count": 25, "measurement_model": model,
+        "initial_std": [400, 30, 400, 30, 150, 10] if scenario == "radar" else [105, 12, 95, 12, 65, 5], "filters": ["EKF", "UKF"],
+        "producer": {"name": "stonesoup-webgpu", "version": "1"},
+    }
+
+
+async def main(args):
+    body = json.dumps(metadata(args.scenario))
+
+    # One origin check for every handshake and HTTP request, independent of the
+    # websockets release. Requests without Origin come from non-browser clients.
+    def process_request(connection, request):
+        origins = request.headers.get_all("Origin")
+        origin = origins[0] if origins else None
+        if len(origins) > 1 or (
+            origin is not None
+            and not LOOPBACK.fullmatch(origin)
+            and origin not in args.allow_origin
+        ):
+            return connection.respond(403, "Forbidden\n")
+        if request.path == "/metadata":
+            response = connection.respond(200, body)
+            del response.headers["Content-Type"]
+            response.headers["Content-Type"] = "application/json"
+            response.headers["Vary"] = "Origin"
+            if origin:
+                response.headers["Access-Control-Allow-Origin"] = origin
+            return response
+        return None
+
     # Start computing the loop immediately so playback has a head start.
     warmup = asyncio.create_task(asyncio.to_thread(demo.populate, TICKS - 1))
-    async with serve(client, "127.0.0.1", 8765, compression=None) as server:
+    async with serve(client, "127.0.0.1", 8765, compression=None,
+                     process_request=process_request) as server:
         print("Streaming ws://127.0.0.1:8765", flush=True)
         await server.serve_forever()
 
@@ -209,5 +258,7 @@ async def main():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--scenario", choices=("linear", "radar"), default="linear")
-    demo = DemoCache(parser.parse_args().scenario)
-    asyncio.run(main())
+    parser.add_argument("--allow-origin", action="append", default=[], metavar="ORIGIN")
+    args = parser.parse_args()
+    demo = DemoCache(args.scenario)
+    asyncio.run(main(args))
