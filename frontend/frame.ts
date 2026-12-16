@@ -114,6 +114,8 @@ export function saveSession(
   if (json.length > maxMetadata) throw Error("Metadata exceeds 64 KiB");
   const size = new DataView(new ArrayBuffer(4));
   size.setUint32(0, json.length, true);
+  if (frames.reduce((n, f) => n + 4 + f.raw.byteLength, 8 + json.length) > maxRecording)
+    throw Error("Session exceeds 32 MiB. Reconnect in a fresh tab and save a shorter capture.");
   const parts: BlobPart[] = ["SSR2", size.buffer, json];
   for (const f of frames) {
     const length = new DataView(new ArrayBuffer(4));

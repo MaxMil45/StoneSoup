@@ -1,6 +1,6 @@
 # One-command launcher: sets up dependencies on first run, then starts the
 # producer and the viewer and opens the browser. Ctrl+C stops both.
-param([ValidateSet("linear", "radar")][string]$Scenario = "linear")
+param([ValidateSet("linear", "radar")][string]$Scenario = "linear", [ValidateRange(1,1024)][int]$Tracks = 25)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $py = Join-Path $PSScriptRoot "backend\.venv\Scripts\python.exe"
@@ -25,7 +25,7 @@ if (-not (Test-Path frontend\node_modules\vite)) {
   try { npm ci; Assert-Ok "npm ci failed. Install Node 24 or newer." } finally { Pop-Location }
 }
 
-$producer = Start-Process -FilePath $py -ArgumentList "backend\stream.py", "--scenario", $Scenario -NoNewWindow -PassThru
+$producer = Start-Process -FilePath $py -ArgumentList "backend\stream.py", "--scenario", $Scenario, "--tracks", $Tracks -NoNewWindow -PassThru
 try {
   Write-Host "Producer running ($Scenario scenario). Opening the viewer; press Ctrl+C to stop."
   Push-Location frontend

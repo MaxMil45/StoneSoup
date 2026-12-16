@@ -29,7 +29,9 @@ function showSource() {
   const { scenario, seed } = recorded ? fileMetadata : liveMetadata;
   el("scenario").textContent = scenario === "linear" || scenario === "radar"
     ? scenario.toUpperCase() + (Number.isInteger(seed) ? " · seed " + seed : "")
-    : "UNKNOWN SOURCE";
+    : (typeof scenario === "string"
+        ? scenario.replace(/[^a-z0-9 _.-]/gi, "").trim().slice(0, 32)
+        : "") || "UNKNOWN SOURCE";
 }
 function choose(sigma: boolean) {
   ukf = sigma;
@@ -137,7 +139,17 @@ el("live").onclick = () => {
 };
 pick.onchange = () => (selected = +pick.value);
 function connect() {
-  const ws = new WebSocket("ws://127.0.0.1:8765/compare");
+  let ws: WebSocket;
+  try {
+    const url = new URL(new URLSearchParams(location.search).get("producer")
+      ?? "ws://127.0.0.1:8765/compare");
+    if (!["ws:", "wss:"].includes(url.protocol)) throw Error();
+    ws = new WebSocket(url);
+  } catch {
+    el("notice").textContent = "Invalid producer URL - Use ws:// or wss://";
+    el("notice").hidden = false;
+    return;
+  }
   ws.onopen = async () => {
     liveMetadata = {};
     showSource();
@@ -149,6 +161,8 @@ function connect() {
       const data = await response.json();
       if (ws.readyState === WebSocket.OPEN && data && typeof data === "object" && !Array.isArray(data)) {
         liveMetadata = data;
+        if (data.status === "computing" && !connected && !recorded && !renderFailed)
+          el("notice").textContent = "Computing tracks - waiting for the first frame";
         showSource();
       }
     } catch {
@@ -173,18 +187,22 @@ function connect() {
   };
   ws.onclose = () => {
     connected = false;
-    if (!renderFailed)
-      el("notice").textContent = "Stream offline · Retrying localhost:8765";
+    if (!renderFailed && !recorded) {
+      el("notice").textContent = "Stream offline - Retrying " + new URL(ws.url).host;
+      el("notice").hidden = false;
+    }
     setTimeout(connect, 1500);
   };
 }
+let pickerIds: number[] = [];
 function inspect(frame: Frame) {
   const { frames, cursor } = history;
   const tracks = frame.tracks;
   if (
-    pick.options.length !== tracks.length ||
-    tracks.some((t, i) => +pick.options[i].value !== t.id)
+    pickerIds.length !== tracks.length ||
+    tracks.some((t, i) => pickerIds[i] !== t.id)
   ) {
+    pickerIds = tracks.map((t) => t.id);
     pick.replaceChildren(
       ...tracks.map((t) => new Option(nameOf(t.id), String(t.id))),
     );
@@ -255,9 +273,14 @@ function inspect(frame: Frame) {
     "</span></div>";
   el("metrics").innerHTML =
     metric("NIS", t.nis, 7.8147279) + metric("ANIS", t.avg, t.limit);
-  const series = frames
-    .slice(Math.max(0, cursor - Math.min(99, frame.seq)), cursor + 1)
-    .map((f) => f.tracks.find((v) => v.id === selected) ?? t);
+  const series = [t];
+  for (let age = 1; age <= Math.min(99, cursor); age++) {
+    const previous = frames[cursor - age];
+    const sample = previous.tracks.find((v) => v.id === selected);
+    if (!sample || previous.seq + age !== frame.seq) break;
+    series.push(sample);
+  }
+  series.reverse();
   const scale =
     63 / Math.max(6, ...series.map((v) => Math.max(v.limit, v.avg)));
   el("plot").innerHTML = (["limit", "avg"] as const)
@@ -541,6 +564,8 @@ async function start() {
       seen = revision;
     }
     button("live").disabled = !history.live.length;
+    if (frame && !frame.tracks.some((t) => t.id === selected))
+      selected = frame.tracks[0].id;
     if (frame && (latest !== frames.at(-1) || oldId !== selected)) {
       latest = frames.at(-1);
       peaks = review(frames, selected).peaks;
@@ -596,25 +621,27 @@ async function start() {
         0,
       ]),
     );
+    const depth = (m: number[]) =>
+      m[0] * forward[0] + m[2] * forward[1] + m[4] * forward[2];
     const tracks = (frame?.tracks ?? [])
       .slice()
-      .sort((x, y) => dot(pos(y.mean), forward) - dot(pos(x.mean), forward));
+      .sort((x, y) => depth(y.mean) - depth(x.mean));
     const values: number[] = [];
     lines.length = fixed;
     if (focus) motion(focus);
     points = [];
     let tags = "";
-    function label(p: number[], text: string, id = 0, radius = 0) {
+    function label(p: number[], text: string, id?: number, radius = 0) {
       const v = p.map((x, i) => x - eye[i]),
         z = dot(v, forward);
       if (z <= 0) return;
       const x = w / 2 + (dot(v, right) * focal) / z,
         y = h / 2 - (dot(v, up) * focal) / z;
-      if (id) points.push([x, y, id]);
+      if (id !== undefined) points.push([x, y, id]);
       if (text)
         tags +=
           '<span class="' +
-          (id ? "selected" : "") +
+          (id !== undefined ? "selected" : "") +
           '" style="left:' +
           (x + 10) +
           "px;top:" +

@@ -1,12 +1,19 @@
 import type { decode } from "./frame.ts";
 export type Frame = ReturnType<typeof decode>;
 
+// Allow for decoded JS arrays and objects as well as the wire payload.
+// A detached paused window can coexist with the live window.
+const budget = 128 * 1024 * 1024;
+const cost = (f: Frame) =>
+  f.raw.byteLength + 512 + f.tracks.length * (f.sigma ? 2048 : 1024);
+
 // Preserve a bounded review window when the live ring starts evicting frames.
 export class HistoryBuffer {
   live: Frame[] = [];
   frames = this.live;
   cursor = 0;
   playing = true;
+  private bytes = 0;
   capacity = 1600;
   get atLive() {
     return (
@@ -19,9 +26,10 @@ export class HistoryBuffer {
     const follow =
       this.atLive ||
       (this.frames === this.live && !this.live.length && this.playing);
-    if (this.live.length === this.capacity) {
+    this.bytes += cost(frame);
+    while (this.live.length && (this.live.length >= this.capacity || this.bytes > budget)) {
       if (!follow && this.frames === this.live) this.frames = this.live.slice();
-      this.live.shift();
+      this.bytes -= cost(this.live.shift()!);
     }
     this.live.push(frame);
     if (follow) this.cursor = this.live.length - 1;
