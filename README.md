@@ -1,6 +1,8 @@
 # stonesoup-webgpu
 
-Render a deterministic 40-second Stone Soup simulation on a loop or open a local recording. Each WebSocket client starts at zero with its own playback clock. The demo computes the 800 paired frames once on demand in a worker thread and shares the cached packets across clients and loops. The UI uses WebGPU only.
+[![CI](https://github.com/MaxMil45/StoneSoup/actions/workflows/ci.yml/badge.svg)](https://github.com/MaxMil45/StoneSoup/actions/workflows/ci.yml)
+
+Render a deterministic 40-second Stone Soup simulation on a loop or open a local recording. Each WebSocket client starts at zero with its own playback clock. The default demo computes the 800 paired frames once on demand in a worker thread and shares the cached packets across clients and loops. The UI uses WebGPU only.
 
 ## Inspect the example without Python
 
@@ -24,6 +26,26 @@ On macOS or Linux run `./start.sh` or `./start.sh radar`. The first run creates 
 To run the pieces by hand, start `backend/.venv/Scripts/python backend/stream.py` (add `--scenario radar` if wanted) and, in another terminal, `npm run dev -- --host 127.0.0.1` from frontend.
 
 Drag to orbit, Shift-drag or right-drag to pan, and scroll to zoom. Click a track or use the selector. P95 measures the last 120 animation frame intervals.
+
+## External producers
+
+With the demo stopped, run `backend/.venv/Scripts/python examples/producer.py` from the repository root (use `backend/.venv/bin/python` on Unix). In frontend run `npm run dev`. Open [the root feed](http://localhost:5173/?producer=ws://127.0.0.1:8765/) on the port Vite prints. The example tracks four orbiting targets indefinitely with its own EKF and serves single frames on both paths.
+
+Use `?producer=ws://host:port/path` or `wss://` to override the default `ws://127.0.0.1:8765/compare`. URL-encode the value if it contains query parameters. The viewer fetches `/metadata` at the same host and port over HTTP or HTTPS and retries dropped sockets.
+
+- Import `serve_frames` and `StoneSoupWebGPUStream` from backend/stream.py. Run `asyncio.run(serve_frames(factory, metadata=info))`. Each connection calls `factory(compare)` with True for /compare. Return a fresh iterable or async iterable of binary packets. Keep slow computation off the event loop.
+- Supply one packet every 50 ms (the helper paces sends at 20 Hz). Use the exact SS01 layout below, or concatenate matching EKF and UKF frames and truth as described under Comparison and recording formats. Match sequence, seconds, count and ID order across filters. Single frames omit truth and consistency diagnostics.
+- Use 1 to 1,024 unique uint32 IDs per tick. Keep each ID stable for its target. Tracks can appear or disappear. Supply finite ENU states, positive definite covariance and a fresh three-DOF NIS per update.
+- Pass a JSON object or zero-argument callable as metadata. See Local access and metadata for the demo fields. For a live tracker, supply `format_version: 1`, a short `scenario` name, `rate_hz: 20`, `filters` and the nominal `track_count`. Omit inapplicable loop fields. The badge keeps up to 32 ASCII letters, digits, spaces, dots, underscores and hyphens, falling back to UNKNOWN SOURCE.
+- The helper binds 127.0.0.1:8765 by default. Both HTTP and WebSocket requests accept loopback browser origins and clients without Origin. Pass exact additional viewer origins in `allow_origins` or use the demo's repeatable `--allow-origin`.
+
+## Scaling
+
+Run `python backend/stream.py --tracks 400` with the backend environment active, `.\start.ps1 -Tracks 400` or `./start.sh linear 400`. Both scenarios support 1 through 1,024 tracks. The default 25 retains its original random sequence and in-memory warm-up. Other counts use independent seeded streams per ID and up to 12 worker processes. T-01 still turns at 15 s.
+
+Playback waits for all 800 ticks. Check the console or GET /metadata for `status` (computing or ready), `completed_tracks` and `track_count`. The producer verifies the size and SHA-256 digest of `backend/.cache/<scenario>-<tracks>-42-<source>.bin` before reuse, where `<source>` hashes stream.py so editing the simulation recomputes. Delete the cache folder to recompute after upgrading Stone Soup or numpy. A 1,024-track loop uses about 219 MiB on disk and in memory. On a Windows machine with 20 logical CPUs the first linear run took 71.4 s for 400 tracks and 175.6 s for 1,024.
+
+The viewer draws every track and labels the selection. Each live or detached review window holds up to 1,600 frames or an estimated 128 MiB including decoded objects (about 56 paired frames at 1,024 tracks). Two windows can coexist. Actual browser heap usage varies. Recordings retain the 32 MiB limit. Save session reports an oversized capture before allocating the download.
 
 ## Radar comparison
 
@@ -49,9 +71,9 @@ For consistent Gaussian errors the two-sided 95% reference interval is [1.237, 1
 ## Review a track
 
 - **Follow** centers the camera on the selected estimate. Pan to release the camera or use **Reset view** for the full grid.
-- **12 s trail** shows the last 240 estimated position changes. The white dashed line projects the current velocity three seconds forward. Neither is ground truth. The trail stops at sequence breaks.
+- **12 s trail** shows up to the last 240 estimated position changes. The white dashed line projects the current velocity three seconds forward. Neither is ground truth. The trail stops at sequence breaks.
 - Amber timeline marks show the highest ANIS in each uninterrupted run of alerts for the selected track. Use the chevrons to jump between peaks. The arrow keys step by 50 ms when the slider and selector are unfocused.
-- Scrub to pause. Play resumes from the cursor. When the 80-second live buffer would overwrite a paused or replaying window, the viewer preserves that window until you click **Live**. Playback stops at the end of a preserved window.
+- Scrub to pause. Play resumes from the cursor. When the live buffer (up to 80 seconds) would overwrite a paused or replaying window, the viewer preserves that window until you click **Live**. Playback stops at the end of a preserved window.
 - **Export track CSV** downloads the selected track's entire review window, including sequence, simulation time, state, scores, threshold and alert flag. The simulation clock and sequence restart every 40 seconds.
 
 ## Reproduce the warning
@@ -107,6 +129,10 @@ The original root endpoint remains unchanged. The viewer connects to `ws://127.0
 ## Benchmark
 
 From frontend run `npm run benchmark` with Chrome installed. The script requests a high-performance adapter, reports the actual adapter, and writes [benchmark-results.json](frontend/benchmark-results.json). It renders 25, 100, 400 and 1,024 synthetic instances at 1280 × 720 using the production Gaussian shader. Each case uses ten warmups and 100 timed submissions. Wall time covers state upload, encoding, offscreen draw and queue completion. It excludes the grid, browser presentation, HUD, simulation and socket. These timings measure neither isolated GPU execution nor end-to-end FPS.
+
+## CI
+
+On pushes and pull requests, GitHub Actions builds the viewer with Node 24 and runs `python backend/check.py` on Python 3.11. The check covers both default packet hashes, radar determinism and layout, browser origins and metadata. Chrome smoke remains a local check.
 
 ## Verify
 

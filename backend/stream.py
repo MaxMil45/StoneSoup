@@ -1,7 +1,13 @@
 """Stone Soup Gaussian state stream in local ENU metres."""
 import argparse
 import asyncio
+import hashlib
 import json
+import os
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from time import monotonic
 import re
 import struct
 from threading import Lock
@@ -85,7 +91,8 @@ def radar_residual(observed, predicted):
     return np.asarray(observed - predicted, dtype=float).ravel()
 
 
-def simulation(stream, seed=42, turn=True, compare=False, scenario="linear"):
+def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
+               tracks=25, ids=None):
     radar = scenario == "radar"
     if not radar and scenario != "linear":
         raise ValueError("Unknown scenario")
@@ -108,9 +115,16 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear"):
         # Cold start from a coarse cue: the prior spread is wide enough that the
         # range-bearing linearisation matters during convergence.
         initial = np.diag([400., 30., 400., 30., 150., 10.])**2
-    for k in range(1, 26):
+    ids = range(1, tracks + 1) if ids is None else ids
+    streams = {k: rng if tracks == 25 else np.random.default_rng([seed, k]) for k in ids}
+    side = int(np.ceil(np.sqrt(tracks)))
+    for k in ids:
+        rng = streams[k]
         x, y = divmod((k+11) % 25, 5)
         p = np.array([(x-2)*815., (y-2)*815., rng.uniform(230, 880)])
+        if tracks != 25:
+            grid = np.array(divmod(k - 1, side))
+            p[:2] = (grid - (side - 1)/2) * (3400/max(1, side - 1))
         v = rng.uniform([-17,-17,-2], [17,17,2])
         if k == 1:
             p, v = np.array([-1800., 0., 640.]), np.array([120., 0., 0.])
@@ -129,6 +143,7 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear"):
         stamp = start + timedelta(seconds=t)
         scores, sigma_scores = {}, {}
         for k, a in truth.items():
+            rng = streams[k]
             if tick and radar:
                 noise = process @ rng.standard_normal((6, 1))
                 a[:] = motion.function(State(a), time_interval=step, noise=noise).ravel()
@@ -159,6 +174,60 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear"):
         yield packet
 
 
+def compute_chunk(scenario, tracks, ids):
+    source = simulation(StoneSoupWebGPUStream(), compare=True, scenario=scenario,
+                        tracks=tracks, ids=ids)
+    return ids, list(source)
+
+
+def scaled_loop(scenario, tracks, status):
+    """Assemble disjoint track ranges directly into the final packet slots."""
+    started = monotonic()
+    folder = Path(__file__).parent / ".cache"
+    folder.mkdir(exist_ok=True)
+    # Key on this file's contents so editing the simulation invalidates old caches.
+    source = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
+    path = folder / f"{scenario}-{tracks}-42-{source}.bin"
+    size = HEADER.size + ROW.size * tracks
+    stride = 2 * size + 24 * tracks
+    if path.exists() and path.stat().st_size == stride * TICKS + 32:
+        with path.open("rb") as file:
+            data = file.read(stride * TICKS)
+            if hashlib.sha256(data).digest() == file.read():
+                print(f"Loaded {path}", flush=True)
+                return data
+
+    data = bytearray(stride * TICKS)
+    for tick in range(TICKS):
+        for offset in (0, size):
+            HEADER.pack_into(data, tick * stride + offset, b"SS01", tick, tracks, tick/20)
+    workers = min(12, os.cpu_count() or 1, tracks)
+    width = min(16, max(1, tracks // (workers * 2)))
+    print(f"Computing {tracks} tracks with {workers} processes", flush=True)
+    with ProcessPoolExecutor(workers) as pool:
+        jobs = [pool.submit(compute_chunk, scenario, tracks,
+                            range(i, min(i + width, tracks + 1)))
+                for i in range(1, tracks + 1, width)]
+        for job in as_completed(jobs):
+            jobs.remove(job)
+            ids, packets = job.result()
+            chunk = HEADER.size + ROW.size * len(ids)
+            for tick, packet in enumerate(packets):
+                base = tick * stride
+                for src, dest in ((0, 0), (chunk, size)):
+                    start = base + dest + HEADER.size + (ids.start - 1) * ROW.size
+                    data[start:start + chunk - HEADER.size] = packet[src + HEADER.size:src + chunk]
+                start = base + 2 * size + (ids.start - 1) * 24
+                data[start:start + 24 * len(ids)] = packet[2 * chunk:]
+            status["completed_tracks"] += len(ids)
+            print(f"{status['completed_tracks']}/{tracks} tracks ({monotonic()-started:.1f}s)", flush=True)
+    with NamedTemporaryFile(dir=folder, delete=False) as file:
+        file.write(data)
+        file.write(hashlib.sha256(data).digest())
+    os.replace(file.name, path)
+    return data
+
+
 class DemoCache:
     """Populate both endpoint payloads lazily, off the socket event loop."""
 
@@ -181,23 +250,6 @@ class DemoCache:
         if tick >= len(self.packets):
             await asyncio.to_thread(self.populate, tick)
         return self.packets[tick][compare]
-
-
-demo = DemoCache()
-
-
-async def client(socket):
-    compare = socket.request.path == "/compare"
-
-    async def replay():
-        while True:
-            for tick in range(TICKS):
-                yield await demo.get(tick, compare)
-
-    try:
-        await StoneSoupWebGPUStream().run(socket, replay())
-    except ConnectionClosed:
-        pass
 
 
 LOOPBACK = re.compile(r"https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", re.I)
@@ -223,8 +275,15 @@ def metadata(scenario):
     }
 
 
-async def main(args):
-    body = json.dumps(metadata(args.scenario))
+def frame_server(factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=()):
+    async def client(socket):
+        try:
+            frames = factory(socket.request.path.partition("?")[0] == "/compare")
+            if asyncio.iscoroutine(frames):
+                frames = await frames
+            await StoneSoupWebGPUStream().run(socket, frames)
+        except ConnectionClosed:
+            pass
 
     # One origin check for every handshake and HTTP request, independent of the
     # websockets release. Requests without Origin come from non-browser clients.
@@ -234,11 +293,11 @@ async def main(args):
         if len(origins) > 1 or (
             origin is not None
             and not LOOPBACK.fullmatch(origin)
-            and origin not in args.allow_origin
+            and origin not in allow_origins
         ):
             return connection.respond(403, "Forbidden\n")
         if request.path == "/metadata":
-            response = connection.respond(200, body)
+            response = connection.respond(200, json.dumps(metadata() if callable(metadata) else metadata))
             del response.headers["Content-Type"]
             response.headers["Content-Type"] = "application/json"
             response.headers["Vary"] = "Origin"
@@ -247,18 +306,62 @@ async def main(args):
             return response
         return None
 
-    # Start computing the loop immediately so playback has a head start.
-    warmup = asyncio.create_task(asyncio.to_thread(demo.populate, TICKS - 1))
-    async with serve(client, "127.0.0.1", 8765, compression=None,
-                     process_request=process_request) as server:
-        print("Streaming ws://127.0.0.1:8765", flush=True)
+    return serve(client, host, port, compression=None, process_request=process_request)
+
+
+async def serve_frames(factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=()):
+    """Call factory(compare) for a fresh sync or async packet iterable per client."""
+    async with frame_server(factory, metadata=metadata, host=host, port=port,
+                            allow_origins=allow_origins) as server:
+        print(f"Streaming ws://{host}:{port}", flush=True)
         await server.serve_forever()
+
+
+async def main(args):
+    info = metadata(args.scenario)
+    info["track_count"] = args.tracks
+    demo = DemoCache(args.scenario)
+    packets = []
+    ready = asyncio.Event()
+
+    async def prepare():
+        if args.tracks == 25:
+            await asyncio.to_thread(demo.populate, TICKS - 1)
+            return
+        data = memoryview(await asyncio.to_thread(scaled_loop, args.scenario, args.tracks, info))
+        size = HEADER.size + ROW.size * args.tracks
+        stride = 2 * size + 24 * args.tracks
+        for offset in range(0, len(data), stride):
+            packets.append((data[offset:offset + size], data[offset:offset + stride]))
+        info.update(status="ready", completed_tracks=args.tracks)
+        ready.set()
+
+    if args.tracks != 25:
+        info.update(status="computing", completed_tracks=0)
+
+    async def replay(compare):
+        while True:
+            for tick in range(TICKS):
+                yield packets[tick][compare] if packets else await demo.get(tick, compare)
+
+    async def factory(compare):
+        # Start the pacing clock only once the entire parallel loop is available.
+        if args.tracks != 25:
+            await ready.wait()
+        return replay(compare)
+
+    await asyncio.gather(
+        serve_frames(factory, metadata=info, allow_origins=args.allow_origin),
+        prepare(),
+    )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--scenario", choices=("linear", "radar"), default="linear")
     parser.add_argument("--allow-origin", action="append", default=[], metavar="ORIGIN")
+    parser.add_argument("--tracks", type=int, default=25)
     args = parser.parse_args()
-    demo = DemoCache(args.scenario)
+    if not 1 <= args.tracks <= 1024:
+        parser.error("--tracks must be between 1 and 1024")
     asyncio.run(main(args))
