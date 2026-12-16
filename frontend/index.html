@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Stone Soup · ENU viewer</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header>
+      <svg
+        width="36"
+        height="36"
+        viewBox="0 0 36 36"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.6"
+      >
+        <path d="M2 13 18 4 34 13 18 22Z M2 19 18 28 34 19 M2 25 18 34 34 25" />
+        <circle cx="18" cy="13" r="2" fill="currentColor" />
+      </svg>
+      <strong>Stone Soup</strong><small>WEBGPU</small
+      ><span class="spacer"></span>
+      <button id="save" disabled>Save session</button
+      ><button id="open">Open session</button>
+      <input type="file" hidden id="file" accept=".ssr" />
+      <span id="status">Connecting</span><b id="count">—</b> TRACKS
+      <b id="perf">—</b> MS P95
+    </header>
+    <main>
+      <canvas></canvas>
+      <div id="tags"></div>
+      <div id="legend">
+        LOCAL ENU &nbsp; / &nbsp; 5 × 5 KM<br /><i></i> 1σ &nbsp; ◎ 2σ &nbsp;
+        <em>◌</em> ANIS ALERT
+      </div>
+      <div id="notice">Waiting for telemetry…</div>
+      <div class="tools">
+        <button id="truth" aria-pressed="true">Truth</button>
+        <button id="trail" aria-pressed="true">12 s trail</button>
+        <button id="follow" aria-pressed="false">Follow</button>
+        <button id="reset">Reset view</button>
+      </div>
+      <div id="motion"></div>
+    </main>
+    <aside>
+      <section>
+        TRACK INSPECTOR<select aria-label="Track" id="pick"></select>
+        <div id="state"></div>
+        <div id="compare">
+          <div class="key">3D ERROR · SELECT FILTER</div>
+          <div class="filters">
+            <button id="ekf" aria-pressed="true">EKF</button
+            ><button id="ukf" aria-pressed="false">UKF</button>
+          </div>
+          <div class="key" id="delta"></div>
+          <div id="nees"></div>
+          <div id="anees"></div>
+          <div class="key" id="bounds"></div>
+        </div>
+      </section>
+      <section>
+        MEAN STATE
+        <table>
+          <thead>
+            <tr>
+              <th>Axis</th>
+              <th>m</th>
+              <th>m/s</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </section>
+      <section>
+        POSITION EIGENVALUES · m²
+        <div id="eig"></div>
+      </section>
+      <section>
+        INNOVATION · 95% χ²
+        <div id="metrics"></div>
+        <svg id="plot" viewBox="0 0 220 68"></svg>
+        <div class="key">ANIS &nbsp; / &nbsp; LAST 5 S</div>
+      </section>
+      <div class="help">
+        Drag to orbit · Shift-drag to pan<br />Scroll to zoom · Click to inspect
+      </div>
+      <button id="export" disabled>Export track CSV</button>
+    </aside>
+    <footer>
+      <button id="pause" aria-label="Pause">Ⅱ</button><b id="time">00.00 s</b
+      ><button
+        id="previous"
+        aria-label="Previous alert peak"
+        title="Previous alert peak"
+      >
+        ‹
+      </button>
+      <div class="timeline">
+        <div id="events"></div>
+        <input
+          aria-label="Replay history"
+          type="range"
+          value="0"
+          min="0"
+          max="0"
+        />
+      </div>
+      <button id="next" aria-label="Next alert peak" title="Next alert peak">
+        ›</button
+      ><button id="live">● LIVE</button>
+    </footer>
+    <script type="module" src="/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,641 @@
+import { interval } from "./consistency.ts";
+import shader from "./gaussian.wgsl?raw";
+import { decode, eigen, saveSession, openSession } from "./frame.ts";
+import { HistoryBuffer, review, csv, type Frame } from "./history.ts";
+
+const el = (id: string) => document.getElementById(id)!;
+let renderFailed = false;
+function showFailure(reason: string) {
+  renderFailed = true;
+  el("notice").textContent = reason + " · Reload to retry";
+  el("notice").hidden = false;
+}
+const canvas = document.querySelector("canvas")!;
+const pick = el("pick") as HTMLSelectElement,
+  slider = document.querySelector<HTMLInputElement>("input[type=range]")!;
+const history = new HistoryBuffer();
+let connected = false,
+  selected = 1;
+let following = false,
+  trails = true,
+  peaks: number[] = [];
+const button = (id: string) => el(id) as HTMLButtonElement;
+let ukf = false,
+  showTruth = true,
+  recorded = false,
+  revision = 0;
+function choose(sigma: boolean) {
+  ukf = sigma;
+  for (const f of [...history.live, ...history.frames])
+    f.tracks = ukf && f.sigma ? f.sigma : f.ekf;
+  button("ekf").ariaPressed = String(!ukf);
+  button("ukf").ariaPressed = String(ukf);
+  revision++;
+}
+button("ukf").onclick = () => choose(true);
+button("ekf").onclick = () => choose(false);
+button("truth").onclick = () => {
+  showTruth = !showTruth;
+  button("truth").ariaPressed = String(showTruth);
+};
+button("save").onclick = () => {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(saveSession(history.frames));
+  link.download = "stonesoup.ssr";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
+const file = el("file") as HTMLInputElement;
+button("open").onclick = () => file.click();
+file.onchange = async () => {
+  const source = file.files?.[0];
+  if (!source) return;
+  file.value = "";
+  try {
+    if (source.size > 32 * 1024 * 1024) throw Error("32 MiB maximum");
+    history.frames = openSession(await source.arrayBuffer(), ukf);
+    recorded = true;
+    slider.max = String(history.frames.length - 1);
+    if (!renderFailed) el("notice").hidden = true;
+    seek(0);
+  } catch (e) {
+    alert("Cannot open session. " + e);
+  }
+};
+function follow(on: boolean) {
+  following = on;
+  button("follow").ariaPressed = String(on);
+  if (on) range = 1550;
+}
+button("follow").onclick = () => follow(!following);
+button("trail").onclick = () => {
+  trails = !trails;
+  button("trail").ariaPressed = String(trails);
+};
+button("export").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(
+    new Blob([csv(history.frames, selected)], { type: "text/csv" }),
+  );
+  a.download = nameOf(selected) + ".csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+function seek(index: number) {
+  history.seek(index);
+  playback(false);
+}
+button("previous").onclick = () =>
+  seek(peaks.filter((p) => p < history.cursor).at(-1) ?? history.cursor);
+button("next").onclick = () =>
+  seek(peaks.find((p) => p > history.cursor) ?? history.cursor);
+document.addEventListener("keydown", (e) => {
+  if (
+    e.target instanceof HTMLSelectElement ||
+    e.target instanceof HTMLInputElement
+  )
+    return;
+  if (e.code === "Space" && !(e.target instanceof HTMLButtonElement)) {
+    e.preventDefault();
+    playback(!history.playing);
+  }
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    e.preventDefault();
+    seek(history.cursor + (e.key === "ArrowRight" ? 1 : -1));
+  }
+});
+const nameOf = (id: number) => "T-" + String(id).padStart(2, "0");
+function playback(on: boolean) {
+  history.playing = on;
+  el("pause").textContent = on ? "Ⅱ" : "▶";
+  el("pause").ariaLabel = on ? "Pause" : "Replay";
+}
+el("pause").onclick = () => playback(!history.playing);
+slider.oninput = () => seek(+slider.value);
+el("live").onclick = () => {
+  recorded = false;
+  history.resumeLive();
+  slider.max = String(Math.max(0, history.frames.length - 1));
+  playback(true);
+};
+pick.onchange = () => (selected = +pick.value);
+function connect() {
+  const ws = new WebSocket("ws://127.0.0.1:8765/compare");
+  ws.binaryType = "arraybuffer";
+  ws.onmessage = (e) => {
+    let frame: Frame;
+    try {
+      if (!(e.data instanceof ArrayBuffer))
+        throw Error("Expected binary frame");
+      frame = decode(e.data, ukf);
+    } catch (error) {
+      console.warn("Skipping invalid telemetry", error);
+      return;
+    }
+    connected = true;
+    if (!renderFailed) el("notice").hidden = true;
+    history.push(frame);
+    slider.max = String(history.frames.length - 1);
+  };
+  ws.onclose = () => {
+    connected = false;
+    if (!renderFailed)
+      el("notice").textContent = "Stream offline · Retrying localhost:8765";
+    setTimeout(connect, 1500);
+  };
+}
+function inspect(frame: Frame) {
+  const { frames, cursor } = history;
+  const tracks = frame.tracks;
+  if (
+    pick.options.length !== tracks.length ||
+    tracks.some((t, i) => +pick.options[i].value !== t.id)
+  ) {
+    pick.replaceChildren(
+      ...tracks.map((t) => new Option(nameOf(t.id), String(t.id))),
+    );
+  }
+  el("count").textContent = String(tracks.length);
+  slider.value = String(cursor);
+  el("time").textContent = frame.time.toFixed(2) + " s";
+  const t = tracks.find((t) => t.id === selected) ?? tracks[0];
+  if (!t) return;
+  selected = t.id;
+  const i = tracks.indexOf(t),
+    actual = frame.truth?.[i];
+  el("compare").hidden = !actual;
+  button("truth").disabled = !actual;
+  button("save").disabled = false;
+  if (actual && frame.sigma) {
+    const format = (x: number) => Number.isFinite(x) ? x.toFixed(2) : "\u2014";
+    const average = (rows: typeof tracks) =>
+      format(rows.reduce((sum, row) => sum + row.nees, 0) / rows.length);
+    el("nees").textContent = "NEES " + format(t.nees) + " (95% 1.24-14.45)";
+    el("anees").textContent =
+      "ANEES  EKF " + average(frame.ekf) + " / UKF " + average(frame.sigma);
+    el("bounds").textContent =
+      "95% ALL " + tracks.length + " TRACKS  " + interval(tracks.length).map(format).join("-");
+    const error = (mean: number[]) =>
+      Math.hypot(...pos(mean).map((v, j) => v - actual[j * 2]));
+    const a = error(frame.ekf[i].mean),
+      b = error(frame.sigma[i].mean);
+    el("ekf").textContent = "EKF " + a.toFixed(1) + " m";
+    el("ukf").textContent = "UKF " + b.toFixed(1) + " m";
+    el("delta").textContent = "Δ ERROR  " + Math.abs(a - b).toFixed(2) + " m";
+  }
+  button("export").disabled = false;
+  el("motion").textContent =
+    nameOf(t.id) +
+    "   ·   " +
+    Math.hypot(t.mean[1], t.mean[3], t.mean[5]).toFixed(1) +
+    " m/s   ·   Dashed line = 3 s projection";
+  pick.value = String(selected);
+  el("state").innerHTML =
+    (t.type === 1 ? "EKF" : t.type === 2 ? "UKF" : "FILTER " + t.type) +
+    " &nbsp; / &nbsp; " +
+    (t.flags & 1 ? '<span class="warn">⚠ HIGH ANIS</span>' : "● NOMINAL");
+  document.querySelector("tbody")!.innerHTML = ["E", "N", "U"]
+    .map(
+      (a, i) =>
+        "<tr><td>" +
+        a +
+        "</td><td>" +
+        t.mean[i * 2].toFixed(1) +
+        "</td><td>" +
+        t.mean[i * 2 + 1].toFixed(2) +
+        "</td></tr>",
+    )
+    .join("");
+  el("eig").textContent = eigen(t.cov)
+    .map((v) => v.toFixed(0))
+    .join("  ·  ");
+  const metric = (label: string, x: number, y: number) =>
+    "<div><span>" +
+    label +
+    '</span><span class="' +
+    (x > y ? "warn" : "") +
+    '">' +
+    x.toFixed(2) +
+    " / " +
+    y.toFixed(2) +
+    "</span></div>";
+  el("metrics").innerHTML =
+    metric("NIS", t.nis, 7.8147279) + metric("ANIS", t.avg, t.limit);
+  const series = frames
+    .slice(Math.max(0, cursor - Math.min(99, frame.seq)), cursor + 1)
+    .map((f) => f.tracks.find((v) => v.id === selected) ?? t);
+  const scale =
+    63 / Math.max(6, ...series.map((v) => Math.max(v.limit, v.avg)));
+  el("plot").innerHTML = (["limit", "avg"] as const)
+    .map(
+      (k) =>
+        '<polyline fill="none" stroke="' +
+        (k === "avg" ? "#66e6da" : '#ffc06a" stroke-dasharray="4 4') +
+        '" stroke-width="1.6" points="' +
+        series
+          .map((v, i) =>
+            [(100 - series.length + i) * 2.2, 66 - scale * v[k]].join(","),
+          )
+          .join(" ") +
+        '"/>',
+    )
+    .join("");
+}
+
+let yaw = 0,
+  pitch = 0,
+  range = 0,
+  target = [0, 0, 0],
+  right: number[] = [],
+  up: number[] = [],
+  last = [0, 0],
+  move = 0;
+function reset() {
+  follow(false);
+  yaw = 0.27;
+  pitch = 0.74;
+  range = 6550;
+  target = [0, 0, -420];
+}
+reset();
+el("reset").onclick = reset;
+let points: number[][] = [];
+canvas.oncontextmenu = (e) => e.preventDefault();
+canvas.onpointerdown = (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  last = [e.clientX, e.clientY];
+  move = 0;
+};
+canvas.onpointermove = (e) => {
+  if (!canvas.hasPointerCapture(e.pointerId)) return;
+  const dx = e.clientX - last[0],
+    dy = e.clientY - last[1];
+  last = [e.clientX, e.clientY];
+  move += Math.hypot(dx, dy);
+  if (e.shiftKey || e.buttons !== 1) {
+    follow(false);
+    target = target.map(
+      (v, i) =>
+        v + ((dy * up[i] - dx * right[i]) * range) / canvas.clientHeight,
+    );
+  } else {
+    yaw -= dx * 0.006;
+    pitch = Math.max(0.06, Math.min(1.56, pitch + dy * 0.006));
+  }
+};
+canvas.onpointerup = (e) => {
+  if (move > 5) return;
+  let best = 36;
+  for (const [x, y, id] of points) {
+    const d = Math.hypot(e.offsetX - x, e.offsetY - y);
+    if (d < best) {
+      best = d;
+      selected = id;
+    }
+  }
+};
+canvas.onwheel = (e) => {
+  e.preventDefault();
+  range = Math.min(18000, Math.max(140, range * Math.exp(0.001 * e.deltaY)));
+};
+const dot = (a: number[], b: number[]) =>
+  a.reduce((s, v, i) => s + v * b[i], 0);
+const pos = (m: number[]) => [m[0], m[2], m[4]];
+const lines: number[] = [];
+function line(
+  a: number[],
+  b: number[],
+  alpha: number,
+  color = [0.25, 0.61, 0.77],
+) {
+  for (const p of [a, b]) lines.push(...p, ...color, alpha);
+}
+function motion(t: Frame["tracks"][number]) {
+  const { frames, cursor } = history;
+  const p = pos(t.mean),
+    velocity = [t.mean[1], t.mean[3], t.mean[5]];
+  const projected = (dt: number) => p.map((v, i) => v + dt * velocity[i]);
+  const frame = frames[cursor],
+    index = frame.tracks.indexOf(t);
+  const actual = frame.truth?.[index];
+  if (showTruth && actual) {
+    const violet = [0.9, 0.66, 1],
+      center = pos(actual);
+    line(center, p, 0.65, violet);
+    for (let j = 0; j < 3; j++) {
+      const left = center.slice(),
+        right = center.slice();
+      left[j] -= 42;
+      right[j] += 42;
+      line(left, right, 1, violet);
+    }
+    let end = center;
+    for (let age = 1; trails && age <= Math.min(240, cursor); age++) {
+      const previous = frames[cursor - age];
+      const state =
+        previous.truth?.[previous.tracks.findIndex((v) => v.id === t.id)];
+      if (!state || previous.seq + age !== frame.seq) break;
+      const start = pos(state);
+      line(start, end, 0.95, violet);
+      end = start;
+    }
+  }
+  for (let i = 0; i < 12; i++)
+    line(projected(i / 4), projected(i / 4 + 0.14), 0.95, [0.82, 0.95, 1]);
+  if (!trails) return;
+  let last = p;
+  for (let age = 1; age <= Math.min(cursor, 240); age++) {
+    const f = frames[cursor - age];
+    if (f.seq + age !== frames[cursor].seq) break;
+    const sample = f.tracks.find((v) => v.id === t.id);
+    if (!sample) break;
+    const point = pos(sample.mean);
+    line(
+      last,
+      point,
+      1 - age / 300,
+      sample.flags & 1 ? [1, 0.65, 0.2] : [0.28, 1, 0.84],
+    );
+    last = point;
+  }
+}
+function circle(x: number, y: number, z: number, r: number, alpha: number) {
+  const point = (i: number) => [
+    x + r * Math.cos((i * Math.PI) / 96),
+    y + r * Math.sin((i * Math.PI) / 96),
+    z,
+  ];
+  for (let i = 0; i < 192; i++) line(point(i), point(i + 1), alpha);
+}
+for (let i = -2500; i <= 2500; i += 100) {
+  const alpha = i === 0 ? 0.62 : i % 500 === 0 ? 0.28 : 0.09;
+  line([i, -2500, 0], [i, 2500, 0], alpha);
+  line([-2500, i, 0], [2500, i, 0], alpha);
+}
+for (let i = 1; i <= 4; i++) circle(0, 0, i * 250, 500, 0.15);
+for (let i = 1; i <= 5; i++) circle(0, 0, 0, i * 500, 0.22);
+const fixed = lines.length;
+
+async function start() {
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter)
+    throw Error("WebGPU unavailable · Use a WebGPU-enabled browser");
+  const device = await adapter.requestDevice();
+  let lost = false;
+  device.lost.then((info) => {
+    lost = true;
+    showFailure("WebGPU device lost (" + info.reason + ") " + info.message);
+  });
+  device.addEventListener("uncapturederror", (event) =>
+    showFailure(event.error.message),
+  );
+  const ctx = canvas.getContext("webgpu")!;
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format, alphaMode: "opaque" });
+  const module = device.createShaderModule({ code: shader });
+  for (const m of (await module.getCompilationInfo()).messages)
+    if (m.type === "error") throw Error(m.lineNum + " " + m.message);
+  const buffer = (size: number, usage: number) =>
+    device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
+  const camera = buffer(64, GPUBufferUsage.UNIFORM),
+    data = buffer(48 * 1024, GPUBufferUsage.STORAGE),
+    mesh = buffer(1024 * 1024, GPUBufferUsage.VERTEX);
+  async function pipeline(grid: boolean) {
+    const pipeline = await device.createRenderPipelineAsync({
+      layout: "auto",
+      vertex: {
+        module,
+        entryPoint: grid ? "grid" : "cube",
+        buffers: grid
+          ? [
+              {
+                arrayStride: 28,
+                attributes: [
+                  { shaderLocation: 0, offset: 0, format: "float32x3" },
+                  { shaderLocation: 1, offset: 12, format: "float32x4" },
+                ],
+              },
+            ]
+          : [],
+      },
+      primitive: grid
+        ? { topology: "line-list" }
+        : { topology: "triangle-strip", cullMode: "back" },
+      fragment: {
+        module,
+        entryPoint: grid ? "ink" : "gaussian",
+        targets: [
+          {
+            format,
+            blend: {
+              color: {
+                srcFactor: "src-alpha",
+                dstFactor: "one-minus-src-alpha",
+              },
+              alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
+            },
+          },
+        ],
+      },
+    });
+    const group = device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: (grid ? [camera] : [camera, data]).map((buffer, binding) => ({
+        binding,
+        resource: { buffer },
+      })),
+    });
+    return (pass: GPURenderPassEncoder) => {
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, group);
+    };
+  }
+  const grid = await pipeline(true),
+    clouds = await pipeline(false);
+  connect();
+  const samples: number[] = [];
+  let latest: Frame | undefined,
+    seen = revision;
+  let prev = performance.now(),
+    acc = 0,
+    old: Frame | undefined,
+    oldId = 0;
+  function draw(now: number) {
+    if (lost) return;
+    requestAnimationFrame(draw);
+    try {
+      drawFrame(now);
+    } catch (error) {
+      showFailure("Rendering failed · " + String(error));
+    }
+  }
+  function drawFrame(now: number) {
+    const dt = now - prev;
+    prev = now;
+    samples.push(dt);
+    if (samples.length > 120) samples.shift();
+    const { frames, playing } = history;
+    if (playing && history.cursor < frames.length - 1) {
+      acc += dt;
+      history.cursor = Math.min(
+        frames.length - 1,
+        history.cursor + Math.floor(acc / 50),
+      );
+      acc %= 50;
+    } else acc = 0;
+    const cursor = history.cursor;
+    if (playing && frames !== history.live && cursor === frames.length - 1)
+      playback(false);
+    el("status").textContent = recorded
+      ? history.playing
+        ? "FILE ▶"
+        : "FILE Ⅱ"
+      : !connected
+        ? "OFFLINE"
+        : !playing
+          ? "PAUSED"
+          : cursor < frames.length - 1
+            ? "REPLAY"
+            : "● LIVE";
+    el("perf").textContent = samples
+      .slice()
+      .sort((a, b) => a - b)
+      [Math.ceil(samples.length * 0.95) - 1].toFixed(1);
+    const frame = frames[cursor];
+    if (seen !== revision) {
+      latest = old = undefined;
+      seen = revision;
+    }
+    button("live").disabled = !history.live.length;
+    if (frame && (latest !== frames.at(-1) || oldId !== selected)) {
+      latest = frames.at(-1);
+      peaks = review(frames, selected).peaks;
+      el("events").innerHTML = peaks
+        .map(
+          (p) =>
+            '<span style="left:' +
+            (100 * p) / Math.max(1, frames.length - 1) +
+            '%"></span>',
+        )
+        .join("");
+    }
+    button("previous").disabled = !peaks.some((i) => i < cursor);
+    button("next").disabled = !peaks.some((i) => i > cursor);
+    if (frame && (old !== frame || oldId !== selected)) {
+      inspect(frame);
+      old = frame;
+      oldId = selected;
+    }
+    const w = canvas.clientWidth,
+      h = canvas.clientHeight,
+      dpr = devicePixelRatio;
+    if (!w || !h) return;
+    if (
+      canvas.width !== Math.round(w * dpr) ||
+      canvas.height !== Math.round(h * dpr)
+    ) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const c = Math.cos(yaw),
+      s = Math.sin(yaw),
+      a = Math.cos(pitch),
+      b = Math.sin(pitch);
+    right = [c, s, 0];
+    up = [-s * b, c * b, a];
+    const forward = [-s * a, c * a, -b],
+      focus = frame?.tracks.find((t) => t.id === selected);
+    if (following && focus) target = pos(focus.mean);
+    const eye = target.map((x, i) => x - range * forward[i]);
+    const focal = Math.min(w, h) * 1.03;
+    device.queue.writeBuffer(
+      camera,
+      0,
+      new Float32Array([
+        ...eye,
+        now * 0.001,
+        ...right,
+        (2 * focal) / w,
+        ...up,
+        (2 * focal) / h,
+        ...forward,
+        0,
+      ]),
+    );
+    const tracks = (frame?.tracks ?? [])
+      .slice()
+      .sort((x, y) => dot(pos(y.mean), forward) - dot(pos(x.mean), forward));
+    const values: number[] = [];
+    lines.length = fixed;
+    if (focus) motion(focus);
+    points = [];
+    let tags = "";
+    function label(p: number[], text: string, id = 0, radius = 0) {
+      const v = p.map((x, i) => x - eye[i]),
+        z = dot(v, forward);
+      if (z <= 0) return;
+      const x = w / 2 + (dot(v, right) * focal) / z,
+        y = h / 2 - (dot(v, up) * focal) / z;
+      if (id) points.push([x, y, id]);
+      if (text)
+        tags +=
+          '<span class="' +
+          (id ? "selected" : "") +
+          '" style="left:' +
+          (x + 10) +
+          "px;top:" +
+          (y - 18 - (radius * focal) / z) +
+          'px">' +
+          text +
+          "</span>";
+    }
+    label([0, 2500, 0], "N ↑");
+    label([2500, 0, 0], "E →");
+    if (showTruth && focus && frame.truth) {
+      const truth = pos(frame.truth[frame.tracks.indexOf(focus)]);
+      label(truth, "✛ TRUTH");
+    }
+    for (const t of tracks) {
+      const p = pos(t.mean),
+        active = t.id === selected;
+      values.push(...p, t.flags & 1, ...t.cov, 0, 0);
+      line([p[0], p[1], 0], p, active ? 0.88 : 0.32);
+      if (active) circle(p[0], p[1], 0, 90, 0.9);
+      label(
+        p,
+        active ? nameOf(t.id) + " · " + Math.round(p[2]) + " m" : "",
+        t.id,
+        active ? 3 * Math.sqrt(eigen(t.cov)[0]) : 0,
+      );
+    }
+    el("tags").innerHTML = tags;
+    device.queue.writeBuffer(mesh, 0, new Float32Array(lines));
+    if (values.length)
+      device.queue.writeBuffer(data, 0, new Float32Array(values));
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: ctx.getCurrentTexture().createView(),
+          loadOp: "clear",
+          clearValue: [0.025, 0.061, 0.098, 1],
+          storeOp: "store",
+        },
+      ],
+    });
+    grid(pass);
+    pass.setVertexBuffer(0, mesh);
+    pass.draw(lines.length / 7);
+    if (tracks.length) {
+      clouds(pass);
+      pass.draw(14, tracks.length);
+    }
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+  }
+  requestAnimationFrame(draw);
+}
+start().catch((e) => {
+  showFailure(e.message);
+  console.error(e);
+});

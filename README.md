@@ -1,0 +1,107 @@
+# stonesoup-webgpu
+
+Render a deterministic 40-second Stone Soup simulation on a loop or open a local recording. Each WebSocket client starts at zero with its own playback clock. The demo computes the 800 paired frames once on demand in a worker thread and shares the cached packets across clients and loops. The UI uses WebGPU only.
+
+## Inspect the example without Python
+
+From frontend run `npm ci` and `npm run dev`. Open the local URL in a WebGPU browser, click **Open session** and select [turn.ssr](examples/turn.ssr). Press Play or scrub to 19.15 s. Select T-01 and click **Follow**. The violet cross and trail show the simulated position and true path. The connecting segment shows the displacement from the estimate. Toggle **Truth** to hide the overlay.
+
+The inspector compares instantaneous Euclidean position errors in metres. Click **EKF** or **UKF** to switch all estimates, covariance shells, alerts, history and CSV output. Both filters receive the same observations and prior. The constant-velocity and Cartesian measurement models are linear, so the extended and unscented filters agree within floating-point precision. The unmodeled turn affects both. At 19.15 s the position error is about 355.47 m.
+
+**Save session** captures the whole buffered review window including both filters and truth when available. Opening a file pauses at its first frame. Play runs at 20 Hz and stops at the end. Live data continues buffering separately. **Live** switches back when connected. Files stay local. The viewer accepts up to 1,600 frames and 32 MiB.
+
+## Run locally
+
+Install Python 3.11+, Node 24+ and Chrome or Edge (WebGPU). Then, on Windows, double-click **start.bat** or run
+
+```powershell
+.\start.ps1                 # default linear demo
+.\start.ps1 -Scenario radar # nonlinear radar comparison
+```
+
+On macOS or Linux run `./start.sh` or `./start.sh radar`. The first run creates backend/.venv and installs the Python and viewer packages. The script then starts the producer, opens the viewer in your browser and stops both on Ctrl+C.
+
+To run the pieces by hand, start `backend/.venv/Scripts/python backend/stream.py` (add `--scenario radar` if wanted) and, in another terminal, `npm run dev -- --host 127.0.0.1` from frontend.
+
+Drag to orbit, Shift-drag or right-drag to pan, and scroll to zoom. Click a track or use the selector. P95 measures the last 120 animation frame intervals.
+
+## Radar comparison
+
+Run `.\start.ps1 -Scenario radar` (or `./start.sh radar`), or start the producer with `--scenario radar`. Omitting the flag selects the original linear demo. The scenario applies to both endpoints and the shared cache. Use **Save session** to replay a radar run.
+
+A fixed Stone Soup CartesianToElevationBearingRange sensor at ENU (2200, 400, 0) m lies east of the initial grid. Independent Gaussian noise has standard deviations of 0.10 rad in elevation, 0.15 rad in bearing and 8 m in range. Both filters receive the same detection generated from truth and share a cold-start prior: P0 has standard deviations of 400 m and 30 m/s horizontally and 150 m and 10 m/s vertically, and the initial mean is drawn from N(truth, P0). This spread is wide enough relative to the 0.8–4.5 km ranges that the measurement linearisation matters while the filters converge. The default linear demo keeps its original prior. Each 50 ms truth step uses the filters' constant-velocity transition and independent Gaussian process noise with the same covariance. T-01 still resets its horizontal velocity to (-50, 85) m/s at 15 s. Stone Soup angle subtraction wraps the bearing innovation across the +/- pi boundary. NIS uses each filter's predicted measurement covariance.
+
+Seed 42 produced these results for the 24 non-turning tracks from the transmitted float32 values over all 800 ticks. The ANEES columns give the fraction of ticks above the two-sided 95% upper limit for 24 tracks, 7.463. A consistent filter exceeds it about 2.5% of the time.
+
+| Filter | NEES, 0–5 s | NEES, 5–15 s | NEES, all | ANEES above limit, 0–5 s | ANEES above limit, all | NIS | Position error, 0–5 s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| EKF | 24.05 | 8.32 | 8.83 | 100% | 25.8% | 3.043 | 86.9 m |
+| UKF | 6.80 | 5.63 | 5.93 | 27.0% | 3.4% | 3.008 | 75.1 m |
+
+The EKF linearises the range-bearing model at a prior that can be hundreds of metres wrong. It becomes overconfident during convergence and remains slightly overconfident afterwards. The UKF stays close to the 6-DOF expectation. NIS barely separates the two, which shows why state consistency needs truth. In the inspector, the all-track ANEES at 1 s is 55.1 for the EKF and 9.1 for the UKF against [4.72, 7.43]. After 15 s T-01's turn dominates both filters' all-track ANEES.
+
+## State consistency
+
+When truth is present, the inspector shows the selected filter's instantaneous normalized estimation error squared (NEES). For six-component state error e and posterior covariance P = LL^T, solve Ly = e and compute y^T y. The viewer uses float64 arithmetic on float32 states, truth and packed covariance. A non-positive-definite full covariance makes the score and corresponding ensemble mean unavailable. CSV appends `nees_ekf` and `nees_ukf` for the selected track, leaving unavailable values blank.
+
+For consistent Gaussian errors the two-sided 95% reference interval is [1.237, 14.449] for one track. ANEES averages NEES across N independent tracks at one tick. Its limits are the 2.5% and 97.5% chi-square quantiles with 6N degrees of freedom divided by N. The inspector includes T-01, whose unmodelled turn inflates ANEES after 15 s. The linear demo starts exactly at truth and omits truth process noise, so its scores are illustrative. Unlike ideal white innovations used for ANIS, successive state errors are correlated. A chi-square bound treating a time window of NEES values as independent would be invalid.
+
+## Review a track
+
+- **Follow** centers the camera on the selected estimate. Pan to release the camera or use **Reset view** for the full grid.
+- **12 s trail** shows the last 240 estimated position changes. The white dashed line projects the current velocity three seconds forward. Neither is ground truth. The trail stops at sequence breaks.
+- Amber timeline marks show the highest ANIS in each uninterrupted run of alerts for the selected track. Use the chevrons to jump between peaks. The arrow keys step by 50 ms when the slider and selector are unfocused.
+- Scrub to pause. Play resumes from the cursor. When the 80-second live buffer would overwrite a paused or replaying window, the viewer preserves that window until you click **Live**. Playback stops at the end of a preserved window.
+- **Export track CSV** downloads the selected track's entire review window, including sequence, simulation time, state, scores, threshold and alert flag. The simulation clock and sequence restart every 40 seconds.
+
+## Reproduce the warning
+
+In the default linear demo and turn.ssr, select T-01. Its true velocity changes from (120, 0, 0) to (−50, 85, 0) m/s at 15 s. The EKF uses three independent constant-velocity models and receives only noisy position observations. Each NIS is the innovation quadratic form using the predicted measurement covariance before correction. At 19.15 s the seeded run shows a ten-sample average of 6.59 against 4.38. The warning uses a one-sided 95% reference bound χ²(3n, 0.95)/n with n up to 10. Noise can trigger other alerts. The instantaneous NIS display uses the 3-DOF bound 7.81.
+
+## Producer API
+
+Create a StoneSoupWebGPUStream per independent sequence. Supply one fresh NIS per track per call. Keep IDs stable and use positive definite covariances. For a custom websockets handler with an iterable of observations, use
+
+```python
+from stream import StoneSoupWebGPUStream
+
+async def publish(socket, observations):
+    stream = StoneSoupWebGPUStream(window=10, dof=3)
+    frames = (stream.plot_tracks(states, scores, seconds)
+              for seconds, states, scores in observations)
+    await stream.run(socket, frames, hz=20)
+```
+
+Both mappings use integer track IDs. States are Stone Soup Gaussian states or tracks exposing state_vector and covar. Omitting an ID from the state mapping clears its scoring history. A missing score for a present track raises ValueError. The demo viewer assumes 20 Hz, 3 measurement DOF and at most 1,024 tracks.
+
+## SS01 binary format
+
+One little-endian message per tick at ws://127.0.0.1:8765. Header fields are ASCII SS01, uint32 sequence, uint32 count, float32 simulation seconds. Each record occupies 128 bytes, yielding 3,216 bytes for 25 tracks.
+
+| Byte offset | Type | Meaning |
+|---|---|---|
+| 0 | u32 | Track ID |
+| 4 | u8 | Filter type (1 = EKF) |
+| 5 | u8 | Flags (bit 0 = high ANIS) |
+| 6 | u16 | Measurement DOF |
+| 8 | 6 f32 | East, east velocity, north, north velocity, up, up velocity in m and m/s |
+| 32 | 21 f32 | Upper triangle including diagonal in row order |
+| 116 | f32 | Current NIS |
+| 120 | f32 | Average NIS in window |
+| 124 | f32 | Upper bound for that average |
+
+The renderer takes rows and columns 0, 2 and 4 of the covariance. Each cube spans ±3 in Cholesky coordinates. Forward substitution whitens the ray. The shader integrates a unit-peak Gaussian between the clipped sphere intersections using the error function and converts the integral to opacity. Derivative-based contours mark projected Mahalanobis radii 1 and 2. Translucent instances are sorted by center depth, so intersecting volumes can show blending artifacts.
+
+### Comparison and recording formats
+
+The original root endpoint remains unchanged. The viewer connects to `ws://127.0.0.1:8765/compare`. One binary message contains an EKF SS01 frame, a matching UKF SS01 frame (filter type 2), then six little-endian float32 truth values per track in the same ID and state order. The total is 7,032 bytes for 25 tracks. The viewer also accepts a single SS01 frame from a custom producer. An SSR1 recording starts with the four ASCII bytes SSR1, followed by repeated little-endian uint32 payload lengths and their corresponding binary messages.
+
+## Benchmark
+
+From frontend run `npm run benchmark` with Chrome installed. The script requests a high-performance adapter, reports the actual adapter, and writes [benchmark-results.json](frontend/benchmark-results.json). It renders 25, 100, 400 and 1,024 synthetic instances at 1280 × 720 using the production Gaussian shader. Each case uses ten warmups and 100 timed submissions. Wall time covers state upload, encoding, offscreen draw and queue completion. It excludes the grid, browser presentation, HUD, simulation and socket. These timings measure neither isolated GPU execution nor end-to-end FPS.
+
+## Verify
+
+Stop the demo so port 8765 is free, then from frontend run `npm run smoke`. It type-checks and builds the viewer, starts temporary servers and drives an installed Chrome with SwiftShader through playback, alert navigation, the inspector, NEES display, CSV download, hidden canvas recovery and visible rendering failures. It writes a local screenshot to frontend/smoke.png, excluded from version control.
+
+Released under the MIT license.

@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "types": ["vite/client", "@webgpu/types"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  }
+}

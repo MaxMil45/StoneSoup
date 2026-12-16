@@ -1,0 +1,133 @@
+import { chromium } from "playwright-core";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+const python =
+  ["../backend/.venv/Scripts/python.exe", "../backend/.venv/bin/python"].find(
+    existsSync,
+  ) ?? "python";
+const server = spawn(python, ["../backend/stream.py"], {
+  stdio: ["ignore", "pipe", "inherit"],
+});
+const ready = Promise.race([
+  once(server.stdout, "data"),
+  once(server, "exit").then(() => {
+    throw Error("Producer exited");
+  }),
+]);
+import { preview } from "vite";
+let browser, site;
+try {
+  await ready;
+  browser = await chromium.launch({
+    channel: "chrome",
+    args: [
+      "--enable-unsafe-webgpu",
+      "--use-angle=swiftshader",
+      "--enable-unsafe-swiftshader",
+    ],
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1360, height: 860 },
+  });
+  page.on("console", (m) => console.log(m.text()));
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  site = await preview({ preview: { host: "127.0.0.1", port: 4173 } });
+  await page.goto(site.resolvedUrls.local[0]);
+  await page.waitForFunction(
+    () => document.querySelector("#count").textContent === "25",
+    null,
+    { timeout: 6000 },
+  );
+  const canvas = page.locator("canvas");
+  await canvas.evaluate((c) => (c.style.display = "none"));
+  await page.waitForTimeout(500);
+  await canvas.evaluate((c) => (c.style.display = ""));
+  const restored = await page.textContent("#time");
+  await page.waitForFunction(
+    (t) => document.querySelector("#time").textContent !== t,
+    restored,
+  );
+  assert.equal(await page.isVisible("#notice"), false);
+  await page.click("#pause");
+  const t = await page.textContent("#time");
+  await page.waitForTimeout(200);
+  assert.equal(await page.textContent("#time"), t);
+  await page.waitForFunction(
+    () => Number(document.querySelector("input[type=range]").max) >= 390,
+  );
+  await page.locator("input[type=range]").fill("383");
+  await page.waitForFunction(() =>
+    document.querySelector("#state").textContent.includes("HIGH ANIS"),
+  );
+  assert.equal(await page.textContent("#time"), "19.15 s");
+  await page.click("#previous");
+  await page.waitForFunction(
+    () => parseFloat(document.querySelector("#time").textContent) < 19.15,
+  );
+  await page.click("#next");
+  await page.waitForFunction(
+    () => document.querySelector("#time").textContent === "19.15 s",
+  );
+  assert.match(await page.textContent("#anees"), /EKF [0-9.]+ \/ UKF [0-9.]+/);
+  assert.match(await page.textContent("#nees"), /NEES [0-9.]+/);
+  await page.click("#follow");
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: "smoke.png" });
+  assert.match(await page.textContent("#tags"), /TRUTH/);
+  await page.click("#ukf");
+  await page.waitForFunction(() =>
+    document.querySelector("#state").textContent.includes("UKF"),
+  );
+  const recording = page.waitForEvent("download");
+  await page.click("#save");
+  const saved = await recording;
+  await page.setInputFiles("#file", await saved.path());
+  await page.waitForFunction(() =>
+    document.querySelector("#status").textContent.includes("FILE"),
+  );
+  assert.equal(await page.textContent("#time"), "0.00 s");
+  await page.locator("input[type=range]").fill("383");
+  await page.waitForFunction(() =>
+    document.querySelector("#state").textContent.includes("HIGH ANIS"),
+  );
+  assert.match(await page.textContent("#state"), /UKF/);
+  await page.click("#ekf");
+  const downloaded = page.waitForEvent("download");
+  await page.click("#export");
+  const file = await downloaded;
+  assert.equal(file.suggestedFilename(), "T-01.csv");
+  assert.equal(await file.failure(), null);
+  await page.click("#reset");
+  await page.selectOption("#pick", "2");
+  await page.click("#live");
+  await page.waitForFunction(() =>
+    document.querySelector("#tags").textContent.includes("T-02"),
+  );
+  await page.waitForFunction(() =>
+    document.querySelector("#status").textContent.includes("LIVE"),
+  );
+  assert.deepEqual(errors, []);
+  await page.evaluate(() => {
+    const original = GPUCanvasContext.prototype.getCurrentTexture;
+    GPUCanvasContext.prototype.getCurrentTexture = () => {
+      GPUCanvasContext.prototype.getCurrentTexture = original;
+      throw Error("test draw fault");
+    };
+  });
+  await page.waitForFunction(() =>
+    document.querySelector("#notice").textContent.includes("test draw fault"),
+  );
+  await page.waitForFunction(
+    (t) => document.querySelector("#time").textContent !== t,
+    await page.textContent("#time"),
+  );
+  assert.deepEqual(errors, []);
+  assert.ok(await page.isVisible("#notice"));
+} finally {
+  server.kill();
+  site?.httpServer.close();
+  await browser?.close();
+}

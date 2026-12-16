@@ -1,0 +1,37 @@
+{
+  "adapter": {
+    "vendor": "intel",
+    "architecture": "gen-12lp",
+    "description": "",
+    "device": "",
+    "isFallbackAdapter": false
+  },
+  "resolution": [
+    1280,
+    720
+  ],
+  "samples": 100,
+  "results": [
+    {
+      "count": 25,
+      "median_ms": 3.3,
+      "p95_ms": 4.3
+    },
+    {
+      "count": 100,
+      "median_ms": 3.1,
+      "p95_ms": 4.4
+    },
+    {
+      "count": 400,
+      "median_ms": 3.5,
+      "p95_ms": 4.5
+    },
+    {
+      "count": 1024,
+      "median_ms": 6.3,
+      "p95_ms": 7.9
+    }
+  ],
+  "chrome": "159.0.8154.59"
+}

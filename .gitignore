@@ -1,0 +1,6 @@
+backend/.venv/
+__pycache__/
+node_modules/
+dist/
+*.log
+frontend/smoke.png

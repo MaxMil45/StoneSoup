@@ -1,0 +1,20 @@
+{
+  "name": "stonesoup-webgpu",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "smoke": "npm run build && node smoke.mjs",
+    "benchmark": "node benchmark.mjs"
+  },
+  "license": "MIT",
+  "type": "module",
+  "description": "",
+  "devDependencies": {
+    "@webgpu/types": "^0.1.74",
+    "playwright-core": "^1.66.0",
+    "prettier": "^3.10.3",
+    "typescript": "^5.8.3",
+    "vite": "^8.4.4"
+  }
+}

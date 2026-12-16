@@ -1,0 +1,95 @@
+import type { decode } from "./frame.ts";
+export type Frame = ReturnType<typeof decode>;
+
+// Preserve a bounded review window when the live ring starts evicting frames.
+export class HistoryBuffer {
+  live: Frame[] = [];
+  frames = this.live;
+  cursor = 0;
+  playing = true;
+  capacity = 1600;
+  get atLive() {
+    return (
+      this.frames === this.live &&
+      this.playing &&
+      this.cursor === this.live.length - 1
+    );
+  }
+  push(frame: Frame) {
+    const follow =
+      this.atLive ||
+      (this.frames === this.live && !this.live.length && this.playing);
+    if (this.live.length === this.capacity) {
+      if (!follow && this.frames === this.live) this.frames = this.live.slice();
+      this.live.shift();
+    }
+    this.live.push(frame);
+    if (follow) this.cursor = this.live.length - 1;
+  }
+  seek(index: number) {
+    this.playing = false;
+    this.cursor = Math.max(0, Math.min(index, this.frames.length - 1));
+  }
+  resumeLive() {
+    this.frames = this.live;
+    this.cursor = Math.max(0, this.frames.length - 1);
+    this.playing = true;
+  }
+}
+
+// A contiguous run above the bound forms one event. Keep the highest ANIS.
+export function review(frames: Frame[], id: number) {
+  const peaks: number[] = [];
+  let high = false,
+    max = -Infinity;
+  const samples = frames.map((frame, i) => {
+    const t = frame.tracks.find((v) => v.id === id);
+    if (!i || frame.seq !== frames[i - 1].seq + 1) high = false;
+    if (t && t.flags & 1) {
+      if (!high) {
+        peaks.push(i);
+        max = t.avg;
+      } else if (t.avg > max) {
+        peaks[peaks.length - 1] = i;
+        max = t.avg;
+      }
+      high = true;
+    } else high = false;
+    return t;
+  });
+  return { samples, peaks };
+}
+
+// Nine significant digits suffice for a binary32 round trip.
+function decimal(value: number) {
+  const f = Math.fround(value);
+  if (Object.is(f, -0)) return "-0";
+  for (let digits = 1; digits <= 9; digits++) {
+    const candidate = Number(f.toPrecision(digits));
+    if (Math.fround(candidate) === f) return String(candidate);
+  }
+  return String(f);
+}
+
+export function csv(frames: Frame[], id: number) {
+  const header =
+    "sequence,time_s,track_id,east_m,ve_mps,north_m,vn_mps,up_m,vu_mps,nis,anis,anis_upper,alert,nees_ekf,nees_ukf";
+  const rows = review(frames, id).samples.flatMap((t, i) =>
+    t
+      ? [
+          [
+            frames[i].seq,
+            frames[i].time.toFixed(2),
+            id,
+            ...[...t.mean, t.nis, t.avg, t.limit].map(decimal),
+            t.flags & 1,
+            ...[frames[i].ekf, frames[i].sigma].map((tracks) => {
+              const value = tracks?.find((v) => v.id === id)?.nees;
+              return Number.isFinite(value) ? String(value) : "";
+            }),
+          ].join(","),
+        ]
+      : [],
+  );
+  return [header, ...rows].join("\r\n") + "\r\n";
+}
