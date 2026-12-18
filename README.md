@@ -6,13 +6,25 @@ A live, GPU-rendered consistency monitor for [Stone Soup](https://github.com/dst
 
 ![Radar sample at 19.15 s: 25 tracks drawn as covariance volumes over the 5 km grid, with T-01 selected after its unmodelled turn, its truth trail, and EKF versus UKF NEES in the inspector](https://raw.githubusercontent.com/MaxMil45/StoneSoup/main/docs/hero.png)
 
-**Open the viewer:** https://maxmil45.github.io/StoneSoup/ (Chrome or Edge with WebGPU). Pick a recording from **Samples** or drop an `.ssr` file onto the page. Nothing is uploaded.
+**Open the viewer:** https://maxmil45.github.io/StoneSoup/ (3D WebGPU in Chrome or Edge; automatic top-down Canvas 2D fallback elsewhere, or force 2D with `?renderer=2d`). Pick a recording from **Samples** or drop an `.ssr` file onto the page. Nothing is uploaded.
 
 **Share a session as a link:** put the `.ssr` anywhere served over HTTPS with CORS, such as a file in a GitHub repo, and add it as `?recording=`. For example, this link opens the radar sample: [maxmil45.github.io/StoneSoup/?recording=…radar.ssr](https://maxmil45.github.io/StoneSoup/?recording=https%3A%2F%2Fraw.githubusercontent.com%2FMaxMil45%2FStoneSoup%2Fmain%2Fexamples%2Fradar.ssr). The recording is fetched by the viewer's browser and nothing is uploaded.
 
 **Monitor your tracker:** install with `pip install git+https://github.com/MaxMil45/StoneSoup` (`pip install stonesoup-webgpu` works once 0.2.0 is on PyPI), then `monitor(tracker)`. See [Monitor your own Stone Soup tracker](#monitor-your-own-stone-soup-tracker).
 
-The bundled demo renders a deterministic 40-second Stone Soup simulation on a loop or opens a local recording. Each WebSocket client starts at zero with its own playback clock. The default demo computes the 800 paired frames once on demand in a worker thread and shares the cached packets across clients and loops. The UI uses WebGPU only.
+The bundled demo renders a deterministic 40-second Stone Soup simulation on a loop or opens a local recording. Each WebSocket client starts at zero with its own playback clock. The default demo computes the 800 paired frames once on demand in a worker thread and shares the cached packets across clients and loops. The viewer uses WebGPU for 3D volumes and falls back automatically to a top-down Canvas 2D view (with 2-sigma rotated east/north ellipses, truth, labels, timeline, inspector and plots) when WebGPU is unavailable or lost (`?renderer=2d` forces Canvas 2D).
+
+### Browser support
+
+| Browser | OS | Device | Date checked | Rendering path |
+|---|---|---|---|---|
+| Google Chrome | Windows 11 | Desktop (x86_64) | 2026-12-18 | WebGPU (3D) and Canvas 2D (`?renderer=2d`, fallback) |
+| Google Chrome | Ubuntu Linux (CI) | Virtual runner (SwiftShader) | 2026-12-18 | WebGPU (SwiftShader Vulkan) and Canvas 2D fallback |
+| Microsoft Edge | Windows / macOS | Desktop | Untested | Untested (WebGPU expected; Canvas 2D fallback available) |
+| Firefox | Windows / macOS / Linux | Desktop | Untested | Untested (Canvas 2D fallback available) |
+| Safari | macOS | Desktop | Untested | Untested (Canvas 2D fallback available) |
+| Chrome | Android | Mobile | Untested | Untested (Canvas 2D fallback available) |
+| Safari | iOS | Mobile | Untested | Untested (Canvas 2D fallback available) |
 
 ## Inspect the example without Python
 
@@ -20,7 +32,7 @@ Open the [hosted viewer](https://maxmil45.github.io/StoneSoup/) and choose **Sam
 
 The inspector compares instantaneous Euclidean position errors in metres. Click **EKF** or **UKF** to switch all estimates, covariance shells, alerts, history and CSV output. Both filters receive the same observations and prior. The constant-velocity and Cartesian measurement models are linear, so the extended and unscented filters agree within floating-point precision. The unmodeled turn affects both. At 19.15 s the position error is about 355.47 m.
 
-**Save session** captures the whole buffered review window including both filters and truth when available. Opening a file pauses at its first frame. Play runs at 20 Hz and stops at the end. Live data continues buffering separately. **Live** switches back when connected. Files stay local. The viewer accepts up to 1,600 frames and 32 MiB, whichever comes first (255 frames at 1,024 tracks), and rejects a larger file whole.
+**Save session** captures the whole buffered review window including both filters and truth when available. Opening a file pauses at its first frame. Play advances using the recording's timestamp deltas at the chosen speed (default `1×`, up to `10×`) and stops at the end. Live data continues buffering separately. **Live** switches back when connected. Files stay local. The viewer accepts up to 1,600 frames and 32 MiB, whichever comes first (255 frames at 1,024 tracks), and rejects a larger file whole.
 
 ## Run locally
 
@@ -57,6 +69,14 @@ pip install git+https://github.com/MaxMil45/StoneSoup
 
 This installs the current `main` and works today. `pip install stonesoup-webgpu` works once 0.2.0 is on PyPI.
 
+With a staged or installed viewer, open the printed loopback URL for the demo or monitor. Run `stonesoup-webgpu view FILE.ssr` to open a recording offline. It serves a snapshot on a temporary loopback port until Ctrl+C. Use `--no-browser` to print the URL only or `--port 9000` to choose a port. The file viewer makes no live connection. Unstaged monitors retain the hosted viewer link.
+
+For a remote producer with bundled assets on port 8765, run `ssh -N -L 127.0.0.1:9876:127.0.0.1:8765 user@server` on the laptop and open `http://127.0.0.1:9876/`. Leave SSH running. The viewer uses that same forwarded port for WebSocket frames and HTTP metadata. Keep both ends on loopback. The production CSP restricts scripts to the viewer origin and permits HTTP(S) recordings and WS(S) producers subject to browser origin and mixed-content rules.
+
+Install the hosted viewer from the browser menu where supported. Once the service worker has installed, reopen the project root offline and use **Open** for a local recording. Only the application shell is precached. Samples and shared links require a connection. Close all viewer tabs to activate a waiting update. The bundled Python server does not install a worker.
+
+Published wheels and source distributions (`sdist`) bundle the built static viewer assets (`index.html`, JS and CSS, about 29 KiB compressed inside the wheel) under `stonesoup_webgpu._viewer` (`stonesoup_webgpu.viewer_dir()`), so rebuilding from an sdist needs no Node. To keep the wheel small, the 9.3 MiB of example `.ssr` recordings are omitted from the bundled wheel and its **Samples** menu is hidden accordingly; the hosted viewer at https://maxmil45.github.io/StoneSoup/ keeps all three samples. From a Git checkout or editable install (`pip install -e .`), run `python scripts/stage_viewer.py` (requires Node 24+) if you want to populate `stonesoup_webgpu/_viewer` locally.
+
 Pass an existing Stone Soup tracker (anything yielding `(time, tracks)`, such as `MultiTargetTracker`) to the monitor, then open the [hosted viewer](https://maxmil45.github.io/StoneSoup/) or a local one:
 
 ```python
@@ -72,7 +92,7 @@ For a complete runnable example with clutter, GNN association, initiation and de
 - **Feed:** the tracker runs in a worker thread. All viewers share one live feed, paced at `rate_hz` (default 20), and frame time follows the tracker's timestamps.
 - **NIS:** each Gaussian update needs a single hypothesis with a measurement prediction. NIS is computed from the innovation and its predicted covariance, using Stone Soup's angle arithmetic and an unpivoted float64 Cholesky factor of that covariance. A residual or covariance that is not finite, a covariance that is not symmetric, or one that is singular to working precision (any pre-square-root Cholesky pivot at or below `1e-12` of the matrix's largest diagonal entry) raises an error for a Gaussian track, because there is no valid score. The same input gives a particle track a row without a score. The viewer draws a Gaussian track whose state is finite as float32 and whose east, north and up position covariance passes the same Cholesky test, so `monitor()` raises an error for any other state before sending it. A state whose full 6×6 covariance fails that test (such as a singular velocity block) is still drawn, with NEES unavailable and shown as a dash.
 - **Particle filters:** a `ParticleState` is drawn as the Gaussian with the same weighted mean and covariance. Its NIS uses the predicted measurement's mean and sample covariance, which Stone Soup's `ParticleUpdater` computes with measurement noise included. With a few particles that covariance is noisy and can raise ANIS alerts that a Kalman filter would not. An update with no predicted measurement, or one whose sample covariance is singular, is drawn without a score: the inspector shows dashes, the plot has a gap, no alert fires and the ANIS window is untouched. A cloud with a degenerate covariance is drawn with the smallest diagonal jitter that keeps the whole 6x6 matrix positive definite after rounding to float32, judged by the same test as the viewer's. A cloud whose mean is not finite as float32 is left out of the frame. Run `python examples/particle_tracker.py` for a complete example.
-- **Timing:** Updates after the previous scan and up to and including the current scan are drawn at their own update time.
+- **Timing:** each SS01 frame carries one transmitted timestamp: the scan's elapsed seconds from the first scan (scan timestamps must not move backwards). Updates after the previous scan and up to and including the current scan (or up to the first scan) are emitted in that scan's frame with their state, covariance and NIS/ANIS from `state.timestamp`, without extrapolating to the scan time. Delayed observations whose `state.timestamp` is at or before the previous scan, future states (`state.timestamp > stamp`) and untimestamped states are skipped.
 - **Missed detections:** with `coast=True` (default), a current Gaussian prediction after an update keeps the track visible and preserves the ANIS window. The inspector dims the last NIS and ANIS, the plot leaves a gap and no alert fires. Missing states and `coast=False` omit missed tracks and reset their history.
 - **Labels:** pass `label(track)` returning a string or None. By default the monitor checks track metadata for `label`, `name`, then `callsign`. Labels are limited to 16 printable characters. The viewer refreshes `/metadata` every two seconds and merges `labels` and `compare_labels` (tracker B), keyed by decimal track ID. Each map holds up to 2,048 recent entries within a 30,000-byte budget. Save session includes these maps and optional `attribution` in SSR2.
 - **Measurement dimension:** each row's DOF is the measurement dimension (`ndim_meas`) of its own update, so tracks, and one track over time, can mix 2-, 3- or other-dimensional measurements. ANIS averages up to ten consecutive scores as sum(NIS)/n. Its 95% upper bound is χ²(d, 0.95)/n, where d is the sum of the DOFs of those n updates, since a sum of independent chi-square values is chi-square with the summed DOF. With a constant DOF this is χ²(n × DOF, 0.95)/n. A coasting row repeats the DOF of its last update. The inspector's NIS limit uses the row's own DOF.
@@ -80,8 +100,8 @@ For a complete runnable example with clutter, GNN association, initiation and de
 - **Track IDs:** Stone Soup track IDs map to stable integer IDs for the session.
 - **Endpoints:** With one tracker, `/` and `/compare` receive the same single-filter frames.
 - **Ground truth:** pass `monitor(tracker, truths=truth)` with the same ground-truth simulator used by the detector. The monitor reads its current paths without advancing it. A collection of `GroundTruthPath` objects or a callable `truths(timestamp)` returning paths also works. Use the same state order and dimensions as the tracker.
-- **Association:** only exact timestamp matches qualify. Consecutive updates keep their previous path within the association gate (default 200 m). Set `truth_gate` to a positive, finite distance in metres for both trackers. The monitor reports it as `truth_gate_m` in `/metadata`. Remaining tracks and paths are matched one-to-one within that gate, maximizing match count then minimizing total Euclidean position distance. Coasting retains eligibility. An omitted track releases its match.
-- **Scene metrics:** with `truths`, each scan also reports GOSPA (alpha 2, cut-off `gospa_cutoff` metres, default `truth_gate`, order `gospa_order` in `[1, 10]`, default `1`; Stone Soup users normally use `1` or `2`; `gospa_cutoff` at most `1e30`, and a frame whose GOSPA would not fit in a float32 raises an error) over 3-D positions, plus missed truths, false tracks and ID switches. Assignment solves `(min(d, c) / c)^p` once in float64; for `p <= 10`, a cost only underflows when `d < c * 1e-30`, so any mis-ordering among such pairs changes localisation by under `c * 1e-30` and cannot change missed or false counts (all such pairs lie inside the cut-off). When two assignments tie on total distance, the localisation and missed and false counts can differ between them. An ID switch is a truth linked to a different track than the last track it was linked to. The inspector shows the counts, the **GOSPA** plot mode draws the last 100 scans and the track CSV adds the four values. Pass `scene_metrics=False` to leave out the trailer. That removes only the trailer: viewers older than 0.2.0 still reject rows that carry no NIS (flag bit 2, NaN scores), empty scans and SSP1 frames, so use a 0.2.0 viewer for those. The monitor reports the settings as `gospa` in `/metadata`.
+- **Association:** only exact scan-timestamp matches qualify: both the track state and the ground-truth state must be stamped at the scan time (`state.timestamp == stamp`). An update that fell between scans (`state.timestamp < stamp`) is still drawn with its NIS/ANIS, but is left unmatched (no truth row and no cross-time NEES) and releases any previous match. Consecutive on-stamp rows keep their previous path within the association gate (default 200 m). Set `truth_gate` to a positive, finite distance in metres for both trackers. The monitor reports it as `truth_gate_m` in `/metadata`. Remaining on-stamp tracks and paths are matched one-to-one within that gate, maximizing match count then minimizing total Euclidean position distance. Coasting predictions are stamped at the scan time and retain eligibility. An omitted or off-stamp track releases its match.
+- **Scene metrics:** with `truths`, each scan whose emitted tracks are all stamped at the scan time (including empty scans) also reports GOSPA (alpha 2, cut-off `gospa_cutoff` metres, default `truth_gate`, order `gospa_order` in `[1, 10]`, default `1`; Stone Soup users normally use `1` or `2`; `gospa_cutoff` at most `1e30`, and a frame whose GOSPA would not fit in a float32 raises an error) over 3-D positions, plus missed truths, false tracks and ID switches. If any emitted track in a scan falls between scans, the `SM01` trailer is withheld for that scan instead of scoring across time or dropping active tracks from the estimate set, leaving a gap in the **GOSPA** plot and blank scene columns in CSV. Assignment solves `(min(d, c) / c)^p` once in float64; for `p <= 10`, a cost only underflows when `d < c * 1e-30`, so any mis-ordering among such pairs changes localisation by under `c * 1e-30` and cannot change missed or false counts (all such pairs lie inside the cut-off). When two assignments tie on total distance, the localisation and missed and false counts can differ between them. An ID switch is a truth linked to a different track than the last track it was linked to on a scored scan. The inspector shows the counts, the **GOSPA** plot mode draws the last 100 scans and the track CSV adds the four values. Pass `scene_metrics=False` to leave out the trailer. That removes only the trailer: viewers older than 0.2.0 still reject rows that carry no NIS (flag bit 2, NaN scores), empty scans and SSP1 frames, so use a 0.2.0 viewer for those. The monitor reports the settings as `gospa` in `/metadata`.
 - **NEES:** matched tracks gain a truth overlay and NEES. ANEES and its 95% interval use the matched count. Association and gating can bias scores. The six-dimensional reference limits are illustrative for padded 2D states.
 - **Origins:** browser access is limited to loopback origins and the hosted viewer at `https://maxmil45.github.io`. Pass `allow_origins=("https://your-viewer.example",)` to permit another one. The producer listens on loopback only. To view it from another machine, forward the port over SSH. See the [security notes](https://github.com/MaxMil45/StoneSoup/blob/main/SECURITY.md).
 - **Chrome:** the hosted page reaches your local producer at `127.0.0.1`, so Chrome may ask once for permission to access devices on your local network.
@@ -103,6 +123,23 @@ The root feed carries tracker A. Open `/compare` (the viewer default) for both. 
 Run `python examples/compare_trackers.py` or choose **Samples → Two trackers · process noise** to open [compare.ssr](https://github.com/MaxMil45/StoneSoup/blob/main/examples/compare.ssr). Both trackers use GNN assignment. High Q assumes more process noise and requires five hits for confirmation instead of three. Run `python examples/compare_trackers.py --record` to regenerate the 240-scan sample with seed 42.
 
 ### In Jupyter
+
+For recording review, install `pip install "stonesoup-webgpu[notebook]"` from a release with bundled assets. In a source checkout also run `python scripts/stage_viewer.py`. In a notebook cell use
+
+```python
+from stonesoup_webgpu import show
+show("radar.ssr")
+```
+
+The kernel reads up to 32 MiB and sends the recording through the widget channel. Each cell has its own sandboxed viewer. No viewer server is needed. Saved notebook widget state may include the recording. Without anywidget or the bundled viewer, the fallback embeds the hosted page and requires manually opening a browser-local file.
+
+| Environment | Recording widget result |
+|---|---|
+| JupyterLab 4.7.0, anywidget 0.11.0, Windows, Chromium | Passed with only the Jupyter server reachable. Two cells loaded compare and radar independently. Seeking radar to 19.15 s left compare at 0.00 s. |
+| VS Code notebooks | Untested |
+| Colab | Untested |
+
+For live monitoring, use the handle below. Its `hosted_url` remains available when the embedded local viewer cannot be displayed.
 
 Run the [example notebook](https://github.com/MaxMil45/StoneSoup/blob/main/examples/notebook.ipynb) with a local kernel.
 Display the handle to see the viewer. If the browser blocks the embed, use the **Open viewer** link.
@@ -144,8 +181,8 @@ For consistent Gaussian errors the two-sided 95% reference interval is [1.237, 1
 - **Fit view** frames the current estimates and visible truth positions. The grid spacing follows zoom. Sources other than `linear` and `radar` fit once on the first non-empty frame unless you have moved the camera.
 - The five-second plot shows **ANIS** and its upper bound. With matched truth in the window, choose **NEES** for the 95% band or **Error** for 3D position error in metres. The other filter appears faintly in paired EKF/UKF sessions. Independent trackers show only the selected tracker.
 - **Follow** centers the camera on the selected estimate. Pan to release the camera or use **Reset view** for the full grid.
-- **12 s trail** shows up to the last 240 estimated position changes. The white dashed line projects the current velocity three seconds forward. Neither is ground truth. The trail stops at sequence breaks.
-- Amber timeline marks show the highest ANIS in each uninterrupted run of alerts for the selected track. Use the chevrons to jump between peaks. The arrow keys step by 50 ms when the slider and selector are unfocused.
+- **Trail** shows up to the last 240 contiguous estimated position changes and reports its elapsed duration in the bottom readout alongside any lost-frame count. The white dashed line projects the current velocity three seconds forward. Neither is ground truth. The trail stops at sequence breaks.
+- Amber timeline marks show the highest ANIS in each uninterrupted run of alerts for the selected track. Use the chevrons to jump between peaks. The arrow keys step one frame at a time when the slider and selector are unfocused, and the playback speed menu scales replay from `0.25×` to `10×`.
 - Scrub to pause. Play resumes from the cursor. When the live buffer (up to 80 seconds) would overwrite a paused or replaying window, the viewer preserves that window until you click **Live**. Playback stops at the end of a preserved window.
 - **Export track CSV** downloads the selected track's entire review window, including sequence, simulation time, state, scores, threshold and alert flag. In loop mode the simulation clock and sequence restart every 40 seconds.
 
@@ -162,11 +199,15 @@ In the default linear demo and turn.ssr, select T-01. Its true velocity changes 
 
 ## CI
 
-On pushes and pull requests, GitHub Actions builds the viewer with Node 24, runs the frontend unit tests (`npm test` in frontend: frame decoding, SSR sessions, chi-square and NEES maths, history and CSV, and the bundled sample recordings) and runs `pytest` on Python 3.11 (`pip install -e ".[test]"`, then `pytest` from the repository root). The tests cover both default linear packet hashes, radar values after 100 ticks (to 5 cm, since trig and LAPACK round differently across platforms), radar determinism and layout, browser origins, metadata, the live shared clock, ADS-B and two-tracker streams, and the tracker monitor's encoding (padding, coasting, labels, truth association, row limit and handle errors). A separate `smoke` job runs `npm run smoke` in the runner's Chrome, using SwiftShader's Vulkan backend for WebGPU because the runner has no GPU, and uploads the screenshot.
+On pushes and pull requests, GitHub Actions runs a `lint` job (`ruff check`, `ruff format --check`, `mypy stonesoup_webgpu`, `npm run lint` with ESLint, and `tsc --noEmit`) alongside a `verify` job that builds the viewer with Node 24, runs the frontend unit tests with coverage (`npm run test:coverage` in frontend: frame decoding, SSR sessions, chi-square and NEES maths, history and CSV, and the bundled sample recordings) and runs `pytest --cov=stonesoup_webgpu` on Python 3.11 (`pip install -e ".[test]"`). A `compat` matrix also runs `pytest` on minimum and latest supported Python (3.11 and 3.13) and Stone Soup (`1.9` and latest `<2`) on Linux, plus representative Windows and macOS runs. The tests cover both default linear packet hashes, radar values after 100 ticks (to 5 cm, since trig and LAPACK round differently across platforms), radar determinism and layout, browser origins, metadata, the live shared clock, ADS-B and two-tracker streams, and the tracker monitor's encoding (padding, coasting, labels, truth association, row limit and handle errors). A separate `smoke` job runs `npm run smoke` in the runner's Chrome, using SwiftShader's Vulkan backend for WebGPU because the runner has no GPU, and uploads the screenshot.
 
 Pushes to `main` deploy the viewer to [GitHub Pages](https://maxmil45.github.io/StoneSoup/). To release, set `version` in pyproject.toml, then push a matching tag such as `v0.1.0`. The release workflow refuses a tag that doesn't match the version, builds the wheel and sdist, checks that the wheel imports in a clean venv, and attaches both files to a GitHub release.
 
 ## Verify
+
+For the Canvas 2D regression test, run `npx playwright-core install --only-shell chromium`, `npm run build` and `npm run visual` in frontend. The comparison isolates the radar canvas at frame 383. Review the PNGs in `visual-results/` before regenerating the baseline with `npm run visual -- --update`.
+
+Run `npm run budget` in frontend after the hosted build. CI allows 10% growth over each reviewed `budget.json` baseline for gzip JS, gzip CSS and raw sample bytes. It reports the median of nine radar recording decodes after two warmups. Throughput is informational because runner speeds vary.
 
 Stop the demo so port 8765 is free, then from frontend run `npm run smoke`. It type-checks and builds the viewer, starts temporary servers and drives an installed Chrome with SwiftShader through playback, alert navigation, the inspector, NEES display, CSV download, hidden canvas recovery and visible rendering failures. It writes a local screenshot to frontend/smoke.png, excluded from version control.
 

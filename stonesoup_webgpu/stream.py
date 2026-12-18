@@ -1,4 +1,5 @@
 """SS01 encoding and WebSocket transport."""
+
 import asyncio
 import ipaddress
 import json
@@ -19,17 +20,19 @@ UPPER = np.triu_indices(6)
 
 
 def unpack_frame(buf):
+    if len(buf) < HEADER.size:
+        raise ValueError("Invalid SS01 frame")
     magic, seq, count, seconds = HEADER.unpack_from(buf)
     if magic != b"SS01" or len(buf) != HEADER.size + count * ROW.size:
         raise ValueError("Invalid SS01 frame")
-    return seq, seconds, list(ROW.iter_unpack(buf[HEADER.size:]))
+    return seq, seconds, list(ROW.iter_unpack(buf[HEADER.size :]))
 
 
 @lru_cache(maxsize=4096)
 def _bound(total_dof, count):
     # Sum of `count` independent NIS values with `total_dof` degrees of freedom in all
     # is chi-square(total_dof), so the average has a one-sided 95% bound of that over count.
-    return float(chi2.ppf(.95, total_dof) / count)
+    return float(chi2.ppf(0.95, total_dof) / count)
 
 
 class StoneSoupWebGPUStream:
@@ -64,8 +67,9 @@ class StoneSoupWebGPUStream:
             history = self.history.get(key)
             dof = dofs.get(key, history[-1][1] if key in coasting and history else self.dof)
             if key in unscored:
-                struct.pack_into("<IBBH", buf, HEADER.size+i*ROW.size, key, filter_type,
-                                 6 if key in coasting else 4, dof)
+                struct.pack_into(
+                    "<IBBH", buf, HEADER.size + i * ROW.size, key, filter_type, 6 if key in coasting else 4, dof
+                )
                 rows[i, 2:8] = np.asarray(state.state_vector).reshape(6)
                 rows[i, 8:29] = np.asarray(state.covar)[UPPER]
                 rows[i, 29:] = np.nan
@@ -75,10 +79,17 @@ class StoneSoupWebGPUStream:
                 scores = self.history[key] = deque(maxlen=self.window)
             if key not in coasting:
                 scores.append((float(nis[key]), dof))
-            avg = sum(score for score, _ in scores)/len(scores)
+            avg = sum(score for score, _ in scores) / len(scores)
             limit = _bound(sum(d for _, d in scores), len(scores))
-            struct.pack_into("<IBBH", buf, HEADER.size+i*ROW.size, key, filter_type,
-                             2 if key in coasting else int(avg > limit), dof)
+            struct.pack_into(
+                "<IBBH",
+                buf,
+                HEADER.size + i * ROW.size,
+                key,
+                filter_type,
+                2 if key in coasting else int(avg > limit),
+                dof,
+            )
             rows[i, 2:8] = np.asarray(state.state_vector).reshape(6)
             rows[i, 8:29] = np.asarray(state.covar)[UPPER]
             rows[i, 29:] = scores[-1][0], avg, limit
@@ -88,6 +99,7 @@ class StoneSoupWebGPUStream:
     async def run(self, socket, frames, hz=20):
         loop = asyncio.get_running_loop()
         deadline = loop.time()
+
         async def packets():
             if hasattr(frames, "__aiter__"):
                 async for frame in frames:
@@ -97,9 +109,9 @@ class StoneSoupWebGPUStream:
                     yield frame
 
         async for frame in packets():
-            await asyncio.sleep(max(0, deadline-loop.time()))
+            await asyncio.sleep(max(0, deadline - loop.time()))
             await socket.send(frame)
-            deadline = max(deadline + 1/hz, loop.time())
+            deadline = max(deadline + 1 / hz, loop.time())
 
 
 def radar_residual(observed, predicted):
@@ -136,7 +148,7 @@ def loopback_bind_addresses(host):
         found = [host]
     elif isinstance(host, str) and host.lower() in ("localhost", "localhost."):
         try:
-            found = sorted({item[4][0] for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)})
+            found = sorted({str(item[4][0]) for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)})
         except OSError:
             found = []
         if not all(_loopback_address(item) for item in found):
@@ -145,7 +157,8 @@ def loopback_bind_addresses(host):
         raise ValueError(
             f"Refusing to bind {host!r}: the frame server only listens on loopback "
             "(127.0.0.0/8, ::1 or localhost). To view a remote producer, keep it on 127.0.0.1 "
-            "and forward the port, for example ssh -L 8765:127.0.0.1:8765 user@remote.")
+            "and forward the port, for example ssh -L 8765:127.0.0.1:8765 user@remote."
+        )
     return found
 
 
@@ -184,7 +197,7 @@ class SharedFeed:
         self.latest = None
 
     async def send(self, socket, compare):
-        queue = asyncio.Queue(maxsize=2)
+        queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=2)
         self.clients[queue] = compare
         try:
             if self.latest:
@@ -206,7 +219,12 @@ class SharedFeed:
             queue.put_nowait(self.latest[compare])
 
 
-def frame_server(factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=()):
+def frame_server(
+    factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=(), recording=None, viewer_mode="compare"
+):
+    from .viewer import has_bundled_viewer, viewer_response
+
+    bundled = has_bundled_viewer()
     bind = loopback_bind_addresses(host)
 
     async def client(socket):
@@ -238,6 +256,10 @@ def frame_server(factory, *, metadata, host="127.0.0.1", port=8765, allow_origin
             and origin not in HOSTED_VIEWERS
         ):
             return connection.respond(403, "Forbidden: Origin\n")
+        if recording is not None:
+            return viewer_response(connection, request.path, "file", recording)
+        if bundled and "Upgrade" not in request.headers and request.path != "/metadata":
+            return viewer_response(connection, request.path, viewer_mode)
         if request.path == "/metadata":
             response = connection.respond(200, json.dumps(metadata() if callable(metadata) else metadata))
             del response.headers["Content-Type"]
@@ -253,9 +275,12 @@ def frame_server(factory, *, metadata, host="127.0.0.1", port=8765, allow_origin
 
 async def serve_frames(factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=()):
     """Call factory(compare) for a fresh sync or async packet iterable per client."""
-    async with frame_server(factory, metadata=metadata, host=host, port=port,
-                            allow_origins=allow_origins) as server:
-        print(f"Streaming ws://{host}:{port}", flush=True)
+    async with frame_server(factory, metadata=metadata, host=host, port=port, allow_origins=allow_origins) as server:
+        from .viewer import has_bundled_viewer
+
+        address, bound = server.sockets[0].getsockname()[:2]
+        authority = f"[{address}]:{bound}" if ":" in address else f"{address}:{bound}"
+        print(f"Streaming ws://{authority}", flush=True)
+        if has_bundled_viewer():
+            print(f"Viewer http://{authority}/", flush=True)
         await server.serve_forever()
-
-

@@ -1,28 +1,39 @@
 # Wire and recording formats
 
-Byte layouts for the live feed and for recordings. The [README](https://github.com/MaxMil45/StoneSoup/blob/main/README.md) covers using the viewer.
+Byte-level specification for the live feed and for recordings. The [README](https://github.com/MaxMil45/StoneSoup/blob/main/README.md) covers using the viewer. All multi-byte integers and IEEE-754 floats are little-endian unless noted as raw ASCII bytes.
 
 ## SS01 binary format
 
-One little-endian message per tick at ws://127.0.0.1:8765. Header fields are ASCII SS01, uint32 sequence, uint32 count, float32 simulation seconds. Each record occupies 128 bytes, yielding 3,216 bytes for 25 tracks.
+One little-endian message per tick at `ws://127.0.0.1:8765`. Header fields are ASCII `SS01`, `uint32` sequence, `uint32` count (`0 <= n <= 1024`), `float32` simulation seconds (must be finite). Each record occupies 128 bytes, yielding `16 + 128 × 25 = 3,216` bytes for 25 tracks.
 
-| Byte offset | Type | Meaning |
-|---|---|---|
-| 0 | u32 | Track ID |
-| 4 | u8 | Filter type (1 = EKF) |
-| 5 | u8 | Flags (bit 0 = high ANIS, bit 1 = coasting with repeated scores and bit 0 clear, bit 2 = no score) |
-| 6 | u16 | Measurement DOF of this row's latest update |
-| 8 | 6 f32 | East, east velocity, north, north velocity, up, up velocity in m and m/s |
-| 32 | 21 f32 | Upper triangle including diagonal in row order |
-| 116 | f32 | Current NIS |
-| 120 | f32 | Average NIS in window |
-| 124 | f32 | Upper bound for that average |
+### SS01 header (16 bytes)
 
-DOF may differ between rows and between frames of one track. The average-NIS and bound fields then cover a window of up to ten updates with DOFs d1 to dn: the average is sum(NIS)/n and the bound is the one-sided 95% quantile of chi-square with d1 + ... + dn degrees of freedom, divided by n. A viewer must therefore use each row's own bound field rather than a stream-wide DOF. The current-NIS limit depends only on the row's DOF.
+| Byte offset | Size | Type | Meaning |
+|---:|---:|---|---|
+| 0 | 4 | ASCII | Magic `SS01` (`53 53 30 31`) |
+| 4 | 4 | u32 | Monotonic frame sequence number |
+| 8 | 4 | u32 | Track row count `n` (`0 <= n <= 1,024`) |
+| 12 | 4 | f32 | Elapsed simulation / scan seconds (finite) |
 
-Bit 2 marks a row without a NIS, such as a particle update with no usable predicted measurement. Its three score fields (current NIS, average NIS and bound) are NaN, the viewer shows dashes, draws no plot point and raises no alert, and the row does not change the ANIS window. A coasting row for a track that has never had a score has bits 1 and 2 set. NaN is accepted in those three fields only when bit 2 is set. Viewers that predate the bit ignore flags they do not know, but they reject the NaN scores, so use matching versions.
+### SS01 track row (128 bytes, repeated `n` times at offset `16 + 128i`)
 
-The renderer takes rows and columns 0, 2 and 4 of the covariance. Each cube spans ±3 in Cholesky coordinates. Forward substitution whitens the ray. The shader integrates a unit-peak Gaussian between the clipped sphere intersections using the error function and converts the integral to opacity. Derivative-based contours mark projected Mahalanobis radii 1 and 2. Translucent volumes use weighted blended order-independent transparency (McGuire and Bavoil): instances accumulate into an rgba16float layer and an r8unorm revealage layer, then one fullscreen pass composites them over the grid. Overlapping volumes therefore blend without depth sorting, though the weights are an approximation. Open the viewer with `?oit=0` to use the older back-to-front sorted blending for comparison.
+| Byte offset | Size | Type | Meaning |
+|---:|---:|---|---|
+| 0 | 4 | u32 | Track ID (unique within the frame) |
+| 4 | 1 | u8 | Filter type (`1` = EKF, `2` = UKF) |
+| 5 | 1 | u8 | Flags (bit 0 = high ANIS, bit 1 = coasting with repeated scores and bit 0 clear, bit 2 = no score) |
+| 6 | 2 | u16 | Measurement DOF of this row's latest update |
+| 8 | 24 | 6 f32 | East, east velocity, north, north velocity, up, up velocity in m and m/s |
+| 32 | 84 | 21 f32 | Upper triangle of 6×6 state covariance including diagonal, in row order (`(0,0)..(0,5), (1,1)..(1,5), ..., (5,5)`) |
+| 116 | 4 | f32 | Current NIS |
+| 120 | 4 | f32 | Average NIS in window (ANIS) |
+| 124 | 4 | f32 | Upper bound for that average |
+
+DOF may differ between rows and between frames of one track. The average-NIS and bound fields then cover a window of up to ten updates with DOFs `d1` to `dn`: the average is `sum(NIS)/n` and the bound is the one-sided 95% quantile of chi-square with `d1 + ... + dn` degrees of freedom, divided by `n`. A viewer must therefore use each row's own bound field rather than a stream-wide DOF. The current-NIS limit depends only on the row's DOF.
+
+Bit 2 marks a row without a NIS, such as a particle update with no usable predicted measurement. Its three score fields (current NIS, average NIS and bound) must all be NaN (finite or infinite scores with bit 2 set are rejected), the viewer shows dashes, draws no plot point and raises no alert, and the row does not change the ANIS window. A coasting row for a track that has never had a score has bits 1 and 2 set (`flags = 6`). Scored rows (bit 2 clear) require all three score fields to be finite. Viewers that predate the bit ignore flags they do not know, but they reject the NaN scores, so use matching versions.
+
+The renderer takes rows and columns 0, 2 and 4 of the covariance (upper-triangle indices 0, 2, 4, 11, 13, 18). Each cube spans ±3 in Cholesky coordinates. Forward substitution whitens the ray. The shader integrates a unit-peak Gaussian between the clipped sphere intersections using the error function and converts the integral to opacity. Derivative-based contours mark projected Mahalanobis radii 1 and 2. Translucent volumes use weighted blended order-independent transparency (McGuire and Bavoil): instances accumulate into an rgba16float layer and an r8unorm revealage layer, then one fullscreen pass composites them over the grid. Overlapping volumes therefore blend without depth sorting, though the weights are an approximation. Open the viewer with `?oit=0` to use the older back-to-front sorted blending for comparison.
 
 ### Local access and metadata
 
@@ -32,12 +43,114 @@ The producer binds to 127.0.0.1. `frame_server` and `serve_frames` take a `host`
 
 ### Comparison and recording formats
 
-The original root endpoint remains unchanged. The viewer connects to `ws://127.0.0.1:8765/compare`. One binary message contains an EKF SS01 frame, a matching UKF SS01 frame (filter type 2), then six little-endian float32 truth values per track in the same ID and state order. The total is 7,032 bytes for 25 tracks. The viewer also accepts a single SS01 frame, optionally followed by six little-endian float32 truth values per track in SS01 row and state order (`16 + 128n + 24n` bytes total with truth). Each truth row must be entirely finite or, for unmatched tracks in this single-filter variant only, six NaNs. Both SSR1 and SSR2 store these messages unchanged.
+Let `S = 16 + 128n` be the size of one bare SS01 frame of `n` rows (`0 <= n <= 1,024`). A single message on the wire is dispatched by its leading magic and exact byte length:
 
-A single SS01 frame with truth may end with a 24-byte scene trailer: ASCII SM01, then five little-endian float32 values: GOSPA distance in metres, its localisation part in metres, missed truths, false tracks and ID switches since the previous scan (`16 + 152n + 24` bytes total). The counts are whole numbers. GOSPA uses alpha 2, so distance^p = localisation^p + c^p / 2 × (missed + false), where c is the cut-off and p the order. `monitor()` adds the trailer whenever it has `truths` (see the README's scene metrics option). The viewer recognises it by its length and magic, and a frame without truth cannot carry one. The paired EKF/UKF message never has one, while each tracker's frame inside SSP1 can. Viewers before 0.2.0 reject frames with the trailer as an invalid size. Passing `scene_metrics=False` removes the trailer only, so rows with flag bit 2 and their NaN scores stay.
+| Variant | Leading magic | Exact total bytes | Layout |
+|---|---|---:|---|
+| Bare single SS01 | `SS01` | `S` | Header + `n` rows |
+| Single SS01 + truth | `SS01` | `S + 24n` | Bare SS01 + `n` truth rows (`6 f32` each; all finite or all NaN) |
+| Single SS01 + truth + SM01 | `SS01` | `S + 24n + 24` | Single SS01 + truth + 24-byte `SM01` trailer |
+| Paired EKF/UKF + truth | `SS01` | `2S + 24n` | EKF SS01 (`type=1`) + UKF SS01 (`type=2`, matching seq/time/IDs) + `n` finite truth rows |
+| Independent trackers | `SSP1` | `12 + len(A) + len(B)` | `SSP1` + `u32 len(A)` + single-variant A + `u32 len(B)` + single-variant B (matching seq/time) |
 
-For independent trackers the message starts with ASCII SSP1 followed by a little-endian uint32 byte length and the complete single SS01 message for A, then another little-endian uint32 byte length and the complete single SS01 message for B. Each length includes that tracker's optional truth suffix. Sequence and simulation seconds must agree. Counts (0 to 1,024 each), IDs and row order are independent. Both recording versions preserve SSP1 unchanged.
+The original root endpoint remains unchanged. The viewer connects to `ws://127.0.0.1:8765/compare`. One binary message contains an EKF SS01 frame, a matching UKF SS01 frame (filter type 2), then six little-endian float32 truth values per track in the same ID and state order. The total is 7,032 bytes for 25 tracks (`2 × 3,216 + 24 × 25`). The viewer also accepts a single SS01 frame, optionally followed by six little-endian float32 truth values per track in SS01 row and state order (`16 + 128n + 24n` bytes total with truth). Each truth row must be entirely finite or, for unmatched tracks in this single-filter variant only, six NaNs. Both SSR1 and SSR2 store these messages unchanged.
 
-An SSR1 recording starts with the four ASCII bytes SSR1, followed by repeated little-endian uint32 payload lengths and their corresponding binary messages. The viewer still reads SSR1, including turn.ssr.
+#### SM01 scene trailer (24 bytes, at offset `S + 24n`)
 
-**Save session** writes ASCII SSR2, a little-endian uint32 metadata byte length, a UTF-8 JSON object (up to 64 KiB), then the same length-prefixed messages as SSR1. Metadata includes available producer fields plus `saved_at` (ISO UTC), `frame_count` and `source` (live or file).
+| Byte offset | Size | Type | Meaning |
+|---:|---:|---|---|
+| 0 | 4 | ASCII | Magic `SM01` (`53 4d 30 31`) |
+| 4 | 4 | f32 | GOSPA distance in metres (finite, `>= 0`) |
+| 8 | 4 | f32 | Localisation part in metres (finite, `>= 0`) |
+| 12 | 4 | f32 | Missed truths (exact integer in `[0, 2^24]`) |
+| 16 | 4 | f32 | False tracks (exact integer in `[0, 2^24]`) |
+| 20 | 4 | f32 | ID switches since the previous scored scan (exact integer in `[0, 2^24]`) |
+
+GOSPA uses alpha 2, so `distance^p = localisation^p + c^p / 2 × (missed + false)`, where `c` is the cut-off and `p` the order. `monitor()` adds the trailer when it has `truths` and every emitted row in the scan is stamped at the scan time, withholding it on scans that include a between-scan update (see the README's scene metrics option). The viewer recognises it by its length and magic, and a frame without truth cannot carry one. The paired EKF/UKF message never has one, while each tracker's frame inside SSP1 can. Viewers before 0.2.0 reject frames with the trailer as an invalid size. Passing `scene_metrics=False` removes the trailer only, so rows with flag bit 2 and their NaN scores stay.
+
+#### SSP1 two-tracker message
+
+| Byte offset | Size | Type | Meaning |
+|---:|---:|---|---|
+| 0 | 4 | ASCII | Magic `SSP1` (`53 53 50 31`) |
+| 4 | 4 | u32 | Byte length `len(A)` of tracker A's complete single SS01 message |
+| 8 | `len(A)` | bytes | Single SS01 message for tracker A (bare, +truth, or +truth+SM01; never paired) |
+| `8 + len(A)` | 4 | u32 | Byte length `len(B)` of tracker B's complete single SS01 message |
+| `12 + len(A)` | `len(B)` | bytes | Single SS01 message for tracker B (matching sequence and simulation seconds) |
+
+Counts (0 to 1,024 each), IDs and row order are independent. Both recording versions preserve SSP1 unchanged.
+
+#### SSR1 and SSR2 recording containers
+
+Both containers enforce a 32 MiB (`33,554,432`-byte) maximum file size and 1 to 1,600 frames.
+
+| Format | Byte offset | Size | Type | Meaning |
+|---|---:|---:|---|---|
+| SSR1 | 0 | 4 | ASCII | Magic `SSR1` (`53 53 52 31`) |
+| SSR1 | 4 | repeated | `u32 len` + `len` bytes | Length-prefixed wire messages (SS01 variants or SSP1), no metadata |
+| SSR2 | 0 | 4 | ASCII | Magic `SSR2` (`53 53 52 32`) |
+| SSR2 | 4 | 4 | u32 | Byte length `M` of UTF-8 JSON metadata object (`M <= 65,536`) |
+| SSR2 | 8 | `M` | UTF-8 | JSON object (must not be an array or primitive) |
+| SSR2 | `8 + M` | repeated | `u32 len` + `len` bytes | Length-prefixed wire messages (SS01 variants or SSP1) |
+
+**Save session** writes SSR2 with available producer fields plus `saved_at` (ISO UTC), `frame_count` and `source` (`live` or `file`).
+
+## Length-ambiguity hazard
+
+Legacy SS01 messages distinguish bare rows (`S`), single-with-truth (`S + 24n`), single-with-truth-and-SM01 (`S + 24n + 24`) and paired (`2S + 24n`) purely by total byte length. Because an appended block has no outer framing, arbitrary trailing bytes can collide with a legal truth suffix length.
+
+Concrete reproduced hazard (pinned in `tests/fixtures/legacy_vectors.json` under `lengthAmbiguityHazard`):
+
+- Start with a bare 1-track SS01 frame (`S = 16 + 128 = 144` bytes, unit covariance, mean `[1, 2, 3, 4, 5, 6]`).
+- Append 24 bytes: ASCII `TEST` (`54 45 53 54`), little-endian `u32` length `16` (`10 00 00 00`), and 16 zero bytes.
+- Total length is `144 + 24 = 168 = S + 24 × 1`.
+- Legacy `decodeSS01` interprets those 24 bytes as a 1-row ground-truth suffix whose first float32 is `0x54534554 ≈ 3.6296 × 10^12`, yielding a finite NEES of `≈ 1.3174 × 10^25` instead of rejecting the trailing block.
+
+Because of this ambiguity, **no future feature may append new bytes directly to a bare SS01 message**. Any future optional blocks must live inside a distinct outer envelope magic (planned separately).
+
+## Hex test vectors
+
+Canonical test vectors are stored in `tests/fixtures/legacy_vectors.json` and verified by both `tests/test_legacy_vectors.py` (via the test-only Python reader reusing `unpack_frame`) and `frontend/frame.test.ts`.
+
+### Bare 1-track SS01 (144 bytes, seq=7, time=1.5 s, id=1, flags=0, dof=3, mean=[1..6], cov=I, nis=2.5)
+
+```text
+53533031 07000000 01000000 0000c03f
+01000000 01000300 0000803f 00000040 00004040 00008040 0000a040 0000c040
+0000803f 00000000 00000000 00000000 00000000 00000000
+0000803f 00000000 00000000 00000000 00000000
+0000803f 00000000 00000000 00000000
+0000803f 00000000 00000000
+0000803f 00000000
+0000803f
+00002040 00002040 4012fa40
+```
+
+### SM01 trailer bytes (24 bytes: gospa=102.0, localisation=2.0, missed=1, false=1, switches=0)
+
+```text
+534d3031 0000cc42 00000040 0000803f 0000803f 00000000
+```
+
+### Length-ambiguity hazard suffix (24 bytes appended to the 144-byte bare SS01 above -> 168 bytes)
+
+```text
+54455354 10000000 00000000 00000000 00000000 00000000
+```
+
+### Golden recording files
+
+Every future version must continue decoding these five golden recordings to the exact fields pinned in `tests/fixtures/legacy_vectors.json`:
+
+- `examples/turn.ssr` (SSR1, 500 paired EKF/UKF frames, 25 tracks, 3,518,004 bytes)
+- `examples/radar.ssr` (SSR2, 800 paired EKF/UKF frames with metadata, 25 tracks, 5,629,334 bytes)
+- `examples/compare.ssr` (SSR2, 240 SSP1 frames from two trackers, 620,601 bytes)
+- `tests/fixtures/scene_metrics.ssr` (SSR2, 2 frames with matched/unmatched truth, empty scan and `SM01` trailers)
+- `tests/fixtures/no_score.ssr` (SSR2, 2 frames with flag bit 2 NaN-score rows and `flags=6` coasting+unscored row)
+
+## Compatibility policy
+
+1. **Frozen legacy layouts:** SS01, paired EKF/UKF, SM01, SSP1, SSR1 and SSR2 byte layouts and the five golden recordings above are frozen. Existing producers and recordings must keep decoding without re-recording.
+2. **Pinned demo hashes:** the two linear demo packet SHA-256 digests in `tests/test_packets.py` are invariants; a hash change must be investigated rather than repinned.
+3. **Strict length validation:** legacy decoders match exact frame lengths and reject unknown trailing bytes (subject to the documented 24-byte hazard on bare SS01). New optional data requires a distinct outer envelope magic and a bumped `format_version` in `/metadata` when opt-in streams use it.
+4. **Cross-language verification:** every vector in `tests/fixtures/legacy_vectors.json` is tested in both Python (`tests/test_legacy_vectors.py`) and TypeScript (`frontend/frame.test.ts`).

@@ -8,12 +8,12 @@ from contextlib import asynccontextmanager
 from http.client import HTTPConnection
 
 import pytest
+from test_monitor import endless
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
 from stonesoup_webgpu import monitor
 from stonesoup_webgpu.stream import frame_server, is_loopback_host, serve_frames
-from test_monitor import endless
 
 monitor_module = sys.modules["stonesoup_webgpu.monitor"]  # The package attribute is the function.
 

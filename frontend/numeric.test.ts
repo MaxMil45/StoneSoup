@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { cholesky, chiSquare, nees, nisBound, pivotRatio } from "./consistency.ts";
+import { cholesky, chiSquare, nisBound, pivotRatio } from "./consistency.ts";
 import { decode, factor } from "./frame.ts";
 import { buffer, ss01 } from "./testing.ts";
 

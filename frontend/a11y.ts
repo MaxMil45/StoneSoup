@@ -1,0 +1,64 @@
+export type PlotMode = "ANIS" | "NEES" | "Error" | "GOSPA";
+
+export interface PlotSummaryInput {
+  mode: PlotMode;
+  values: number[];
+  limits?: number[];
+  spanSeconds: number;
+  lostFrames?: number;
+}
+
+/**
+ * Plain-text summary of the active plot for screen readers and keyboard users.
+ */
+export function summarizePlot({
+  mode,
+  values,
+  limits = [],
+  spanSeconds,
+  lostFrames = 0,
+}: PlotSummaryInput): string {
+  const finite = values
+    .map((v, i) => ({ v, i }))
+    .filter(({ v }) => Number.isFinite(v));
+  const gap = lostFrames > 0 ? ` ${lostFrames} lost ${lostFrames === 1 ? "frame" : "frames"} before cursor.` : "";
+  if (!finite.length) {
+    return `${mode}: no finite samples in the last ${spanSeconds} s.${gap}`;
+  }
+  const latest = finite[finite.length - 1];
+  let peak = finite[0];
+  for (const item of finite) if (item.v > peak.v) peak = item;
+  const countText = `${finite.length} ${finite.length === 1 ? "sample" : "samples"} over ${spanSeconds} s`;
+
+  if (mode === "ANIS") {
+    const bound = limits[latest.i];
+    const above = Number.isFinite(bound) && latest.v > bound;
+    const boundText = Number.isFinite(bound)
+      ? ` against ${bound.toFixed(2)} bound (${above ? "above bound — alert" : "within bound"})`
+      : "";
+    return `ANIS: latest ${latest.v.toFixed(2)}${boundText}; peak ${peak.v.toFixed(2)} across ${countText}.${gap}`;
+  }
+  if (mode === "NEES") {
+    const state =
+      latest.v < 1.237 ? "below 95% band" : latest.v > 14.449 ? "above 95% band" : "inside 95% band";
+    return `NEES: latest ${latest.v.toFixed(2)} (${state} 1.24–14.45); peak ${peak.v.toFixed(2)} across ${countText}.${gap}`;
+  }
+  if (mode === "Error") {
+    return `3D position error: latest ${latest.v.toFixed(1)} m; peak ${peak.v.toFixed(1)} m across ${countText}.${gap}`;
+  }
+  return `GOSPA: latest ${latest.v.toFixed(1)} m; peak ${peak.v.toFixed(1)} m across ${countText}.${gap}`;
+}
+
+export const KEYBOARD_SHORTCUTS: [string, string][] = [
+  ["Space", "Play or pause replay"],
+  ["← / →", "Step one frame backward or forward"],
+  ["A / D", "Orbit camera left or right"],
+  ["W / S", "Tilt camera pitch up or down"],
+  ["I / J / K / L", "Pan camera target"],
+  ["+ / - (or Q / E)", "Zoom in or out"],
+  ["F", "Fit view to active tracks"],
+  ["R", "Reset camera view"],
+  ["T", "Toggle ground truth overlay"],
+  ["?", "Open or close this shortcuts list"],
+  ["Esc", "Close shortcuts overlay"],
+];

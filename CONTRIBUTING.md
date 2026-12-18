@@ -30,15 +30,19 @@ cd frontend; npm ci; cd ..
 
 `pip install -e ".[test]"` installs Stone Soup, SciPy, websockets, NumPy and pytest, so the first install takes a few minutes. The `start` scripts in the README create their own `backend/.venv`, which you don't need for development.
 
+Editable and Git installs do not require Node unless you work on `frontend/` or want the bundled static viewer assets staged locally. To build and stage the viewer into `stonesoup_webgpu/_viewer/` (gitignored, and included automatically in distribution builds via `python -m build`), run `python scripts/stage_viewer.py`. That builds with `STONESOUP_BUNDLE_SAMPLES=0` so the 9.3 MiB of example `.ssr` files stay out of the wheel; pass `--samples=all` if you want to test bundling samples locally, or `--clean` to remove the staged directory.
+
 ## Standard checks
 
 Run all four before you open a pull request. CI runs the same ones.
 
 | Where | Command | What it covers |
 |---|---|---|
-| repository root | `pytest` | the producer, the monitor, the wire formats and the pinned packet hashes |
+| repository root | `pytest` | the producer, the monitor, the wire formats and the pinned packet hashes (`--cov=stonesoup_webgpu` reports coverage) |
+| repository root | `ruff check stonesoup_webgpu tests`, `ruff format --check stonesoup_webgpu`, `mypy stonesoup_webgpu` | Python lint, formatting and static type checks (after `pip install -e ".[test,lint]"`) |
+| `frontend` | `npm run lint` | ESLint on top of strict TypeScript |
 | `frontend` | `npm run build` | `tsc --noEmit`, then the production bundle |
-| `frontend` | `npm test` | frame decoding, sessions, consistency maths, history and the bundled samples |
+| `frontend` | `npm test` | frame decoding, sessions, consistency maths, history and the bundled samples (`npm run test:coverage` reports coverage) |
 | `frontend` | `npm run smoke` | builds, starts a producer and a static server, then drives Chrome through playback, the inspector, CSV export and rendering failures |
 
 `npm run smoke` starts the producer with `backend/.venv/Scripts/python.exe` or `backend/.venv/bin/python` if either exists (the `start` scripts create them), and otherwise with the first `python` on your PATH. Without `backend/.venv`, run it in the shell where your virtual environment is active, or it stops with "Producer exited". It needs port 8765 free (stop any running demo) and an installed Chrome. It writes `frontend/smoke.png`, which git ignores. On a machine with no GPU, set `CI=1` first so that it uses SwiftShader (`CI=1 npm run smoke`, or `$env:CI=1` in PowerShell).
