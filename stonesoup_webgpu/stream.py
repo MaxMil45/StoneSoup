@@ -20,6 +20,8 @@ UPPER = np.triu_indices(6)
 
 
 def unpack_frame(buf):
+    if len(buf) < HEADER.size:
+        raise ValueError("Invalid SS01 frame")
     magic, seq, count, seconds = HEADER.unpack_from(buf)
     if magic != b"SS01" or len(buf) != HEADER.size + count * ROW.size:
         raise ValueError("Invalid SS01 frame")

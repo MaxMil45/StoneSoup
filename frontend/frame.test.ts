@@ -141,8 +141,11 @@ describe("decode SS01", () => {
     expect(f.tracks[1].nis).toBe(1);
     // A coasting row can also have no score (flags 6).
     expect(() => decode(buffer(ss01(0, 0, [{ id: 1, flags: 6, ...blank }])))).not.toThrow();
-    // Bit 2 does not excuse NaN anywhere else.
+    // Bit 2 requires all three scores to be NaN (never finite or infinite) and does not excuse NaN elsewhere.
     expect(invalid(ss01(0, 0, [{ id: 1, flags: 0, ...blank }]))).toThrow("Invalid SS01 state");
+    expect(invalid(ss01(0, 0, [{ id: 1, flags: 4, nis: 1, avg: 1, limit: 7.8 }]))).toThrow("Invalid SS01 state");
+    expect(invalid(ss01(0, 0, [{ id: 1, flags: 4, nis: NaN, avg: 1, limit: NaN }]))).toThrow("Invalid SS01 state");
+    expect(invalid(ss01(0, 0, [{ id: 1, flags: 4, nis: Infinity, avg: NaN, limit: NaN }]))).toThrow("Invalid SS01 state");
     expect(invalid(ss01(0, 0, [{ id: 1, flags: 4, ...blank, mean: [NaN, 0, 0, 0, 0, 0] }]))).toThrow("Invalid SS01 state");
     expect(invalid(ss01(0, 0, [{ id: 1, flags: 4, ...blank, sd: [1, 1, 0, 1, 1, 1] }]))).toThrow("Invalid SS01 state");
   });
