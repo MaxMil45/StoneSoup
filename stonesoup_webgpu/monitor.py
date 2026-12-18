@@ -143,6 +143,30 @@ def _moments(state):
 PIVOT_RATIO = 1e-12
 
 
+def _shifted_positive_definite(rows, n, max_diag):
+    """True when A / max_i A_ii - PIVOT_RATIO * I has a Cholesky factor with positive pivots.
+
+    The pivot test alone can pass a singular or indefinite matrix whose rounding leaves one
+    spurious final pivot just above the limit (for example [[1000001, 1e6, 1e3], [1e6, 1e6, 0],
+    [1e3, 0, 1e6]]). Shifting the normalised matrix down by the limit before factoring makes such
+    a matrix fail. Must match `shiftedPositiveDefinite` in frontend/consistency.ts.
+    """
+    work = [[rows[i][j] / max_diag - (PIVOT_RATIO if i == j else 0.0) for j in range(n)] for i in range(n)]
+    lower = [[0.0] * n for _ in range(n)]
+    for j in range(n):
+        for i in range(j, n):
+            x = work[j][i]
+            for k in range(j):
+                x -= lower[i][k] * lower[j][k]
+            if i == j:
+                if not x > 0.0:
+                    return False
+                lower[j][j] = sqrt(x)
+            else:
+                lower[i][j] = x / lower[j][j]
+    return True
+
+
 def _cholesky(covar):
     """Unpivoted float64 lower Cholesky factor of a symmetric matrix, or None.
 
@@ -159,6 +183,8 @@ def _cholesky(covar):
     rows = arr.tolist()
     max_diag = max(rows[i][i] for i in range(n))
     if not (max_diag > 0.0 and isfinite(max_diag)):
+        return None
+    if not _shifted_positive_definite(rows, n, max_diag):
         return None
     limit = PIVOT_RATIO * max_diag
     lower = [[0.0] * n for _ in range(n)]

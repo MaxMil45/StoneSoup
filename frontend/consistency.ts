@@ -8,6 +8,27 @@
 // `PIVOT_RATIO` and `_cholesky` in stonesoup_webgpu/monitor.py.
 export const pivotRatio = 1e-12;
 
+// True when A / max_i A_ii - pivotRatio * I factors with positive pivots. The pivot test alone can
+// pass a singular or indefinite matrix whose rounding leaves one spurious final pivot just above
+// the limit. Must match `_shifted_positive_definite` in stonesoup_webgpu/monitor.py.
+function shiftedPositiveDefinite(upper: ArrayLike<number>, n: number, maxDiag: number) {
+  const W = new Float64Array(n * n);
+  let next = 0;
+  for (let j = 0; j < n; j++) {
+    for (let i = j; i < n; i++) {
+      let x = upper[next++] / maxDiag - (i === j ? pivotRatio : 0);
+      for (let k = 0; k < j; k++) x -= W[i * n + k] * W[j * n + k];
+      if (i === j) {
+        if (!(x > 0)) return false;
+        W[j * n + j] = Math.sqrt(x);
+      } else {
+        W[i * n + j] = x / W[j * n + j];
+      }
+    }
+  }
+  return true;
+}
+
 // Factor a symmetric n x n matrix from its packed row-order upper triangle into a row-major
 // lower triangle L in binary64, returning null if any entry is non-finite or any pre-sqrt pivot
 // d_k fails d_k > pivotRatio * max_i A_ii.
@@ -22,6 +43,7 @@ export function cholesky(upper: ArrayLike<number>, n: number, L = new Float64Arr
     if (upper[idx] > maxDiag) maxDiag = upper[idx];
   }
   if (!(maxDiag > 0 && Number.isFinite(maxDiag))) return null;
+  if (!shiftedPositiveDefinite(upper, n, maxDiag)) return null;
   const limit = pivotRatio * maxDiag;
   let next = 0;
   for (let j = 0; j < n; j++) {
