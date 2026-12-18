@@ -624,11 +624,12 @@ async def _run(
     attribution,
     gospa,
     origin=None,
+    extensions=False,
     *,
     handle=None,
 ):
     info = {
-        "format_version": 1,
+        "format_version": 2 if extensions else 1,
         "mode": "live",
         "scenario": name,
         "truth_gate_m": truth_gate,
@@ -690,6 +691,11 @@ async def _run(
                 lag_ms=round(max(0, loop.time() - deadline) * 1000, 2),
             )
             single = packet if compare is None else packet[8 : 8 + struct.unpack_from("<I", packet, 4)[0]]
+            if extensions:
+                from .envelope import envelope
+
+                single = envelope(single)
+                packet = envelope(packet)
             feed.publish(single, packet)
             if handle is not None:
                 import json
@@ -741,9 +747,11 @@ def monitor(
     gospa_cutoff: float | None = None,
     gospa_order: float = 1.0,
     origin=None,
+    extensions=False,
 ):
     """Broadcast one scan per tick on loopback until the tracker ends.
 
+    Set extensions=True to wrap each complete stream message in SSX1.
     By default this blocks. In Jupyter, pass block=False for a MonitorHandle
     with url, viewer_url, running, stop() and wait().
 
@@ -806,6 +814,7 @@ def monitor(
         attribution,
         gospa,
         origin,
+        extensions,
     )
     if not block:
         return MonitorHandle(*args)

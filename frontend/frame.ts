@@ -1,3 +1,4 @@
+import { unwrap } from "./envelope.ts";
 import { cholesky, nees } from "./consistency.ts";
 
 const L3 = new Float64Array(9);
@@ -124,7 +125,14 @@ function unpackScene(buf: ArrayBuffer, offset: number): Scene {
 type Single = Pick<ReturnType<typeof decodeSS01>, "tracks" | "truth" | "scene">;
 type Frame = ReturnType<typeof decodeSS01> & { pair?: Single[] };
 
-export function decode(buf: ArrayBuffer, ukf = false): Frame {
+export function decode(raw: ArrayBuffer, ukf = false): Frame {
+  const { message, blocks } = unwrap(raw);
+  const frame = legacy(message, ukf);
+  if (blocks.size || raw !== message) frame.raw = raw;
+  return frame;
+}
+
+function legacy(buf: ArrayBuffer, ukf: boolean): Frame {
   const d = new DataView(buf);
   if (buf.byteLength < 4 || d.getUint32(0) !== 0x53535031)
     return decodeSS01(buf, ukf);
