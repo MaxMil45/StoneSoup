@@ -4,7 +4,7 @@ Written 2026-12-18 against `main` at `bf1b0a0` (v0.1.0 is the only release, so e
 
 Do the tasks in order, one branch and one PR each, the same way PRs #1 to #15 were done.
 
-**Status (2026-12-18):** tasks 1 to 5 are done (PRs #16 to #20). Task 6 is next.
+**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Task 6 is done (PR pending). Task 7 is next.
 
 ## Rules for every task
 
@@ -91,7 +91,7 @@ Right now `backend/check.py` is one script that checks everything with plain ass
 - Change the install lines in the README to `pip install stonesoup-webgpu`, and keep the git URL as the way to get unreleased changes.
 - **The owner has to do two things:** set up the trusted publisher on pypi.org for repo `MaxMil45/StoneSoup`, workflow `release.yml` and environment `pypi`, and push the `v0.2.0` tag. Don't push tags yourself.
 
-### 6. Trim the README (`docs-split`)
+### 6. (Done) Trim the README (`docs-split`)
 
 The README is about 30 KB and mixes the quickstart with byte-level specs.
 
@@ -148,3 +148,5 @@ Don't start this until the owner has agreed the trailer format.
 - Task 5: PyPI renders the README, where relative links are dead, so the README's links to `examples/` and `frontend/` files are now absolute GitHub URLs. Keep new README links absolute, including in task 6. In-page `#anchor` links only work on GitHub.
 - Task 5: the roadmap's first changelog list wrongly included Jupyter and ground truth with NEES. Both were already in v0.1.0, so the 0.2.0 entry leaves them out.
 - Task 5: the changelog is dated 2026-12-18. Change the date if the tag is pushed on another day.
+- Task 6: the README is 20.7 KB, down from 30.4 KB. Moved word for word: SS01, local access and comparison formats to `docs/formats.md`; External producers and Producer API to `docs/producers.md`; Scaling, the radar results paragraphs with their table (under a new heading "Radar comparison results") and Benchmark to `docs/performance.md`. The only text edits are three cross references in External producers that now link to `docs/formats.md`, and a one-line pointer to the radar results in the README. Every internal link and anchor resolves (checked with a script). The README links to the docs files by absolute URL on `main`, so they only work once this is merged.
+- Task 6: "Live mode", "State consistency", "Reproduce the warning", "CI" and "Verify" are still in the README. They are reference material too, so a later pass could trim them.

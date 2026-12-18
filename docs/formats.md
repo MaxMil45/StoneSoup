@@ -1,0 +1,37 @@
+# Wire and recording formats
+
+Byte layouts for the live feed and for recordings. The [README](https://github.com/MaxMil45/StoneSoup/blob/main/README.md) covers using the viewer.
+
+## SS01 binary format
+
+One little-endian message per tick at ws://127.0.0.1:8765. Header fields are ASCII SS01, uint32 sequence, uint32 count, float32 simulation seconds. Each record occupies 128 bytes, yielding 3,216 bytes for 25 tracks.
+
+| Byte offset | Type | Meaning |
+|---|---|---|
+| 0 | u32 | Track ID |
+| 4 | u8 | Filter type (1 = EKF) |
+| 5 | u8 | Flags (bit 0 = high ANIS, bit 1 = coasting with repeated scores and bit 0 clear) |
+| 6 | u16 | Measurement DOF |
+| 8 | 6 f32 | East, east velocity, north, north velocity, up, up velocity in m and m/s |
+| 32 | 21 f32 | Upper triangle including diagonal in row order |
+| 116 | f32 | Current NIS |
+| 120 | f32 | Average NIS in window |
+| 124 | f32 | Upper bound for that average |
+
+The renderer takes rows and columns 0, 2 and 4 of the covariance. Each cube spans ±3 in Cholesky coordinates. Forward substitution whitens the ray. The shader integrates a unit-peak Gaussian between the clipped sphere intersections using the error function and converts the integral to opacity. Derivative-based contours mark projected Mahalanobis radii 1 and 2. Translucent instances are sorted by center depth, so intersecting volumes can show blending artifacts.
+
+### Local access and metadata
+
+The producer binds to 127.0.0.1. WebSocket handshakes and HTTP requests accept HTTP or HTTPS origins on localhost, 127.0.0.1 or [::1] at any port, the hosted viewer origin https://maxmil45.github.io, plus clients without an Origin header. Other origins receive HTTP 403. Repeat `--allow-origin https://viewer.example` for additional exact origins. This browser restriction does not authenticate clients.
+
+`GET http://127.0.0.1:8765/metadata` returns JSON and echoes an allowed Origin for CORS. Fields include `format_version`, `scenario`, `seed`, `rate_hz`, `tick_count`, `loop_seconds`, `track_count`, `initial_std` (prior standard deviations in state order), `filters` and `producer` (name and version). The `measurement_model` describes linear ENU noise (`noise_std_m`) or radar position (`sensor_enu_m`) and noise (`noise_std`, angles in radians and range in metres). The header shows UNKNOWN SOURCE when scenario metadata is unavailable.
+
+### Comparison and recording formats
+
+The original root endpoint remains unchanged. The viewer connects to `ws://127.0.0.1:8765/compare`. One binary message contains an EKF SS01 frame, a matching UKF SS01 frame (filter type 2), then six little-endian float32 truth values per track in the same ID and state order. The total is 7,032 bytes for 25 tracks. The viewer also accepts a single SS01 frame, optionally followed by six little-endian float32 truth values per track in SS01 row and state order (`16 + 128n + 24n` bytes total with truth). Each truth row must be entirely finite or, for unmatched tracks in this single-filter variant only, six NaNs. Both SSR1 and SSR2 store these messages unchanged.
+
+For independent trackers the message starts with ASCII SSP1 followed by a little-endian uint32 byte length and the complete single SS01 message for A, then another little-endian uint32 byte length and the complete single SS01 message for B. Each length includes that tracker's optional truth suffix. Sequence and simulation seconds must agree. Counts (0 to 1,024 each), IDs and row order are independent. Both recording versions preserve SSP1 unchanged.
+
+An SSR1 recording starts with the four ASCII bytes SSR1, followed by repeated little-endian uint32 payload lengths and their corresponding binary messages. The viewer still reads SSR1, including turn.ssr.
+
+**Save session** writes ASCII SSR2, a little-endian uint32 metadata byte length, a UTF-8 JSON object (up to 64 KiB), then the same length-prefixed messages as SSR1. Metadata includes available producer fields plus `saved_at` (ISO UTC), `frame_count` and `source` (live or file).
