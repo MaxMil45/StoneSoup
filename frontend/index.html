@@ -30,10 +30,11 @@
         <option value="compare.ssr">Two trackers · process noise</option>
       </select>
       <button id="save" disabled>Save session</button
-      ><button id="open">Open session</button>
+      ><button id="open">Open session</button
+      ><button id="drawerBtn" type="button" aria-expanded="false" aria-controls="inspector" aria-label="Toggle inspector">Inspector</button>
       <input type="file" hidden id="file" accept=".ssr" />
-      <span id="status">Connecting</span><b id="count">—</b> TRACKS
-      <b id="perf">—</b> MS P95
+      <span id="status">Connecting</span><span class="stat"><b id="count">—</b> TRACKS</span>
+      <span class="stat"><b id="perf">—</b> MS P95</span>
     </header>
     <main>
       <canvas></canvas>
@@ -66,7 +67,11 @@
         </div>
       </div>
     </main>
-    <aside aria-label="Track inspector">
+    <aside id="inspector" aria-label="Track inspector">
+      <div class="drawer-head">
+        <span>TRACK INSPECTOR</span>
+        <button id="closeDrawer" type="button" aria-label="Close inspector">×</button>
+      </div>
       <section>
         TRACK INSPECTOR<select aria-label="Track" id="pick"></select>
         <div id="state"></div>

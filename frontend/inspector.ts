@@ -316,4 +316,20 @@ export function initInspector() {
     mode = option.textContent!;
     drawPlot(history.frames[history.cursor]);
   };
+  const drawer = el("inspector");
+  const drawerBtn = button("drawerBtn");
+  const closeDrawer = button("closeDrawer");
+  const setDrawer = (open: boolean, moveFocus = true) => {
+    drawer.classList.toggle("open", open);
+    drawerBtn.ariaExpanded = String(open);
+    if (moveFocus) (open ? closeDrawer : drawerBtn).focus();
+  };
+  drawerBtn.onclick = () => setDrawer(!drawer.classList.contains("open"));
+  closeDrawer.onclick = () => setDrawer(false);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && drawer.classList.contains("open")) {
+      e.preventDefault();
+      setDrawer(false);
+    }
+  });
 }
