@@ -142,6 +142,8 @@ The kernel reads up to 32 MiB and sends the recording through the widget channel
 For live monitoring, use the handle below. Its `hosted_url` remains available when the embedded local viewer cannot be displayed.
 
 Run the [example notebook](https://github.com/MaxMil45/StoneSoup/blob/main/examples/notebook.ipynb) with a local kernel.
+With the notebook extra and bundled assets, display `handle.show()` for live binary frames through the kernel. One view per handle is supported. Rerunning replaces the comm. Slow views retain the newest two scans, then display stop or error after draining. Live widget compatibility in JupyterLab, VS Code and Colab is untested.
+
 Display the handle to see the viewer. If the browser blocks the embed, use the **Open viewer** link.
 In a later cell, call `handle.stop()` to release the port or `handle.wait()` to wait for completion.
 Both methods re-raise tracker errors.

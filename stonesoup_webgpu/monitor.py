@@ -524,6 +524,10 @@ class MonitorHandle:
     """A background monitor returned by monitor(block=False)."""
 
     def __init__(self, *args):
+        from collections import deque
+
+        self._pending: deque = deque(maxlen=2)
+        self._widget = None
         self._ready = Event()
         self._error = None
         self._thread = Thread(target=self._serve, args=args, daemon=True)
@@ -531,6 +535,22 @@ class MonitorHandle:
         self._ready.wait()
         if not hasattr(self, "url"):
             self.wait()  # Propagate startup failures in the calling cell.
+
+    def show(self):
+        """Subscribe one notebook view. Replacing it closes the previous comm."""
+        from .notebook import live_widget
+
+        if self._widget is not None:
+            self._widget.close()
+        self._widget = live_widget(self)
+        return self._widget
+
+    def _poll(self):
+        if self._pending:
+            return self._pending.popleft()
+        if self.running:
+            return {}, None
+        return {"ended": str(self._error) or "Monitor failed" if self._error is not None else "Monitor stopped"}, None
 
     def _serve(self, *args):
         try:
@@ -671,6 +691,10 @@ async def _run(
             )
             single = packet if compare is None else packet[8 : 8 + struct.unpack_from("<I", packet, 4)[0]]
             feed.publish(single, packet)
+            if handle is not None:
+                import json
+
+                handle._pending.append(({"metadata": json.loads(json.dumps(info))}, packet))
             tick += 1
             delay = deadline - loop.time()
             if delay > 0:
