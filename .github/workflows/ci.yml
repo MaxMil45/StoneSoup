@@ -50,6 +50,7 @@ jobs:
         working-directory: frontend
       - run: npm run test:coverage
         working-directory: frontend
+      - run: python scripts/check_radar.py
       - run: pytest --cov=stonesoup_webgpu --cov-report=term-missing
 
   # Minimum and latest supported Python and Stone Soup on Linux, plus representative
