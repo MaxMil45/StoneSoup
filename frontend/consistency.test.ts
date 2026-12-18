@@ -24,7 +24,7 @@ describe("chiSquare", () => {
     relative(chiSquare(p, dof), expected);
   });
 
-  it.each([[0, 3], [1, 3], [-0.1, 3], [NaN, 3], [0.5, 0], [0.5, 1.5], [0.5, 6145]])(
+  it.each([[0, 3], [1, 3], [-0.1, 3], [NaN, 3], [0.5, 0], [0.5, 1.5], [0.5, 65536]])(
     "rejects p=%f dof=%f",
     (p, dof) => expect(() => chiSquare(p, dof)).toThrow(RangeError),
   );
@@ -92,6 +92,6 @@ describe("nisBound", () => {
 
   it("is NaN for an unsupported DOF", () => {
     expect(nisBound(0)).toBeNaN();
-    expect(nisBound(65535)).toBeNaN();
+    expect(nisBound(65536)).toBeNaN();
   });
 });

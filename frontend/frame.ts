@@ -1,16 +1,18 @@
 import { nees } from "./consistency.ts";
 
-// Validate float32 pivots once and retain L in column order for GPU upload.
+// Factor the transmitted float32 values in binary64 and keep L in column order for GPU upload.
+// The producer (`_factor_position` in monitor.py) does the same sums, so both sides accept the
+// same covariances. Only the upload to the GPU rounds to float32.
 export function factor([a, b, c, d, e, f]: number[]) {
-  const round = Math.fround;
-  const x = round(Math.sqrt(a));
-  const y = round(b / x),
-    z = round(c / x);
-  const u = round(Math.sqrt(round(d - round(y * y))));
-  const v = round(round(e - round(y * z)) / u);
-  const w = round(round(f - round(z * z)) - round(v * v));
-  if (!(x > 0 && u > 0 && w > 0)) throw Error("Invalid SS01 state");
-  return [x, y, z, u, v, round(Math.sqrt(w))];
+  const x = Math.sqrt(a);
+  const y = b / x,
+    z = c / x;
+  const u = Math.sqrt(d - y * y);
+  const v = (e - y * z) / u;
+  const w = f - z * z - v * v;
+  if (![x, y, z, u, v, w].every(Number.isFinite) || !(x > 0 && u > 0 && w > 0))
+    throw Error("Invalid SS01 state");
+  return [x, y, z, u, v, Math.sqrt(w)];
 }
 
 function unpack(buf: ArrayBuffer, offset: number, size: number) {

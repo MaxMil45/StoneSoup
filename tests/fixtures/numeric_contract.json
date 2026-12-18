@@ -1,0 +1,467 @@
+{
+ "about": "Shared by tests/test_numeric_contract.py and frontend/numeric.test.ts. A covariance is valid when its float32 values are finite and a float64 Cholesky factorisation has positive pivots. Reference values come from numpy and scipy in float64.",
+ "tolerance": {
+  "factor": 1e-09,
+  "nis": 1e-06,
+  "chiSquare": 1e-08
+ },
+ "positionCovariances": [
+  {
+   "name": "diagonal",
+   "upper": [
+    4,
+    0,
+    0,
+    9,
+    0,
+    16
+   ],
+   "valid": true,
+   "factor": [
+    2.0,
+    0.0,
+    0.0,
+    3.0,
+    0.0,
+    4.0
+   ]
+  },
+  {
+   "name": "correlated",
+   "upper": [
+    4,
+    2,
+    1,
+    5,
+    1.5,
+    6
+   ],
+   "valid": true,
+   "factor": [
+    2.0,
+    1.0,
+    0.5,
+    2.0,
+    0.5,
+    2.345207879911715
+   ]
+  },
+  {
+   "name": "east north block that float32 pivots round to zero",
+   "upper": [
+    0.11,
+    0.3,
+    0,
+    0.81818193,
+    0,
+    1
+   ],
+   "valid": true,
+   "factor": [
+    0.33166247813696614,
+    0.9045340721269001,
+    0.0,
+    0.00021055648068158336,
+    0.0,
+    1.0
+   ]
+  },
+  {
+   "name": "same block with the second pivot negative",
+   "upper": [
+    0.11,
+    0.3,
+    0,
+    0.8181,
+    0,
+    1
+   ],
+   "valid": false,
+   "factor": null
+  },
+  {
+   "name": "indefinite",
+   "upper": [
+    4,
+    0,
+    0,
+    -4,
+    0,
+    1
+   ],
+   "valid": false,
+   "factor": null
+  },
+  {
+   "name": "zero first pivot",
+   "upper": [
+    0,
+    0,
+    0,
+    1,
+    0,
+    1
+   ],
+   "valid": false,
+   "factor": null
+  },
+  {
+   "name": "correlation above one",
+   "upper": [
+    1,
+    2,
+    0,
+    1,
+    0,
+    1
+   ],
+   "valid": false,
+   "factor": null
+  },
+  {
+   "name": "singular",
+   "upper": [
+    1,
+    1,
+    0,
+    1,
+    0,
+    1
+   ],
+   "valid": false,
+   "factor": null
+  },
+  {
+   "name": "near singular but valid",
+   "upper": [
+    1,
+    0.999999,
+    0,
+    1,
+    0,
+    1
+   ],
+   "valid": true,
+   "factor": [
+    1.0,
+    0.9999989867210388,
+    0.0,
+    0.0014235718793334702,
+    0.0,
+    1.0
+   ]
+  },
+  {
+   "name": "off diagonal that float32 rounds to the variance",
+   "upper": [
+    1,
+    0.99999999,
+    0,
+    1,
+    0,
+    1
+   ],
+   "valid": false,
+   "factor": null
+  },
+  {
+   "name": "largest finite float32 variance",
+   "upper": [
+    3e+38,
+    0,
+    0,
+    1,
+    0,
+    1
+   ],
+   "valid": true,
+   "factor": [
+    1.7320508091559426e+19,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    1.0
+   ]
+  },
+  {
+   "name": "variance beyond float32",
+   "upper": [
+    1e+39,
+    0,
+    0,
+    1,
+    0,
+    1
+   ],
+   "valid": false,
+   "factor": null
+  },
+  {
+   "name": "variance that underflows float32",
+   "upper": [
+    1e-50,
+    0,
+    0,
+    1,
+    0,
+    1
+   ],
+   "valid": false,
+   "factor": null
+  },
+  {
+   "name": "tiny but representable variances",
+   "upper": [
+    1e-30,
+    0,
+    0,
+    1e-30,
+    0,
+    1e-30
+   ],
+   "valid": true,
+   "factor": [
+    1.0000000015855385e-15,
+    0.0,
+    0.0,
+    1.0000000015855385e-15,
+    0.0,
+    1.0000000015855385e-15
+   ]
+  }
+ ],
+ "innovations": [
+  {
+   "name": "indefinite covariance diag(4, -4)",
+   "residual": [
+    2,
+    0
+   ],
+   "covariance": [
+    [
+     4,
+     0
+    ],
+    [
+     0,
+     -4
+    ]
+   ],
+   "valid": false,
+   "nis": null
+  },
+  {
+   "name": "diagonal covariance",
+   "residual": [
+    2,
+    0
+   ],
+   "covariance": [
+    [
+     4,
+     0
+    ],
+    [
+     0,
+     4
+    ]
+   ],
+   "valid": true,
+   "nis": 1.0
+  },
+  {
+   "name": "correlated 3 by 3",
+   "residual": [
+    1,
+    -2,
+    0.5
+   ],
+   "covariance": [
+    [
+     4,
+     1,
+     0.5
+    ],
+    [
+     1,
+     3,
+     0.2
+    ],
+    [
+     0.5,
+     0.2,
+     2
+    ]
+   ],
+   "valid": true,
+   "nis": 2.1892907468294975
+  },
+  {
+   "name": "singular",
+   "residual": [
+    1,
+    1
+   ],
+   "covariance": [
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "valid": false,
+   "nis": null
+  },
+  {
+   "name": "singular after float64 rounding",
+   "residual": [
+    1,
+    1
+   ],
+   "covariance": [
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1.0
+    ]
+   ],
+   "valid": false,
+   "nis": null
+  },
+  {
+   "name": "negative variance with positive determinant",
+   "residual": [
+    1,
+    1
+   ],
+   "covariance": [
+    [
+     -1,
+     0
+    ],
+    [
+     0,
+     -1
+    ]
+   ],
+   "valid": false,
+   "nis": null
+  },
+  {
+   "name": "east north block",
+   "residual": [
+    0.1,
+    0.2
+   ],
+   "covariance": [
+    [
+     0.11,
+     0.3
+    ],
+    [
+     0.3,
+     0.81818193
+    ]
+   ],
+   "valid": true,
+   "nis": 47302.3821579322
+  },
+  {
+   "name": "condition about 1e8",
+   "residual": [
+    0.0001,
+    1
+   ],
+   "covariance": [
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     1e-08
+    ]
+   ],
+   "valid": true,
+   "nis": 100000000.00000001
+  },
+  {
+   "name": "large scale",
+   "residual": [
+    3000000000.0,
+    0
+   ],
+   "covariance": [
+    [
+     1e+19,
+     0
+    ],
+    [
+     0,
+     1
+    ]
+   ],
+   "valid": true,
+   "nis": 0.8999999999999999
+  }
+ ],
+ "chiSquare": [
+  {
+   "p": 0.95,
+   "dof": 1,
+   "value": 3.841458820694124
+  },
+  {
+   "p": 0.95,
+   "dof": 3,
+   "value": 7.814727903251179
+  },
+  {
+   "p": 0.95,
+   "dof": 6144,
+   "value": 6327.46401218988
+  },
+  {
+   "p": 0.025,
+   "dof": 6144,
+   "value": 5928.63600533154
+  },
+  {
+   "p": 0.975,
+   "dof": 6144,
+   "value": 6363.152517747766
+  },
+  {
+   "p": 0.95,
+   "dof": 6145,
+   "value": 6328.478850551191
+  },
+  {
+   "p": 0.95,
+   "dof": 30000,
+   "value": 30404.039029462292
+  },
+  {
+   "p": 0.95,
+   "dof": 65535,
+   "value": 66131.63093854344
+  },
+  {
+   "p": 0.975,
+   "dof": 65535,
+   "value": 66246.46974615249
+  },
+  {
+   "p": 0.025,
+   "dof": 65535,
+   "value": 64827.31885729528
+  }
+ ]
+}

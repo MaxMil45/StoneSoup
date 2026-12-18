@@ -21,8 +21,11 @@ export function nees(mean: ArrayLike<number>, truth: ArrayLike<number>, upper: A
   return y.reduce((s, v) => s + v * v, 0);
 }
 
+// The producer writes the DOF as a uint16, and this routine stays accurate to about 1e-10 there.
+export const maxDof = 65535;
+
 export function chiSquare(p: number, dof: number) {
-  if (!(p > 0 && p < 1 && Number.isInteger(dof) && dof >= 1 && dof <= 6144))
+  if (!(p > 0 && p < 1 && Number.isInteger(dof) && dof >= 1 && dof <= maxDof))
     throw RangeError("Invalid chi-square parameters");
   const a = dof / 2;
   // Gamma(a+1) by recurrence down to Gamma(1) or Gamma(1/2).
@@ -47,6 +50,7 @@ export function chiSquare(p: number, dof: number) {
   return (lo + hi) / 2;
 }
 
+// interval(n) needs 6n DOF, so 1,024 tracks use 6,144 of the range above.
 const intervals = new Map<number, number[]>();
 export function interval(n: number) {
   if (!intervals.has(n))
