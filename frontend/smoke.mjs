@@ -198,20 +198,6 @@ try {
   await page.waitForFunction(() => document.querySelector("#count").textContent === "2");
   const pixel = await centre();
   assert.ok(painted(pixel), "overlap pixel is the clear colour: " + pixel);
-  const sorted = await browser.newPage({ viewport: { width: 1360, height: 860 } });
-  const sortedErrors = [];
-  sorted.on("pageerror", (e) => sortedErrors.push(e.message));
-  // Load the file straight away: a second live connection is slow on CI's software GPU.
-  await sorted.goto(site.resolvedUrls.local[0] + "?oit=0&producer=ws://127.0.0.1:9");
-  await sorted.setInputFiles("#file", overlap);
-  await sorted.waitForFunction(() => document.querySelector("#count").textContent === "2", null, { timeout: 60000 })
-    .catch(async (error) => {
-      console.log("sorted page notice =", await sorted.textContent("#notice"));
-      throw error;
-    });
-  assert.ok(painted(await centre(sorted)), "sorted fallback drew nothing");
-  assert.deepEqual(sortedErrors, []);
-  await sorted.close();
   await page.click("#live");
   await page.waitForFunction(() => document.querySelector("#status").textContent.includes("LIVE"));
   await page.evaluate(() => {
@@ -230,6 +216,14 @@ try {
   );
   assert.deepEqual(errors, []);
   assert.ok(await page.isVisible("#notice"));
+  // The sorted fallback, last: CI's software GPU stalls on a second WebGPU page, so reuse this one.
+  await page.goto(site.resolvedUrls.local[0] + "?oit=0&producer=ws://127.0.0.1:65530");
+  await page.waitForFunction(() => document.querySelector("#notice").textContent.includes("No producer"),
+    null, { timeout: 60000 });
+  await page.setInputFiles("#file", overlap);
+  await page.waitForFunction(() => document.querySelector("#count").textContent === "2");
+  assert.ok(painted(await centre()), "sorted fallback drew nothing");
+  assert.deepEqual(errors, []);
 } catch (error) {
   // Say what the viewer showed, since CI has no screen to look at.
   for (const selector of ["#status", "#state", "#time", "#notice", "#count"])
