@@ -17,7 +17,7 @@ from stonesoup.types.state import GaussianState, State
 from stonesoup.types.update import GaussianStateUpdate, ParticleStateUpdate
 
 from stonesoup_webgpu import monitor
-from stonesoup_webgpu.monitor import MonitorHandle, _frames
+from stonesoup_webgpu.monitor import MonitorHandle, _frames, _gospa
 from stream import unpack_frame
 
 T0 = datetime(2024, 1, 1, tzinfo=timezone.utc)
@@ -252,6 +252,74 @@ def test_truth_must_be_finite_and_4d_or_6d():
         matched(scans, [short])
 
 
+# Scene metrics (SM01 trailer)
+
+def scene_of(packet, count):
+    """The SM01 trailer after the rows and truth rows, or None."""
+    offset = HEADER + (ROW + 24) * count
+    if len(packet) == offset:
+        return None
+    assert len(packet) == offset + 24
+    magic, *values = struct.unpack_from("<4s5f", packet, offset)
+    assert magic == b"SM01"
+    return values
+
+
+def test_gospa_splits_into_its_parts():
+    estimates, truths = [(0., 0., 0.), (100., 0., 0.)], [(3., 4., 0.)]
+    # One match 5 m away, one false track costing c / 2.
+    assert _gospa(estimates, truths, 50., 1.) == pytest.approx((30., 5., 0, 1))
+    assert _gospa(estimates, truths, 50., 2.) == pytest.approx((np.sqrt(25 + 1250), 5., 0, 1))
+    # Pairs at or beyond the cut-off count as one missed truth and one false track.
+    assert _gospa([(60., 0., 0.)], truths, 50., 1.) == pytest.approx((50., 0., 1, 1))
+    assert _gospa([], truths, 50., 1.) == pytest.approx((25., 0., 1, 0))
+    assert _gospa([], [], 50., 1.) == pytest.approx((0., 0., 0, 0))
+
+
+def test_gospa_matches_stone_soup():
+    from stonesoup.measures import Euclidean
+    from stonesoup.metricgenerator.ospametric import GOSPAMetric
+
+    rng = np.random.default_rng(7)
+    for order in (1., 2.):
+        estimates, truths = rng.uniform(0, 300, (6, 3)), rng.uniform(0, 300, (4, 3))
+        metric = GOSPAMetric(c=120., p=order, measure=Euclidean())
+        result = metric.compute_gospa_metric([State(e.reshape(-1, 1)) for e in estimates],
+                                             [State(t.reshape(-1, 1)) for t in truths])
+        value = (result[0] if isinstance(result, tuple) else result).value
+        distance, local, missed, false = _gospa(estimates, truths, 120., order)
+        assert distance == pytest.approx(value["distance"])
+        assert local ** order == pytest.approx(value["localisation"], abs=1e-9)
+        assert 120. ** order / 2 * (missed + false) == pytest.approx(value["missed"] + value["false"])
+
+
+def test_scene_trailer_counts_misses_false_tracks_and_switches():
+    X, Y, Z = (path(k, [0, 1, 2], x) for k, x in (("x", 0.), ("y", 1000.), ("z", 5000.)))
+    a, b = lambda t, x: track("a", update(t, (x, 1., 0., 2.))), lambda t, x: track("b", update(t, (x, 1., 0., 2.)))
+    scans = [
+        (at(0), [a(0, 3.), b(0, 1000.)]),
+        (at(1), [a(1, 1000.), b(1, 0.)]),  # The two tracks swap truths: two switches
+        (at(2), [a(2, 1000.), b(2, 0.), track("c", update(2, (-3000., 1., 0., 2.)))]),
+    ]
+    frames = [(p, n) for p, n, _ in _frames(scans, truths=[X, Y, Z], gospa=(200., 1.))]
+    (p0, n0), (p1, n1), (p2, n2) = frames
+    # Z is never tracked: one miss costs 100 (c / 2) each scan.
+    assert scene_of(p0, n0) == pytest.approx([103., 3., 1, 0, 0])
+    assert scene_of(p1, n1) == pytest.approx([100., 0., 1, 0, 2])
+    assert scene_of(p2, n2) == pytest.approx([200., 0., 1, 1, 0])
+
+
+def test_scene_trailer_needs_truths_and_gospa():
+    scans = [(at(0), [track("a", update(0))])]
+    (packet, n), = matched(scans, [path("x", [0], 10.)])
+    assert scene_of(packet, n) is None
+    packet, n, _ = next(_frames(scans, gospa=(200., 1.)))
+    assert len(packet) == HEADER + ROW * n
+    # Before any track exists the trailer still counts every truth as missed.
+    packet, n, _ = next(_frames([(at(0), [])], truths=[path("x", [0], 10.)], gospa=(200., 1.)))
+    assert n == 0 and scene_of(packet, 0) == pytest.approx([100., 0., 1, 0, 0])
+
+
 # monitor() and MonitorHandle
 
 def endless(error=None):
@@ -299,6 +367,10 @@ def test_monitor_validates_arguments():
         monitor(endless(), truth_gate=0, block=False)
     with pytest.raises(ValueError, match="rate_hz"):
         monitor(endless(), rate_hz=float("nan"), block=False)
+    with pytest.raises(ValueError, match="gospa_cutoff"):
+        monitor(endless(), gospa_cutoff=-1, block=False)
+    with pytest.raises(ValueError, match="gospa_order"):
+        monitor(endless(), gospa_order=0.5, block=False)
     with pytest.raises(TypeError):
         monitor(endless(), compare=endless(), block=False)
 

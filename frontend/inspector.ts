@@ -31,7 +31,7 @@ function choose(sigma: boolean) {
 function trackerSummary(pair: NonNullable<Frame["pair"]>) {
   const { filters } = state.recorded ? state.fileMetadata : state.liveMetadata;
   const withTruth = pair.some((side) => side.truth && side.tracks.length);
-  const columns = pair.map(({ tracks, truth }, i) => {
+  const columns = pair.map(({ tracks, truth, scene }, i) => {
     const name = Array.isArray(filters) && filters[i];
     button(i ? "ukf" : "ekf").textContent =
       typeof name === "string" && name.trim() ? name : "AB"[i];
@@ -50,6 +50,9 @@ function trackerSummary(pair: NonNullable<Frame["pair"]>) {
         "95% " + (count ? interval(count).map(x => x.toFixed(2)).join("-") : "-"),
         "Mean " + (count ? (distance / count).toFixed(1) + " m" : "-"));
     }
+    if (scene)
+      lines.push("GOSPA " + scene.gospa.toFixed(1) + " m",
+        scene.missed + " missed · " + scene.false + " false", scene.switches + " ID switches");
     column.textContent = lines.join("\n");
     return column;
   });
@@ -79,11 +82,18 @@ export function inspect(frame: Frame) {
   const i = tracks.indexOf(t),
     actual = frame.truth?.[i];
   const matched = frame.truth?.filter(Boolean).length ?? 0;
-  el("compare").hidden = !frame.pair && !matched;
+  el("compare").hidden = !frame.pair && !matched && !frame.scene;
   el("filters").hidden = !frame.pair && !frame.sigma;
   el("filterTitle").textContent = frame.pair ? "SELECT TRACKER" : "3D ERROR · SELECT FILTER";
   el("summary").hidden = !frame.pair;
-  for (const id of ["delta", "anees", "bounds"]) el(id).hidden = !!frame.pair;
+  el("delta").hidden = !!frame.pair;
+  for (const id of ["anees", "bounds"]) el(id).hidden = !!frame.pair || !matched;
+  el("scene").hidden = !!frame.pair || !frame.scene;
+  if (frame.scene && !frame.pair) {
+    const { gospa, missed, false: wrong, switches } = frame.scene;
+    el("scene").textContent = "GOSPA " + gospa.toFixed(1) + " m  ·  " + missed + " MISSED  ·  " +
+      wrong + " FALSE  ·  " + switches + " ID SWITCHES";
+  }
   if (frame.pair) trackerSummary(frame.pair);
   else if (frame.sigma && !actual) {
     button("ekf").textContent = "EKF";
@@ -178,13 +188,28 @@ function drawPlot(frame: Frame) {
     });
   }
   samples.reverse();
-  const matched = samples.some(s => s.truth);
-  if (!matched) mode = "ANIS";
-  for (const option of modes) {
-    option.disabled = !matched && option.textContent !== "ANIS";
-    option.ariaPressed = String(option.textContent === mode);
+  // Scene metrics do not depend on the selected track: walk back over contiguous frames.
+  const scenes: Frame[] = [];
+  for (let age = 0; age <= Math.min(99, cursor); age++) {
+    const f = frames[cursor - age];
+    if (f.seq + age !== frame.seq) break;
+    scenes.push(f);
   }
-  const series = (key: "track" | "other") => samples.map(s => {
+  scenes.reverse();
+  const matched = samples.some(s => s.truth);
+  const scened = scenes.some(f => f.scene);
+  if ((!matched && (mode === "NEES" || mode === "Error")) || (!scened && mode === "GOSPA")) mode = "ANIS";
+  for (const option of modes) {
+    const name = option.textContent;
+    option.disabled = name === "GOSPA" ? !scened : !matched && name !== "ANIS";
+    option.ariaPressed = String(name === mode);
+  }
+  const gospa = mode === "GOSPA";
+  const other = Number(!state.ukf);
+  const series = (key: "track" | "other") => gospa ? scenes.map(f => {
+    const scene = key === "track" ? f.scene : f.pair?.[other].scene;
+    return scene ? scene.gospa : NaN;
+  }) : samples.map(s => {
     const t = s[key];
     if (!t) return NaN;
     if (mode === "ANIS") return t.flags & 2 ? NaN : t.avg;
@@ -192,7 +217,7 @@ function drawPlot(frame: Frame) {
     const p = s.truth;
     return p ? Math.hypot(t.mean[0]-p[0], t.mean[2]-p[2], t.mean[4]-p[4]) : NaN;
   });
-  const primary = series("track"), secondary = frame.sigma ? series("other") : [];
+  const primary = series("track"), secondary = frame.sigma || (gospa && frame.pair) ? series("other") : [];
   const limits = mode === "ANIS" ? samples.map(s => s.track.limit) : [];
   const maximum = Math.max(mode === "NEES" ? 14.449 : mode === "ANIS" ? 6 : 0.001,
     ...limits.filter(Number.isFinite), ...primary.filter(Number.isFinite), ...secondary.filter(Number.isFinite));
@@ -212,10 +237,13 @@ function drawPlot(frame: Frame) {
     : path(limits, 'stroke="#ffc06a" stroke-dasharray="4 4"');
   el("plot").innerHTML = reference + path(secondary, 'stroke="#b8caff" opacity=".55"') +
     path(primary, 'stroke="#66e6da"');
-  const key = mode === "Error" ? "3D ERROR (m)" : mode === "NEES" ? "NEES · 95% BAND" : "ANIS";
-  const span = samples.length ? frame.time - frames[cursor - samples.length + 1].time : 0;
+  const key = gospa ? "GOSPA (m)" : mode === "Error" ? "3D ERROR (m)" : mode === "NEES" ? "NEES · 95% BAND" : "ANIS";
+  const shown = gospa ? scenes.length : samples.length;
+  const span = shown ? frame.time - frames[cursor - shown + 1].time : 0;
   const seconds = span < 4.9 ? Number(span.toFixed(2)) : Math.round(span);
-  el("plotKey").textContent = key + " / LAST " + seconds + " S" + (frame.sigma ? (state.ukf ? " · EKF faint" : " · UKF faint") : "");
+  const faint = frame.sigma ? (state.ukf ? " · EKF faint" : " · UKF faint")
+    : gospa && frame.pair ? (state.ukf ? " · A faint" : " · B faint") : "";
+  el("plotKey").textContent = key + " / LAST " + seconds + " S" + faint;
 }
 export function initInspector() {
   button("ukf").onclick = () => choose(true);

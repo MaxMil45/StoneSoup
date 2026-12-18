@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decode } from "./frame.ts";
 import { csv, HistoryBuffer, review, type Frame } from "./history.ts";
-import { buffer, paired, ss01, ssp1, type Row } from "./testing.ts";
+import { buffer, join, paired, sceneBytes, ss01, ssp1, type Row } from "./testing.ts";
 
 const single = (seq: number, rows: Row[], truth?: number[][]) =>
   decode(buffer(ss01(seq, seq * 0.05, rows, truth)));
@@ -159,6 +159,16 @@ describe("csv", () => {
     const f = single(0, [{ id: 4, sd: [1, 0, 1, 1, 1, 1] }], zero);
     expect(f.tracks[0].nees).toBeNaN();
     expect(csv([f], 4).split("\r\n")[1].split(",").slice(-2)).toEqual(["", ""]);
+  });
+
+  it("appends the frame's scene metrics when any frame has them", () => {
+    const scened = decode(buffer(join(ss01(0, 0, [{ id: 4 }], zero), sceneBytes([12.5, 2.5, 1, 0, 3]))));
+    const plain = single(1, [{ id: 4 }], zero);
+    const [header, a, b] = csv([scened, plain], 4).split("\r\n");
+    expect(header.endsWith("nees_ukf,gospa_m,missed_truths,false_tracks,id_switches")).toBe(true);
+    expect(a.split(",").slice(-4)).toEqual(["12.5", "1", "0", "3"]);
+    expect(b.split(",").slice(-4)).toEqual(["", "", "", ""]);
+    expect(csv([plain], 4).split("\r\n")[0].endsWith("nees_ukf")).toBe(true);
   });
 
   it("leaves the score columns blank for a row with no score", () => {

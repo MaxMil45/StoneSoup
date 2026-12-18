@@ -54,6 +54,14 @@ export function ss01(seq: number, seconds: number, rows: Row[], truth?: number[]
   return join(new Uint8Array(h.buffer), ...rows.map(row), ...(truth ? [truthBytes(truth)] : []));
 }
 
+/** The SM01 scene trailer: GOSPA, localisation, missed, false, switches. */
+export function sceneBytes(values: number[], magic = "SM01") {
+  const b = new DataView(new ArrayBuffer(24));
+  new TextEncoder().encode(magic).forEach((c, i) => b.setUint8(i, c));
+  values.forEach((v, i) => b.setFloat32(4 + 4 * i, v, true));
+  return new Uint8Array(b.buffer);
+}
+
 /** An EKF frame, a UKF frame with filter type 2, then truth rows (the /compare message). */
 export function paired(seq: number, seconds: number, rows: Row[], truth: number[][]) {
   return join(

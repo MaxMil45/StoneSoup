@@ -198,6 +198,20 @@ try {
   await page.waitForFunction(() => document.querySelector("#count").textContent === "2");
   const pixel = await centre();
   assert.ok(painted(pixel), "overlap pixel is the clear colour: " + pixel);
+  // The same pair with truth and an SM01 scene trailer shows the counts and a GOSPA plot.
+  const truth = Buffer.alloc(48);
+  for (let i = 6; i < 12; i++) truth.writeFloatLE(NaN, i * 4);
+  const trailer = Buffer.alloc(24);
+  trailer.write("SM01");
+  [104.5, 4.5, 1, 1, 2].forEach((v, i) => trailer.writeFloatLE(v, 4 + i * 4));
+  const scened = Buffer.concat([pair, truth, trailer]);
+  scened.writeUInt32LE(scened.length - 4, 0);
+  await page.setInputFiles("#file", { ...overlap, name: "scene.ssr",
+    buffer: Buffer.concat([overlap.buffer.subarray(0, 10), scened]) });
+  await page.waitForFunction(() => document.querySelector("#scene").textContent.includes("GOSPA 104.5 m"));
+  assert.match(await page.textContent("#scene"), /1 MISSED.*1 FALSE.*2 ID SWITCHES/);
+  await page.click("#modes button:has-text('GOSPA')");
+  await page.waitForFunction(() => document.querySelector("#plotKey").textContent.startsWith("GOSPA (m)"));
   await page.click("#live");
   await page.waitForFunction(() => document.querySelector("#status").textContent.includes("LIVE"));
   await page.evaluate(() => {
