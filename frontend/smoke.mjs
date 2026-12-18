@@ -243,6 +243,26 @@ try {
   await page.selectOption("#pick", "2");
   await page.waitForFunction(() => document.querySelector("#state").textContent.includes("PARTICLE"));
   assert.doesNotMatch(await page.textContent("#state"), /EKF/);
+  // The TypeScript producer, run in the browser, writes the same golden frame and a recording the viewer opens.
+  const ts = (await import("typescript")).default;
+  const source = ts.transpileModule(readFileSync("producer/codec.ts", "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const goldenSpec = JSON.parse(readFileSync("../tests/fixtures/golden_frame.json", "utf8"));
+  const written = await page.evaluate(`(() => {
+    const exports = {};
+    ${source}
+    const spec = ${JSON.stringify(goldenSpec)};
+    const frame = exports.packFrame(spec.seq, spec.seconds, spec.rows);
+    const recording = exports.packRecording([frame], { scenario: "golden", seed: 0 });
+    return { frame: Array.from(frame), recording: Array.from(recording) };
+  })()`);
+  assert.equal(Buffer.from(written.frame).toString("hex"), goldenSpec.frame_hex);
+  assert.ok(Buffer.from(written.recording).equals(readFileSync("../tests/fixtures/golden.ssr")));
+  await page.setInputFiles("#file", { name: "ts-golden.ssr", mimeType: "application/octet-stream", buffer: Buffer.from(written.recording) });
+  await page.waitForFunction(() => document.querySelector("#count").textContent === "3");
+  await page.selectOption("#pick", "2");
+  await page.waitForFunction(() => document.querySelector("#state").textContent.includes("PARTICLE"));
   // With a lat/lon origin in the metadata the scene gets a graticule and an origin marker.
   const grounded = Buffer.from(JSON.stringify({ scenario: "ADS-B TEST", origin: { lat: 51.47, lon: -0.4543, name: "LHR" } }));
   const groundHeader = Buffer.from(header);
