@@ -1,6 +1,6 @@
 # Contributing
 
-This page takes a fresh checkout through setup, the standard checks and a first change. Every command below was run from a fresh clone before it was written down.
+This page takes a fresh checkout through setup, the standard checks and a first change. The commands were run from a fresh clone on Windows with Python 3.11 before they were written down.
 
 ## Setup
 
@@ -41,7 +41,7 @@ Run all four before you open a pull request. CI runs the same ones.
 | `frontend` | `npm test` | frame decoding, sessions, consistency maths, history and the bundled samples |
 | `frontend` | `npm run smoke` | builds, starts a producer and a static server, then drives Chrome through playback, the inspector, CSV export and rendering failures |
 
-`npm run smoke` needs port 8765 free (stop any running demo) and an installed Chrome. It writes `frontend/smoke.png`, which git ignores. On a machine with no GPU, set `CI=1` first so that it uses SwiftShader (`CI=1 npm run smoke`, or `$env:CI=1` in PowerShell).
+`npm run smoke` starts the producer with the first `python` on your PATH, so run it in the shell where the virtual environment is active (otherwise it stops with "Producer exited"). It needs port 8765 free (stop any running demo) and an installed Chrome. It writes `frontend/smoke.png`, which git ignores. On a machine with no GPU, set `CI=1` first so that it uses SwiftShader (`CI=1 npm run smoke`, or `$env:CI=1` in PowerShell).
 
 ## Branches and pull requests
 
@@ -61,7 +61,7 @@ This change touches the viewer only, and needs no new test.
 
 1. Create a branch: `git checkout -b rename-turn-sample`.
 2. In `frontend/index.html`, change the label of `<option value="turn.ssr">` from `Linear · unmodelled turn` to `Linear · turn at 15 s`.
-3. Run `npm run build` in `frontend`. It should end with `built in` and no TypeScript errors.
+3. Run `npm run build` in `frontend`. It should end with `built in` and no TypeScript errors, which also confirms that the edit is still valid HTML for the bundler.
 4. Run `npm run dev -- --host 127.0.0.1` in `frontend`, open the address it prints in Chrome or Edge, and check that **Samples** lists the new label and opens the recording.
 5. Run `pytest` from the root. It should pass without touching `tests/test_packets.py`, which confirms that the packet hashes are unchanged.
 6. Run the rest of the standard checks, commit with `git commit -am "Rename the turn sample"` and open a pull request against `main`.
