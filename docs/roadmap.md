@@ -4,7 +4,7 @@ Written 2026-12-18 against `main` at `bf1b0a0` (v0.1.0 is the only release, so e
 
 Do the tasks in order, one branch and one PR each, the same way PRs #1 to #15 were done.
 
-**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6, 7 and 8 are done (PRs #21, #22 and #23). Task 9 is done (PR #24) with the design recorded below. Task 10 is done (PRs #25, #26 and the recording-limits branch), so the roadmap is complete.
+**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6, 7 and 8 are done (PRs #21, #22 and #23). Task 9 is done (PR #24) with the design recorded below. Task 10 is done (PRs #25, #26 and #27), and PRs #21 to #27 are merged. Phases 4 to 6 (tasks 11 to 27) were added on 2026-12-18; task 11 is next.
 
 ## Rules for every task
 
@@ -130,11 +130,154 @@ Suggested design (confirm with the owner first):
 
 **Decision (owner asked for the recommended option, 2026-12-18):** a length-detected trailer after the truth rows: ASCII `SM01` and five float32 values (GOSPA, localisation, missed, false, switches), only on single SS01 frames that have truth. The header has no spare field and a new magic would break every frame, while a trailer is only present when truths are given. Old viewers can't ignore it (their size check is exact), so `monitor(scene_metrics=False)` turns it off. The demo producer and its pinned hashes are unchanged.
 
-### 10. Smaller items (pick up any time after Phase 1)
+### 10. (Done) Smaller items (pick up any time after Phase 1)
 
 - **ADS-B ground reference (done):** when metadata has a lat/lon `origin`, draw a lat/lon graticule and an airport marker so the scene has a sense of scale. Don't add map tiles, because of tile usage policies and the "nothing is uploaded" promise.
 - **Measurement DOF per track (done):** the bounds already come per row (`u16` DOF). Check whether `monitor()` really needs DOF fixed for the whole stream, and relax it if not, so ADS-B rows without altitude can use 2 DOF.
 - **Recording size limit (done):** test a 1,600-frame, 1,024-track recording against the 32 MiB cap and the 128 MiB review budget, and record what actually happens.
+
+---
+
+## Phase 4: release and reach
+
+Goal: anyone with a Stone Soup tracker can install the package and see their tracks, on any common browser, offline if needed, without Node.
+
+### 11. Ship the release that was never published (`release-0.2-ship`)
+
+`v0.2.0` was never tagged, so PyPI has no `stonesoup-webgpu` (checked 2026-12-18: 404) while the README says `pip install stonesoup-webgpu`.
+
+- Fold the `[Unreleased]` CHANGELOG entries into `[0.2.0]` (nothing was published under 0.2.0, so one release is simpler than 0.2.0 plus 0.3.0) and set the date when the tag is pushed.
+- Until it is on PyPI, make the README install line say the git URL works today and `pip install stonesoup-webgpu` once the release is out.
+- Add a CI job that builds the wheel and sdist on every PR and runs the same import smoke as `release.yml`, so a broken package is found before tagging.
+- **Owner:** create the trusted publisher on pypi.org (repo `MaxMil45/StoneSoup`, workflow `release.yml`, environment `pypi`) and the `pypi` environment on GitHub, then push `v0.2.0`. Don't push tags yourself.
+
+**Done when:** `pip install stonesoup-webgpu` in a fresh venv gives 0.2.0 and `from stonesoup_webgpu import monitor` works.
+
+### 12. Ship the viewer inside the wheel (`bundled-viewer`)
+
+Today `monitor()` users need the hosted viewer (internet) or Node to build `frontend`. Air-gapped and locked-down machines, common for tracking work, can use neither.
+
+- Build `frontend/dist` during the Python build and include it as package data. `monitor()` also serves it over HTTP on its port (same loopback-only binding and origin rules), and prints the local URL.
+- Add a `stonesoup-webgpu` console script: `stonesoup-webgpu view FILE.ssr` serves the bundled viewer and opens the recording; `stonesoup-webgpu demo [--scenario radar]` runs the demo producer.
+- The hosted viewer keeps working unchanged. Wheel size must be stated in the PR.
+
+**Done when:** in a fresh venv with no network after install, `stonesoup-webgpu view examples/turn.ssr` shows the scene, and `monitor()` prints a URL that works offline. Tested in CI from the built wheel.
+
+### 13. Browser support and a no-WebGPU fallback (`browser-reach`)
+
+The viewer is WebGPU only. Check which browsers actually work today (Chrome, Edge, Firefox, Safari on desktop; Chrome Android; Safari iOS) and record the result as a table in the README.
+
+- Replace any blank page with a clear message naming the browser feature that is missing and which browsers work.
+- Add a Canvas 2D fallback view: top-down 2-sigma ellipses, truth, labels, timeline, inspector and plots, with no 3-D volumes. It is used automatically when WebGPU is unavailable and can be forced with `?renderer=2d`. Share decoding, playback and inspector code; only the drawing differs.
+- Run the smoke test in the fallback mode too.
+
+**Done when:** a recording opens and plays in a browser without WebGPU, and the README table is filled in from real checks, with the dates checked.
+
+### 14. Touch, small screens and installable app (`mobile-pwa`)
+
+- Touch: one-finger orbit, two-finger pan, pinch zoom, tap to select. The inspector collapses into a drawer below 700 px wide.
+- Make the hosted viewer an installable PWA with a service worker that caches the app shell, so it opens offline after the first visit. Register a file handler for `.ssr` where supported.
+- Smoke at a 390 x 844 viewport with touch emulation.
+
+**Done when:** the radar sample can be opened, scrubbed and a track selected on a phone-sized viewport, and the viewer loads offline after one visit.
+
+### 15. Accessibility (`a11y`)
+
+- Every control reachable and usable by keyboard with visible focus. Keyboard shortcuts for play/pause, step, next/previous track, follow and fit view, listed in a help overlay (`?`).
+- A track table view (id, label, NIS, ANIS, NEES, alert state) that screen readers can read and that is sortable, mirroring the canvas.
+- Alerts are not colour-only: use shape or text too. Offer a colour-vision-safe palette and honour `prefers-reduced-motion` and `prefers-color-scheme`.
+- Add an axe-core check to the smoke test with zero serious or critical violations.
+
+**Done when:** a full review (open sample, play, select track, read its scores, save CSV) can be done with keyboard only, and the axe check passes in CI.
+
+### 16. Notebook widget (`notebook-widget`)
+
+`monitor(block=False)` in Jupyter needs a separate browser tab, and in Colab or remote JupyterHub the browser can't reach the kernel's loopback port.
+
+- Add an `anywidget`-based widget that renders the viewer inside the output cell and receives frames over the widget comm, not a WebSocket, so it works in JupyterLab, VS Code and Colab.
+- `handle.show()` on a `MonitorHandle` and `stonesoup_webgpu.show("file.ssr")` for recordings.
+- Keep `anywidget` an optional extra (`pip install stonesoup-webgpu[notebook]`).
+
+**Done when:** the example notebook runs top to bottom in JupyterLab and in Colab with the scene visible in the cell.
+
+---
+
+## Phase 5: technical quality
+
+### 17. A forward-compatible format (`format-extensions`)
+
+Tasks 7 and 9 showed the problem: old viewers reject any unexpected length or NaN, so every addition breaks them.
+
+- Write `docs/formats.md` as a proper specification with byte offsets, test vectors (hex) and a compatibility policy.
+- Define one extension mechanism for the future: after the fixed rows, zero or more blocks of `tag (4 ASCII bytes) + u32 length + payload`. Decoders skip unknown tags. Move SM01 onto it, keeping the current SM01 bytes decodable.
+- Bump `format_version` in `/metadata` and make the viewer show a clear "newer format, update the viewer" notice instead of dropping frames silently.
+- Add golden files: every recording format ever shipped (`turn.ssr`, `radar.ssr`, `compare.ssr`, plus small SM01 and no-score samples) must keep decoding in every future version, enforced by tests.
+
+**Done when:** a viewer built from this PR decodes a frame carrying an unknown block without error, and all golden files pass in both pytest and vitest.
+
+### 18. Static checks and test matrix (`quality-gates`)
+
+- Python: `ruff` (lint and format) and `mypy` or `pyright` on `stonesoup_webgpu`. TypeScript: confirm `strict` is on and add ESLint. All run in CI.
+- pytest on Python 3.11, 3.12 and 3.13, and on Linux, Windows and macOS. Test against the oldest supported and the latest Stone Soup release and pin the lower bound in `pyproject.toml`.
+- Coverage reports for both test suites, with the numbers in the PR. Don't set a threshold that forces pointless tests.
+- Property tests: `hypothesis` for the Python encoder (round trip through `unpack_frame`) and `fast-check` for `frame.ts` decoding of random and truncated buffers (must throw cleanly, never hang or allocate unbounded memory).
+
+**Done when:** CI runs all of the above and it passes.
+
+### 19. Visual and performance regression checks (`regressions`)
+
+- Compare smoke screenshots against committed baselines with a tolerance (for example pixelmatch), so rendering changes show up in PRs. Upload the diff image as an artifact.
+- Fail CI when the production bundle grows more than 10% without the PR saying why (record the size in a checked-in file).
+- Add a decode benchmark (frames per second for 1,024-track frames) run under Node in CI. GPU timings on SwiftShader are too noisy to gate on, so keep those local.
+
+**Done when:** a deliberate one-pixel-wide colour change in the shader makes the screenshot check fail.
+
+### 20. Security and remote access (`remote-access`)
+
+- Write `SECURITY.md` and a threat model note: what the loopback server accepts, the origin checks, and what a malicious recording can and can't do.
+- Add an opt-in remote mode: `monitor(..., host="0.0.0.0", token=...)` that requires a random token in the URL, and refuses to start on a non-loopback address without one. Document it for running a tracker on a server and viewing it from a laptop.
+- Add a Content-Security-Policy to the hosted viewer and the bundled server.
+
+**Done when:** tests show a non-loopback bind without a token is refused and a wrong token is rejected.
+
+### 21. Documentation site (`docs-site`)
+
+- Publish the docs with MkDocs Material on GitHub Pages under `/docs/`, next to the viewer: getting started, tutorials (first tracker, comparison, ADS-B, reading consistency plots), the format spec, API reference generated from docstrings, and FAQ/troubleshooting (WebGPU not available, port busy, Colab).
+- A short "What the colours and alerts mean" page aimed at people new to NIS/NEES.
+
+**Done when:** the site builds in CI and every page in `docs/` is reachable from its navigation.
+
+---
+
+## Phase 6: features
+
+### 22. Measurements, clutter and associations (`detections`)
+
+The viewer shows tracks and truth but not the detections the tracker saw.
+
+- Send the scan's detections (including clutter) in an extension block (task 17). Draw them as points, coloured by whether they were associated, with a line from each associated detection to its track. Toggle with **Detections**.
+- `monitor()` takes the detections from the tracker's detector when it can, or a `detections=` callable.
+
+### 23. Sensors (`sensors`)
+
+- Optional sensor metadata (position, field of view, range) drawn as markers and translucent coverage volumes. Radar demo and ADS-B receiver location as examples.
+
+### 24. Track lifecycle timeline (`lifecycle`)
+
+- A timeline strip under the scrubber showing each track's lifetime, coasting gaps, alerts and the ID switches from SM01. Clicking a mark seeks there and selects the track.
+
+### 25. Run report (`report`)
+
+- `stonesoup-webgpu report FILE.ssr` writes a self-contained HTML report: ANEES/ANIS over time, GOSPA and its parts, per-track summary table, alert list, and a screenshot. Useful for attaching to issues and papers.
+
+### 26. More than two trackers (`compare-n`)
+
+- Generalise SSP1 comparison to up to four trackers fed the same scans, with a legend and per-tracker toggles. Needs a new message type through the extension mechanism.
+
+### 27. Other producers (`producers`)
+
+- A tiny standalone producer library with no Stone Soup dependency (Python, and a JavaScript/TypeScript one for browser or Node), so other tracking frameworks can stream to the viewer. An example ROS 2 node that subscribes to a tracks topic is a good demonstration.
+
 
 ---
 
