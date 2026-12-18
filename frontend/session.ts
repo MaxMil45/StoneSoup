@@ -8,7 +8,10 @@ import {
   readBoundedResponse,
   SessionLoadGuard,
 } from "./recording.ts";
+import { filterSampleNames } from "./samples.ts";
 import { history, state } from "./state.ts";
+
+declare const __BUNDLED_SAMPLES__: string[] | undefined;
 
 const loader = new SessionLoadGuard();
 
@@ -134,6 +137,15 @@ export function initSession() {
       alert("Cannot open shared recording. " + e),
     );
   const samples = el("samples") as HTMLSelectElement;
+  const bundled = typeof __BUNDLED_SAMPLES__ !== "undefined" ? __BUNDLED_SAMPLES__ : undefined;
+  const { keep, showMenu } = filterSampleNames(
+    [...samples.options].map((o) => o.value),
+    bundled,
+  );
+  for (const option of [...samples.options]) {
+    if (option.value && !keep.has(option.value)) option.remove();
+  }
+  samples.hidden = !showMenu;
   samples.onchange = async () => {
     const name = samples.value;
     samples.value = "";

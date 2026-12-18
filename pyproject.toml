@@ -38,6 +38,10 @@ stonesoup-webgpu-demo = "stonesoup_webgpu.demo:cli"
 
 [tool.setuptools]
 packages = ["stonesoup_webgpu"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+stonesoup_webgpu = ["_viewer/*", "_viewer/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
