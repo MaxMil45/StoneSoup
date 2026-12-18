@@ -7,6 +7,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "visual": "node visual.mjs",
     "smoke": "npm run build && node smoke.mjs",
     "benchmark": "node benchmark.mjs"
   },
@@ -22,7 +23,9 @@
     "eslint": "^10.17.0",
     "fast-check": "^5.0.1",
     "globals": "^17.15.0",
-    "playwright-core": "^1.66.0",
+    "pixelmatch": "8.0.0",
+    "playwright-core": "1.66.0",
+    "pngjs": "7.0.0",
     "prettier": "^3.10.3",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.76.0",

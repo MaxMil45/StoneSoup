@@ -73,6 +73,8 @@ With a staged or installed viewer, open the printed loopback URL for the demo or
 
 For a remote producer with bundled assets on port 8765, run `ssh -N -L 127.0.0.1:9876:127.0.0.1:8765 user@server` on the laptop and open `http://127.0.0.1:9876/`. Leave SSH running. The viewer uses that same forwarded port for WebSocket frames and HTTP metadata. Keep both ends on loopback. The production CSP restricts scripts to the viewer origin and permits HTTP(S) recordings and WS(S) producers subject to browser origin and mixed-content rules.
 
+For the Canvas 2D regression test, run `npx playwright-core install --only-shell chromium`, `npm run build` and `npm run visual` in frontend. The comparison isolates the radar canvas at frame 383. Review the PNGs in `visual-results/` before regenerating the baseline with `npm run visual -- --update`.
+
 Published wheels and source distributions (`sdist`) bundle the built static viewer assets (`index.html`, JS and CSS, about 64 KiB compressed inside the wheel) under `stonesoup_webgpu._viewer` (`stonesoup_webgpu.viewer_dir()`), so rebuilding from an sdist needs no Node. To keep the wheel small, the 9.3 MiB of example `.ssr` recordings are omitted from the bundled wheel and its **Samples** menu is hidden accordingly; the hosted viewer at https://maxmil45.github.io/StoneSoup/ keeps all three samples. From a Git checkout or editable install (`pip install -e .`), run `python scripts/stage_viewer.py` (requires Node 24+) if you want to populate `stonesoup_webgpu/_viewer` locally.
 
 Pass an existing Stone Soup tracker (anything yielding `(time, tracks)`, such as `MultiTargetTracker`) to the monitor, then open the [hosted viewer](https://maxmil45.github.io/StoneSoup/) or a local one:

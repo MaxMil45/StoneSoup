@@ -87,12 +87,18 @@ export function createCanvas2DRenderer(): ViewerRenderer {
       ctx.strokeStyle = gridColor;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      for (let e = Math.ceil(minE / step) * step; e <= maxE; e += step) {
+      // niceStep spans at most eight intervals. Bound the count even when
+      // adding a grid step at a large world coordinate would round back to itself.
+      for (let i = 0; i < 12; i++) {
+        const e = (Math.ceil(minE / step) + i) * step;
+        if (e > maxE) break;
         const x = toX(e);
         ctx.moveTo(x, 0);
         ctx.lineTo(x, h);
       }
-      for (let n = Math.ceil(minN / step) * step; n <= maxN; n += step) {
+      for (let i = 0; i < 12; i++) {
+        const n = (Math.ceil(minN / step) + i) * step;
+        if (n > maxN) break;
         const y = toY(n);
         ctx.moveTo(0, y);
         ctx.lineTo(w, y);
