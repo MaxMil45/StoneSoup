@@ -26,6 +26,10 @@ try {
       "--enable-unsafe-webgpu",
       "--use-angle=swiftshader",
       "--enable-unsafe-swiftshader",
+      // The Linux runner has no GPU, and its GPU process otherwise destroys the device.
+      ...(process.env.CI
+        ? ["--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--disable-gpu-sandbox", "--no-sandbox"]
+        : []),
     ],
   });
   page = await browser.newPage({
