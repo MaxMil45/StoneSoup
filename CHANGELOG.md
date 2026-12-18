@@ -4,7 +4,14 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- **Loopback-only servers:** `frame_server` and `serve_frames` now raise `ValueError` when `host` is not loopback (127.0.0.0/8, `::1`, or `localhost` resolving only to loopback). Before, any address was accepted, so `host="0.0.0.0"` exposed the stream to the network without authentication. `monitor()` has no `host` argument and stays on 127.0.0.1. Callers who need a remote viewer should forward the port, for example `ssh -L 8765:127.0.0.1:8765 user@remote`.
+- **Host header check:** every request must carry exactly one `Host` header that is `localhost`, a 127.0.0.0/8 address or `[::1]` with an optional port from 1 to 65535, or it receives HTTP 403. The body says whether `Origin` or `Host` was refused. `localhost` is resolved once and the numeric addresses are bound, and a `%scope` suffix on a host is refused. This closes DNS rebinding, where a same-origin GET carries no `Origin`. Origin handling is unchanged, and clients without `Origin` still work.
+
+### Added
+
+- `SECURITY.md` with the reporting route and a threat model. `stonesoup_webgpu.stream.is_loopback_host(host)` is the bind check.
 
 ## [0.2.0] - date set when tagged
 
