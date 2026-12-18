@@ -1,0 +1,1487 @@
+{
+  "about": "Shared by tests/test_numeric_contract.py and frontend/numeric.test.ts. A covariance is valid when its float32 values are finite and an unpivoted float64 Cholesky factorisation has every pre-sqrt pivot d_k > pivotRatio * max_i A_ii (the largest diagonal entry of the whole matrix). The viewer draws a state when its values are finite float32 and its position block is valid. NEES also needs the whole 6x6 matrix valid. Reference values come from numpy and scipy in float64.",
+  "pivotRatio": 1e-12,
+  "tolerance": {
+    "factor": 1e-09,
+    "nis": 1e-06,
+    "chiSquare": 1e-08
+  },
+  "positionCovariances": [
+    {
+      "name": "diagonal",
+      "upper": [
+        4,
+        0,
+        0,
+        9,
+        0,
+        16
+      ],
+      "valid": true,
+      "factor": [
+        2.0,
+        0.0,
+        0.0,
+        3.0,
+        0.0,
+        4.0
+      ]
+    },
+    {
+      "name": "correlated",
+      "upper": [
+        4,
+        2,
+        1,
+        5,
+        1.5,
+        6
+      ],
+      "valid": true,
+      "factor": [
+        2.0,
+        1.0,
+        0.5,
+        2.0,
+        0.5,
+        2.345207879911715
+      ]
+    },
+    {
+      "name": "east north block that float32 pivots round to zero",
+      "upper": [
+        0.11,
+        0.3,
+        0,
+        0.81818193,
+        0,
+        1
+      ],
+      "valid": true,
+      "factor": [
+        0.33166247813696614,
+        0.9045340721269001,
+        0.0,
+        0.00021055648068158336,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "same block with the second pivot negative",
+      "upper": [
+        0.11,
+        0.3,
+        0,
+        0.8181,
+        0,
+        1
+      ],
+      "valid": false,
+      "factor": null
+    },
+    {
+      "name": "indefinite",
+      "upper": [
+        4,
+        0,
+        0,
+        -4,
+        0,
+        1
+      ],
+      "valid": false,
+      "factor": null
+    },
+    {
+      "name": "zero first pivot",
+      "upper": [
+        0,
+        0,
+        0,
+        1,
+        0,
+        1
+      ],
+      "valid": false,
+      "factor": null
+    },
+    {
+      "name": "correlation above one",
+      "upper": [
+        1,
+        2,
+        0,
+        1,
+        0,
+        1
+      ],
+      "valid": false,
+      "factor": null
+    },
+    {
+      "name": "singular",
+      "upper": [
+        1,
+        1,
+        0,
+        1,
+        0,
+        1
+      ],
+      "valid": false,
+      "factor": null
+    },
+    {
+      "name": "rank one with spurious positive second pivot",
+      "upper": [
+        2,
+        2,
+        0,
+        2,
+        0,
+        1
+      ],
+      "valid": false,
+      "factor": null
+    },
+    {
+      "name": "rank one with spurious positive third pivot",
+      "upper": [
+        1,
+        0,
+        0,
+        2,
+        2,
+        2
+      ],
+      "valid": false,
+      "factor": null
+    },
+    {
+      "name": "near singular but valid",
+      "upper": [
+        1,
+        0.999999,
+        0,
+        1,
+        0,
+        1
+      ],
+      "valid": true,
+      "factor": [
+        1.0,
+        0.9999989867210388,
+        0.0,
+        0.0014235718793334702,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "off diagonal that float32 rounds to the variance",
+      "upper": [
+        1,
+        0.99999999,
+        0,
+        1,
+        0,
+        1
+      ],
+      "valid": false,
+      "factor": null
+    },
+    {
+      "name": "largest finite float32 variance",
+      "upper": [
+        3e+38,
+        0,
+        0,
+        3e+38,
+        0,
+        3e+38
+      ],
+      "valid": true,
+      "factor": [
+        1.7320508091559426e+19,
+        0.0,
+        0.0,
+        1.7320508091559426e+19,
+        0.0,
+        1.7320508091559426e+19
+      ]
+    },
+    {
+      "name": "disparate scales beyond pivot ratio",
+      "upper": [
+        3e+38,
+        0,
+        0,
+        1,
+        0,
+        1
+      ],
+      "valid": false,
+      "factor": null
+    },
+    {
+      "name": "variance beyond float32",
+      "upper": [
+        1e+39,
+        0,
+        0,
+        1,
+        0,
+        1
+      ],
+      "valid": false,
+      "factor": null
+    },
+    {
+      "name": "variance that underflows float32",
+      "upper": [
+        1e-50,
+        0,
+        0,
+        1,
+        0,
+        1
+      ],
+      "valid": false,
+      "factor": null
+    },
+    {
+      "name": "tiny but representable variances",
+      "upper": [
+        1e-30,
+        0,
+        0,
+        1e-30,
+        0,
+        1e-30
+      ],
+      "valid": true,
+      "factor": [
+        1.0000000015855385e-15,
+        0.0,
+        0.0,
+        1.0000000015855385e-15,
+        0.0,
+        1.0000000015855385e-15
+      ]
+    }
+  ],
+  "innovations": [
+    {
+      "name": "indefinite covariance diag(4, -4)",
+      "residual": [
+        2,
+        0
+      ],
+      "covariance": [
+        [
+          4,
+          0
+        ],
+        [
+          0,
+          -4
+        ]
+      ],
+      "valid": false,
+      "nis": null
+    },
+    {
+      "name": "diagonal covariance",
+      "residual": [
+        2,
+        0
+      ],
+      "covariance": [
+        [
+          4,
+          0
+        ],
+        [
+          0,
+          4
+        ]
+      ],
+      "valid": true,
+      "nis": 1.0
+    },
+    {
+      "name": "correlated 3 by 3",
+      "residual": [
+        1,
+        -2,
+        0.5
+      ],
+      "covariance": [
+        [
+          4,
+          1,
+          0.5
+        ],
+        [
+          1,
+          3,
+          0.2
+        ],
+        [
+          0.5,
+          0.2,
+          2
+        ]
+      ],
+      "valid": true,
+      "nis": 2.1892907468294975
+    },
+    {
+      "name": "singular",
+      "residual": [
+        1,
+        1
+      ],
+      "covariance": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "valid": false,
+      "nis": null
+    },
+    {
+      "name": "singular after float64 rounding",
+      "residual": [
+        1,
+        1
+      ],
+      "covariance": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          1.0
+        ]
+      ],
+      "valid": false,
+      "nis": null
+    },
+    {
+      "name": "negative variance with positive determinant",
+      "residual": [
+        1,
+        1
+      ],
+      "covariance": [
+        [
+          -1,
+          0
+        ],
+        [
+          0,
+          -1
+        ]
+      ],
+      "valid": false,
+      "nis": null
+    },
+    {
+      "name": "east north block",
+      "residual": [
+        0.1,
+        0.2
+      ],
+      "covariance": [
+        [
+          0.11,
+          0.3
+        ],
+        [
+          0.3,
+          0.81818193
+        ]
+      ],
+      "valid": true,
+      "nis": 47302.3821579322
+    },
+    {
+      "name": "condition about 1e8",
+      "residual": [
+        0.0001,
+        1
+      ],
+      "covariance": [
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1e-08
+        ]
+      ],
+      "valid": true,
+      "nis": 100000000.00000001
+    },
+    {
+      "name": "large scale",
+      "residual": [
+        3000000000.0,
+        0
+      ],
+      "covariance": [
+        [
+          1e+19,
+          0
+        ],
+        [
+          0,
+          1e+19
+        ]
+      ],
+      "valid": true,
+      "nis": 0.8999999999999999
+    },
+    {
+      "name": "scale 1e30 (well-conditioned)",
+      "residual": [
+        1000000000000000.0,
+        1000000000000000.0
+      ],
+      "covariance": [
+        [
+          1e+30,
+          0
+        ],
+        [
+          0,
+          1e+30
+        ]
+      ],
+      "valid": true,
+      "nis": 2.0
+    },
+    {
+      "name": "disparate scales, condition 1e30",
+      "residual": [
+        1000000000000000.0,
+        1
+      ],
+      "covariance": [
+        [
+          1e+30,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "valid": false,
+      "nis": null
+    },
+    {
+      "name": "rounding leaves a spurious positive pivot",
+      "residual": [
+        1.4142135623730951,
+        1.4142135623730951
+      ],
+      "covariance": [
+        [
+          2,
+          2
+        ],
+        [
+          2,
+          1.9999999999999998
+        ]
+      ],
+      "valid": false,
+      "nis": null
+    },
+    {
+      "name": "rank one",
+      "residual": [
+        1.4142135623730951,
+        1.4142135623730951
+      ],
+      "covariance": [
+        [
+          2,
+          2
+        ],
+        [
+          2,
+          2
+        ]
+      ],
+      "valid": false,
+      "nis": null
+    },
+    {
+      "name": "correlation within 1e-15 of one",
+      "residual": [
+        1,
+        -1
+      ],
+      "covariance": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          1.000000000000001
+        ]
+      ],
+      "valid": false,
+      "nis": null
+    },
+    {
+      "name": "correlation within 1e-8 of one",
+      "residual": [
+        1,
+        -1
+      ],
+      "covariance": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          1.00000001
+        ]
+      ],
+      "valid": true,
+      "nis": 400000003.4309884
+    },
+    {
+      "name": "R1 indefinite 3x3 with large leading block",
+      "residual": [
+        1,
+        0,
+        1
+      ],
+      "covariance": [
+        [
+          1000001,
+          1000000,
+          1
+        ],
+        [
+          1000000,
+          1000000,
+          0
+        ],
+        [
+          1,
+          0,
+          0.9999999999
+        ]
+      ],
+      "valid": false,
+      "nis": null
+    },
+    {
+      "name": "R1 singular 3x3 with large leading block",
+      "residual": [
+        1,
+        0,
+        1
+      ],
+      "covariance": [
+        [
+          1000001,
+          1000000,
+          1
+        ],
+        [
+          1000000,
+          1000000,
+          0
+        ],
+        [
+          1,
+          0,
+          1
+        ]
+      ],
+      "valid": false,
+      "nis": null
+    },
+    {
+      "name": "R1 rescaled indefinite 3x3 (det about -100)",
+      "residual": [
+        1,
+        0,
+        1000
+      ],
+      "covariance": [
+        [
+          1000001,
+          1000000,
+          1000
+        ],
+        [
+          1000000,
+          1000000,
+          0
+        ],
+        [
+          1000,
+          0,
+          999999.9999
+        ]
+      ],
+      "valid": false,
+      "nis": null
+    },
+    {
+      "name": "R1 rescaled singular 3x3",
+      "residual": [
+        1,
+        0,
+        1000
+      ],
+      "covariance": [
+        [
+          1000001,
+          1000000,
+          1000
+        ],
+        [
+          1000000,
+          1000000,
+          0
+        ],
+        [
+          1000,
+          0,
+          1000000
+        ]
+      ],
+      "valid": false,
+      "nis": null
+    }
+  ],
+  "states": [
+    {
+      "name": "identity",
+      "mean": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "covariance": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "viewable": true,
+      "nees": true
+    },
+    {
+      "name": "zero velocity variance: drawn, NEES unavailable",
+      "mean": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "covariance": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "viewable": true,
+      "nees": false
+    },
+    {
+      "name": "negative velocity variance: drawn, NEES unavailable",
+      "mean": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "covariance": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          -1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "viewable": true,
+      "nees": false
+    },
+    {
+      "name": "indefinite velocity block: drawn, NEES unavailable",
+      "mean": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "covariance": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          2.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          2.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "viewable": true,
+      "nees": false
+    },
+    {
+      "name": "zero east variance: rejected",
+      "mean": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "covariance": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "viewable": false,
+      "nees": false
+    },
+    {
+      "name": "negative north variance: rejected",
+      "mean": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "covariance": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          -1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "viewable": false,
+      "nees": false
+    },
+    {
+      "name": "covariance beyond float32: rejected",
+      "mean": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "covariance": [
+        [
+          1e+39,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "viewable": false,
+      "nees": false
+    },
+    {
+      "name": "mean beyond float32 (2**130): rejected",
+      "mean": [
+        1.361129467683754e+39,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "covariance": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "viewable": false,
+      "nees": false
+    },
+    {
+      "name": "east north block: drawn, NEES available",
+      "mean": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "covariance": [
+        [
+          0.11,
+          0.0,
+          0.3,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.3,
+          0.0,
+          0.81818193,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "viewable": true,
+      "nees": true
+    },
+    {
+      "name": "ENU mean at 1e6 m: drawn, NEES available",
+      "mean": [
+        1000000,
+        100,
+        -1000000,
+        -100,
+        10000,
+        0
+      ],
+      "covariance": [
+        [
+          100.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          4.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          100.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          4.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          25.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "viewable": true,
+      "nees": true
+    },
+    {
+      "name": "k=4013 singular full covariance: drawn, NEES unavailable",
+      "mean": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "covariance": [
+        [
+          4014.0,
+          4013.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          4013.0,
+          4013.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          1.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "viewable": true,
+      "nees": false
+    },
+    {
+      "name": "rescaled R1 singular block padded to 6x6: drawn, NEES unavailable",
+      "mean": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "covariance": [
+        [
+          1000001.0,
+          1000000.0,
+          1000.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          1000000.0,
+          1000000.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          1000.0,
+          0.0,
+          1000000.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "viewable": true,
+      "nees": false
+    }
+  ],
+  "chiSquare": [
+    {
+      "p": 0.95,
+      "dof": 1,
+      "value": 3.841458820694124
+    },
+    {
+      "p": 0.95,
+      "dof": 3,
+      "value": 7.814727903251179
+    },
+    {
+      "p": 0.95,
+      "dof": 6144,
+      "value": 6327.46401218988
+    },
+    {
+      "p": 0.025,
+      "dof": 6144,
+      "value": 5928.63600533154
+    },
+    {
+      "p": 0.975,
+      "dof": 6144,
+      "value": 6363.152517747766
+    },
+    {
+      "p": 0.95,
+      "dof": 6145,
+      "value": 6328.478850551191
+    },
+    {
+      "p": 0.95,
+      "dof": 30000,
+      "value": 30404.039029462292
+    },
+    {
+      "p": 0.95,
+      "dof": 65535,
+      "value": 66131.63093854344
+    },
+    {
+      "p": 0.975,
+      "dof": 65535,
+      "value": 66246.46974615249
+    },
+    {
+      "p": 0.025,
+      "dof": 65535,
+      "value": 64827.31885729528
+    }
+  ]
+}

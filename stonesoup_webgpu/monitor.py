@@ -7,9 +7,10 @@ import struct
 from html import escape
 from threading import Event, Thread
 from urllib.parse import quote
-from math import isfinite
+from math import isfinite, sqrt
 
 import numpy as np
+from scipy.linalg import solve_triangular
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial.distance import cdist
 from stonesoup.reader.base import GroundTruthReader
@@ -19,6 +20,12 @@ from stonesoup.types.update import GaussianStateUpdate, ParticleStateUpdate
 from .stream import HEADER, SharedFeed, StoneSoupWebGPUStream, frame_server, radar_residual
 
 
+FLOAT32_MAX = float(np.finfo(np.float32).max)
+# Aggregate GOSPA is at most cutoff x (tracks + truths) / 2 for order 1, so this leaves room for 3e7 of them.
+MAX_GOSPA_CUTOFF = 1e30
+# Stone Soup users normally use p = 1 or 2; capping at 10 keeps single-solve (min(d, c) / c)**p
+# from underflowing until d < c * 1e-30 while staying fast at 1,024 x 1,024.
+MAX_GOSPA_ORDER = 10.0
 SCENE = struct.Struct("<4s5f")  # SM01 trailer: GOSPA, localisation, missed, false, switches
 
 
@@ -82,21 +89,37 @@ def _gospa(estimates, truths, cutoff, order):
     """GOSPA with alpha = 2 between position arrays, split into its parts.
 
     Returns (distance, localisation, missed, false). distance**order equals
-    localisation**order + cutoff**order / 2 * (missed + false).
+    localisation**order + cutoff**order / 2 * (missed + false). Assignment costs are
+    (min(d, cutoff) / cutoff) ** order in float64 and solved once with linear_sum_assignment.
+    With order in [1, 10], a cost only underflows to 0 when d < cutoff * 1e-30, so any
+    mis-ordering among such pairs changes localisation by under cutoff * 1e-30 and cannot
+    change missed or false counts (all such pairs lie inside the cut-off). Among assignments
+    with the same total distance, which one is chosen is arbitrary; for ordinary orders that
+    can change the localisation and the missed and false counts (for example matching two
+    pairs at 5 and 5.5 m ties matching one at 0.5 m and leaving the other unmatched at a
+    10 m cut-off).
     """
+    if not isfinite(order) or not 1 <= order <= MAX_GOSPA_ORDER:
+        raise ValueError(f"gospa_order must be finite and between 1 and {MAX_GOSPA_ORDER:g}")
     m, n = len(estimates), len(truths)
-    matched = 0
-    local = 0.0
+    pairs = np.zeros(0)
     if m and n:
         distances = cdist(estimates, truths)
-        rows, cols = linear_sum_assignment(np.minimum(distances, cutoff) ** order)
+        cost = (np.minimum(distances, cutoff) / cutoff) ** order
+        rows, cols = linear_sum_assignment(cost)
         pairs = distances[rows, cols]
         pairs = pairs[pairs < cutoff]
-        matched = pairs.size
-        local = float(np.sum(pairs ** order))
+    matched = pairs.size
     missed, false = n - matched, m - matched
-    total = local + cutoff ** order / 2 * (missed + false)
-    return total ** (1 / order), local ** (1 / order), missed, false
+    # The largest pair scales the sum, so that terms that underflow are the negligible ones.
+    largest = float(pairs.max()) if matched else 0.0
+    local = largest * float(np.sum((pairs / largest) ** order)) ** (1 / order) if largest else 0.0
+    if missed + false:
+        total = float(np.sum((pairs / cutoff) ** order)) + (missed + false) / 2
+        distance = cutoff * total ** (1 / order)
+    else:
+        distance = local
+    return distance, local, missed, false
 
 
 def _moments(state):
@@ -107,23 +130,168 @@ def _moments(state):
     return state.state_vector, state.covar
 
 
+# Unpivoted float64 Cholesky rejects a matrix unless every pre-sqrt pivot d_k satisfies
+# d_k > PIVOT_RATIO * max_i A_ii (the largest diagonal entry of the whole matrix, not of the
+# current row). In float64 (eps = 2^-52 ~= 2.22e-16), backward error is O(n * eps * max_i A_ii)
+# and forward pivot error reaches O(n * eps * cond * max_i A_ii). For n <= 6 and well-conditioned
+# inputs (cond <= 1e3), n * eps * cond <= 1.3e-12; rejecting d_k <= 1e-12 * max_i A_ii catches
+# singular and indefinite matrices whose rounding leaves spurious positive pivots (such as R1's
+# 1e6-scaled 3x3 cases at ~1e-16 * max_i A_ii and k=4013 at ~6e-17 * max_i A_ii) while accepting
+# valid covariances up to cond ~ 1e8 (where n * eps * cond ~= 1e-7, matching the 1e-6 NIS
+# tolerance) and well-conditioned matrices at any scale from 1e-30 to 1e30. Must match
+# `pivotRatio` in frontend/consistency.ts, and the shared fixture checks that it does.
+PIVOT_RATIO = 1e-12
+
+
+def _shifted_positive_definite(rows, n, max_diag):
+    """True when A / max_i A_ii - PIVOT_RATIO * I has a Cholesky factor with positive pivots.
+
+    The pivot test alone can pass a singular or indefinite matrix whose rounding leaves one
+    spurious final pivot just above the limit (for example [[1000001, 1e6, 1e3], [1e6, 1e6, 0],
+    [1e3, 0, 1e6]]). Shifting the normalised matrix down by the limit before factoring makes such
+    a matrix fail. Must match `shiftedPositiveDefinite` in frontend/consistency.ts.
+    """
+    work = [[rows[i][j] / max_diag - (PIVOT_RATIO if i == j else 0.0) for j in range(n)] for i in range(n)]
+    lower = [[0.0] * n for _ in range(n)]
+    for j in range(n):
+        for i in range(j, n):
+            x = work[j][i]
+            for k in range(j):
+                x -= lower[i][k] * lower[j][k]
+            if i == j:
+                if not x > 0.0:
+                    return False
+                lower[j][j] = sqrt(x)
+            else:
+                lower[i][j] = x / lower[j][j]
+    return True
+
+
+def _cholesky(covar):
+    """Unpivoted float64 lower Cholesky factor of a symmetric matrix, or None.
+
+    Rejects any matrix with non-finite entries or any pre-sqrt pivot d_k <= PIVOT_RATIO * max_i A_ii.
+    Uses the same scalar column-by-column loop as `cholesky` in frontend/consistency.ts so Python
+    and TypeScript agree bit-for-bit on validity and factors.
+    """
+    arr = np.asarray(covar, dtype=float)
+    if arr.ndim != 2 or arr.shape[0] != arr.shape[1] or arr.shape[0] == 0:
+        return None
+    if not np.isfinite(arr).all():
+        return None
+    n = arr.shape[0]
+    rows = arr.tolist()
+    max_diag = max(rows[i][i] for i in range(n))
+    if not (max_diag > 0.0 and isfinite(max_diag)):
+        return None
+    if not _shifted_positive_definite(rows, n, max_diag):
+        return None
+    limit = PIVOT_RATIO * max_diag
+    lower = [[0.0] * n for _ in range(n)]
+    for j in range(n):
+        col_j = rows[j]
+        for i in range(j, n):
+            x = col_j[i]  # Upper triangle in row order, matching SS01 wire packing.
+            row_i = lower[i]
+            row_j = lower[j]
+            for k in range(j):
+                x -= row_i[k] * row_j[k]
+            if i == j:
+                if not (x > limit and isfinite(x)):
+                    return None
+                row_j[j] = sqrt(x)
+            else:
+                v = x / row_j[j]
+                if not isfinite(v):
+                    return None
+                row_i[j] = v
+    return np.array(lower, dtype=float)
+
+
+def _factor_position(upper):
+    """Cholesky factor [x, y, z, u, v, w] of the position block (xx, xy, xz, yy, yz, zz), or None.
+
+    Rounds to float32 first (matching the wire bytes) and delegates to `_cholesky`, using the same
+    binary64 loop and PIVOT_RATIO * max_i A_ii check as `factor` in frontend/frame.ts.
+    """
+    with np.errstate(over="ignore"):
+        a, b, c, d, e, f = (float(x) for x in np.asarray(upper, dtype=np.float32))
+    lower = _cholesky(((a, b, c), (b, d, e), (c, e, f)))
+    if lower is None:
+        return None
+    return (float(lower[0, 0]), float(lower[1, 0]), float(lower[2, 0]),
+            float(lower[1, 1]), float(lower[2, 1]), float(lower[2, 2]))
+
+
+def _padded(covar):
+    covar = np.asarray(covar, dtype=float)
+    if len(covar) == 4:  # The encoder pads a 2D state with a unit-variance vertical axis.
+        covar = np.pad(covar, ((0, 2), (0, 2)))
+        covar[4:, 4:] = np.eye(2)
+    return covar
+
+
+def _wire_matrix(covar):
+    """The symmetric matrix the viewer reads: the float32 upper triangle mirrored, or None if
+    a value is not finite as float32."""
+    with np.errstate(over="ignore"):
+        covar32 = _padded(covar).astype(np.float32)
+    if not np.isfinite(covar32).all():
+        return None
+    upper = np.triu(covar32.astype(float))
+    return upper + np.triu(upper, 1).T
+
+
+def _viewable(mean, covar):
+    """True if the viewer's decoder accepts the row: finite float32 values and a position
+    covariance it can factor. Other covariance entries only need to be finite, so a singular
+    velocity block is drawn."""
+    with np.errstate(over="ignore"):
+        finite = np.isfinite(np.asarray(mean, dtype=float).astype(np.float32)).all()
+    full = _wire_matrix(covar)
+    return bool(finite and full is not None
+                and _factor_position(full[[0, 0, 0, 2, 2, 4], [0, 2, 4, 2, 4, 4]]) is not None)
+
+
+def _nees_available(covar):
+    """True if the whole 6x6 matrix passes the viewer's NEES factorisation (`nees` in consistency.ts)."""
+    full = _wire_matrix(covar)
+    return full is not None and _cholesky(full) is not None
+
+
+def _innovation_score(delta, covar):
+    """delta' S^-1 delta from a float64 Cholesky factor of S, or None.
+
+    None means delta or S is not finite, S is not symmetric to 1e-6 of its largest variance, or
+    a pivot fails the PIVOT_RATIO test (S is singular to working precision). The result is
+    accurate to roughly the condition number of S times 1e-16.
+    """
+    covar = np.asarray(covar, dtype=float)
+    if (covar.shape != (delta.size, delta.size) or not np.isfinite(delta).all() or not np.isfinite(covar).all()
+            or np.abs(covar - covar.T).max(initial=0) > 1e-6 * np.abs(covar).max(initial=0)):
+        return None
+    factor = _cholesky(0.5 * covar + 0.5 * covar.T)
+    if factor is None:
+        return None
+    solved = solve_triangular(factor, delta, lower=True)
+    return float(solved @ solved)
+
+
 def _drawable(covar):
-    """A symmetric positive definite float32 version of a particle covariance, or None.
+    """A symmetric covariance the viewer accepts and can score with NEES, or None.
 
     Resampled particle clouds can be degenerate in some dimension. The viewer rejects a frame
-    with a covariance it cannot factor, so add the smallest diagonal jitter that makes it work.
+    with a covariance it cannot factor, and NEES needs the whole matrix, so add the smallest
+    diagonal jitter that makes both work.
     """
     covar = (covar + covar.T) / 2
     if not np.isfinite(covar).all():
         return None
-    scale = max(float(np.max(np.diag(covar))), 1e-12)
+    scale = max(float(np.max(np.diag(_padded(covar)))), 1e-12)
     for epsilon in (0, 1e-9, 1e-6, 1e-3):
         trial = covar + epsilon * scale * np.eye(len(covar))
-        try:
-            np.linalg.cholesky(trial.astype(np.float32))
-        except np.linalg.LinAlgError:
-            continue
-        return trial
+        if _viewable(np.zeros(len(covar)), trial) and _nees_available(trial):
+            return trial
     return None
 
 
@@ -191,13 +359,13 @@ class _Encoder:
                     self.stream = stream = StoneSoupWebGPUStream(dof=dof)
                     stream.seq = tick
                 if delta is not None:
-                    try:
-                        score = float(delta @ np.linalg.solve(covar, delta))
-                    except np.linalg.LinAlgError:
-                        if not particle:
-                            raise
-                        score = float("nan")  # Sample covariances can be singular
-                    if not isfinite(score) or not 0 <= score <= np.finfo(np.float32).max:
+                    score = _innovation_score(delta, covar)
+                    if score is None and not particle:
+                        if np.isfinite(delta).all() and np.isfinite(covar).all():
+                            raise np.linalg.LinAlgError(
+                                f"Innovation covariance of track {track.id} is not positive definite")
+                        raise ValueError(f"Invalid NIS for track {track.id}")
+                    if score is not None and not 0 <= score <= np.finfo(np.float32).max:
                         if not particle:
                             raise ValueError(f"Invalid NIS for track {track.id}")
                         score = None
@@ -211,7 +379,9 @@ class _Encoder:
             if particle:
                 mean, covar = _moments(state)
                 covar = _drawable(covar)
-                if covar is None or not np.isfinite(mean).all():
+                with np.errstate(over="ignore"):
+                    mean_ok = np.isfinite(np.asarray(mean, dtype=float).astype(np.float32)).all()
+                if covar is None or not mean_ok:
                     coasting.discard(key)
                     unscored.discard(key)
                     scores.pop(key, None)
@@ -224,6 +394,8 @@ class _Encoder:
                 state = GaussianState(np.pad(state.state_vector, ((0, 2), (0, 0))), covar)
             elif state.ndim != 6:
                 raise ValueError("Expected [x, vx, y, vy] or [x, vx, y, vy, z, vz]")
+            if not particle and not _viewable(state.state_vector, state.covar):
+                raise ValueError(f"Track {track.id} has a state or covariance the viewer cannot draw")
             states[key] = state
             self.noscore |= unscored
             value = self.label(track)
@@ -264,6 +436,8 @@ class _Encoder:
         estimates = [np.asarray(s.state_vector, dtype=float).ravel()[::2] for s in states.values()]
         truths = [v[::2].astype(float) for v in vectors.values()]
         distance, local, missed, false = _gospa(estimates, truths, *self.gospa)
+        if not all(isfinite(x) and x <= FLOAT32_MAX for x in (distance, local)):
+            raise ValueError(f"GOSPA {distance:g} does not fit in a float32. Lower gospa_cutoff (now {self.gospa[0]:g}).")
         return SCENE.pack(b"SM01", distance, local, missed, false, switches)
 
 
@@ -473,7 +647,7 @@ def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allo
     association distance in metres for both trackers (default 200).
     Each tracker may encode up to 1,024 rows per scan.
     With truths and scene_metrics=True each scan also carries GOSPA (alpha 2,
-    cut-off gospa_cutoff metres, default truth_gate, and order gospa_order),
+    cut-off gospa_cutoff metres, default truth_gate, and order gospa_order in [1, 10]),
     missed truths, false tracks and ID switches in an SM01 trailer.
     """
     if not isfinite(truth_gate) or truth_gate <= 0:
@@ -483,8 +657,10 @@ def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allo
     cutoff = truth_gate if gospa_cutoff is None else gospa_cutoff
     if not isfinite(cutoff) or cutoff <= 0:
         raise ValueError("gospa_cutoff must be positive and finite")
-    if not isfinite(gospa_order) or gospa_order < 1:
-        raise ValueError("gospa_order must be finite and at least 1")
+    if scene_metrics and cutoff > MAX_GOSPA_CUTOFF:
+        raise ValueError(f"gospa_cutoff must be at most {MAX_GOSPA_CUTOFF:g} so the trailer fits in float32")
+    if not isfinite(gospa_order) or not 1 <= gospa_order <= MAX_GOSPA_ORDER:
+        raise ValueError(f"gospa_order must be finite and between 1 and {MAX_GOSPA_ORDER:g}")
     gospa = (float(cutoff), float(gospa_order)) if scene_metrics else None
     origin = _origin(origin)
     if compare is not None:

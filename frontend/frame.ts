@@ -1,16 +1,12 @@
-import { nees } from "./consistency.ts";
+import { cholesky, nees } from "./consistency.ts";
 
-// Validate float32 pivots once and retain L in column order for GPU upload.
-export function factor([a, b, c, d, e, f]: number[]) {
-  const round = Math.fround;
-  const x = round(Math.sqrt(a));
-  const y = round(b / x),
-    z = round(c / x);
-  const u = round(Math.sqrt(round(d - round(y * y))));
-  const v = round(round(e - round(y * z)) / u);
-  const w = round(round(f - round(z * z)) - round(v * v));
-  if (!(x > 0 && u > 0 && w > 0)) throw Error("Invalid SS01 state");
-  return [x, y, z, u, v, round(Math.sqrt(w))];
+const L3 = new Float64Array(9);
+// Factor the transmitted float32 values in binary64 using the shared `cholesky` routine and keep
+// L in column order for GPU upload. The producer (`_factor_position` in monitor.py) runs the same
+// loop, so both sides accept the same covariances. Only the upload to the GPU rounds to float32.
+export function factor(cov: ArrayLike<number>) {
+  if (cov.length !== 6 || !cholesky(cov, 3, L3)) throw Error("Invalid SS01 state");
+  return [L3[0], L3[3], L3[6], L3[4], L3[7], L3[8]];
 }
 
 function unpack(buf: ArrayBuffer, offset: number, size: number) {
