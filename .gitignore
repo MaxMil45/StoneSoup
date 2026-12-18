@@ -1,4 +1,5 @@
 backend/.venv/
+.venv/
 backend/.cache/
 __pycache__/
 node_modules/

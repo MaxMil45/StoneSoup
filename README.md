@@ -158,6 +158,7 @@ In the default linear demo and turn.ssr, select T-01. Its true velocity changes 
 - [Wire and recording formats](https://github.com/MaxMil45/StoneSoup/blob/main/docs/formats.md): SS01, SSP1, SSR1 and SSR2 layouts, local access and metadata.
 - [Writing a producer](https://github.com/MaxMil45/StoneSoup/blob/main/docs/producers.md): external producers and the Python producer API.
 - [Performance and results](https://github.com/MaxMil45/StoneSoup/blob/main/docs/performance.md): scaling to 1,024 tracks, the benchmark and the radar results table.
+- [Contributing](https://github.com/MaxMil45/StoneSoup/blob/main/CONTRIBUTING.md): setup, the standard checks, packet invariants and issue reporting.
 
 ## CI
 

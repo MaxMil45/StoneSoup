@@ -1,0 +1,60 @@
+name: Rendering issue
+description: The viewer draws something wrong, or doesn't draw
+labels: [bug, viewer]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        You can file this with only a bundled sample, which contains nothing private. Don't attach recordings made from real data, and leave out their labels and locations.
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      description: For example Chrome 140 or Edge 140.
+    validations:
+      required: true
+  - type: textarea
+    id: renderer
+    attributes:
+      label: GPU and renderer
+      description: Open `chrome://gpu` and paste the "Graphics Feature Status" WebGPU line and the GL_RENDERER or adapter description. Say if it is a software renderer such as SwiftShader.
+    validations:
+      required: true
+  - type: input
+    id: viewer
+    attributes:
+      label: Viewer
+      description: The hosted viewer, or the commit of your checkout.
+    validations:
+      required: true
+  - type: dropdown
+    id: sample
+    attributes:
+      label: Bundled sample
+      description: Pick the sample from the Samples menu that shows the problem.
+      options:
+        - Linear · unmodelled turn (turn.ssr)
+        - Radar · EKF vs UKF (radar.ssr)
+        - Two trackers · process noise (compare.ssr)
+        - None, I can't reproduce with a sample
+    validations:
+      required: true
+  - type: input
+    id: time
+    attributes:
+      label: Time and track
+      description: The time shown in the viewer, such as 19.15 s, and the track, such as T-01. Add a viewer query such as `?oit=0` if you used one.
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps
+      description: What you clicked after opening the sample.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual
+      description: What you expected, and what is drawn. A screenshot helps.
+    validations:
+      required: true
