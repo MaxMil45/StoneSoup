@@ -142,6 +142,7 @@
       <div class="help">
         Drag to orbit · Shift-drag to pan<br />Scroll to zoom · Click to inspect · Press ? for shortcuts
       </div>
+      <button id="report" disabled>Save HTML report</button>
       <button id="export" disabled>Export track CSV</button>
     </aside>
     <footer>
@@ -171,6 +172,8 @@
           min="0"
           max="0"
         />
+        <button id="lifetime" class="lane" aria-label="Track lifetime and alert peaks" title="Track lifetime. Dashed segments are coasts. Diamonds mark peaks."></button>
+        <button id="switches" class="lane" aria-label="Scene ID switches" title="Scene ID switches. No track attribution."></button>
       </div>
       <button id="next" aria-label="Next alert peak" title="Next alert peak">
         ›</button

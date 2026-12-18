@@ -286,6 +286,10 @@ try {
   assert.match(await page.textContent("#scene"), /1 MISSED.*1 FALSE.*2 ID SWITCHES/);
   await page.click("#modes button:has-text('GOSPA')");
   await page.waitForFunction(() => document.querySelector("#plotKey").textContent.startsWith("GOSPA (m)"));
+  const selection = await page.inputValue("#pick");
+  await page.click("#switches");
+  await page.locator("#switches").press("Home");
+  assert.equal(await page.inputValue("#pick"), selection);
   // Empty scene (0 tracks) axe check.
   const emptyFrame = Buffer.alloc(20);
   emptyFrame.writeUInt32LE(16, 0);
@@ -362,11 +366,37 @@ try {
     && document.querySelector("#nees").textContent.includes("NEES "));
   assert.equal(await page.textContent("#nees"), webgpuNees);
   assert.equal(await page.textContent("#metrics"), webgpuMetrics);
+  const downloadReport = page.waitForEvent("download");
+  await page.click("#report");
+  const html = readFileSync(await (await downloadReport).path(),"utf8");
+  const offline = await browser.newPage({offline:true});
+  await offline.setContent(html);
+  assert.ok((await offline.locator("body").innerText()).includes(webgpuNees.split(" ")[1]));
+  await offline.close();
   const dl2d = page.waitForEvent("download");
   await page.click("#export");
   const csv2d = readFileSync(await (await dl2d).path(), "utf8");
   assert.equal(csv2d, csvGpu);
   assert.ok(painted(await centre()), "Canvas 2D drew nothing for rotated ellipse");
+
+  // Exercise the same state dimensions in the inspector and the plot.
+  const headerX = Buffer.alloc(12);
+  headerX.write("SSX1");
+  headerX.writeUInt32LE(1, 4);
+  headerX.writeUInt32LE(rotHead.length - 4 + rotRow.length + rotTruth.length, 8);
+  const dims = Buffer.alloc(18);
+  dims.write("DIMS");
+  dims.writeUInt32LE(10, 4);
+  dims[8] = dims[9] = 4;
+  const extended = Buffer.concat([headerX, rotHead.subarray(4), rotRow, rotTruth, dims]);
+  const prefix = Buffer.alloc(8);
+  prefix.write("SSR1");
+  prefix.writeUInt32LE(extended.length, 4);
+  await page.setInputFiles("#file", {...rotatedFixture, buffer: Buffer.concat([prefix, extended])});
+  await page.waitForFunction(() => document.querySelector("#nees").textContent.includes("0.48-11.14"));
+  await page.click("#modes button:text-is('NEES')");
+  await page.waitForFunction(() => document.querySelector("#plot rect"));
+  assert.match(await page.textContent("#bounds"), /0.48-11.14/);
 
   await page.setInputFiles("#file", labelled);
   await page.waitForFunction(() => document.querySelector("#tags").textContent.includes("<b>TEST</b>"));
