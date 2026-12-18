@@ -48,7 +48,8 @@ fn erf(x:f32)->f32 {
 fn chordIntegral(r:f32,lo:f32,hi:f32,speed:f32)->f32 {
   return 1.25331414*exp(-0.5*r*r)*(erf(hi*0.70710678)-erf(lo*0.70710678))/speed;
 }
-@fragment fn gaussian(in:Out)->@location(0) vec4f {
+// Colour and alpha of one volume at this pixel, shared by the sorted and the order-independent path.
+fn shade(in:Out)->vec4f {
   let t=tracks[in.id];
   let L=lower(t);
   let o=whiten(L,cam.eye.xyz-t.center.xyz);
@@ -80,4 +81,30 @@ fn chordIntegral(r:f32,lo:f32,hi:f32,speed:f32)->f32 {
   let tint=select(vec3f(0.09,0.73,1.),vec3f(1.,0.49,0.07),warning);
   let bright=select(vec3f(0.68,1.,1.),vec3f(1.,0.94,0.62),warning);
   return vec4f(mix(tint,bright,max(shell,max(ring*0.8,density*density))),min(1.,density+ring*0.56+shell));
+}
+// Sorted path: blend each volume over the scene, back to front.
+@fragment fn gaussian(in:Out)->@location(0) vec4f { return shade(in); }
+
+// Weighted blended order-independent transparency (McGuire and Bavoil, 2013).
+// accum sums weight * premultiplied colour and weight * alpha. reveal multiplies (1 - alpha).
+struct Layers { @location(0) accum:vec4f, @location(1) reveal:f32 }
+@fragment fn gaussianOit(in:Out)->Layers {
+  let c=shade(in);
+  // cam.forward.w holds the distance to the focus, so nearer volumes weigh more at any zoom.
+  let depth=1./in.pos.w/max(cam.forward.w,1.);
+  let weight=clamp(1./(0.001+pow(depth,4.)),0.01,100.);
+  return Layers(vec4f(c.rgb*c.a,c.a)*weight,c.a);
+}
+
+@group(0) @binding(2) var accumLayer:texture_2d<f32>;
+@group(0) @binding(3) var revealLayer:texture_2d<f32>;
+@vertex fn fullscreen(@builtin(vertex_index) i:u32)->@builtin(position) vec4f {
+  let p=array<vec2f,3>(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3))[i];
+  return vec4f(p,0,1);
+}
+@fragment fn composite(@builtin(position) pos:vec4f)->@location(0) vec4f {
+  let px=vec2i(pos.xy);
+  let accum=textureLoad(accumLayer,px,0);
+  if(accum.a<1e-5){ discard; }
+  return vec4f(accum.rgb/accum.a,1.-textureLoad(revealLayer,px,0).r);
 }

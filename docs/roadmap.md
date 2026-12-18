@@ -4,7 +4,7 @@ Written 2026-12-18 against `main` at `bf1b0a0` (v0.1.0 is the only release, so e
 
 Do the tasks in order, one branch and one PR each, the same way PRs #1 to #15 were done.
 
-**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6 and 7 are done (PRs #21 and this one). Task 8 is next.
+**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6, 7 and 8 are done (PRs #21, #22 and this one). Task 9 needs owner approval first.
 
 ## Rules for every task
 
@@ -111,7 +111,7 @@ The monitor currently skips anything that isn't a `GaussianState`, so particle-f
 - NIS: if the update's hypothesis has a `measurement_prediction` with a covariance, use it as usual. Otherwise there's no NIS for that row. Add **flag bit 2 = "no score"**, with NIS, ANIS and bound written as NaN. The viewer shows "—" for those, draws no plot point and raises no alert. This is a backwards-compatible addition to SS01, since old viewers ignore unknown bits. Document it in the formats table.
 - Add a test with a hand-built `ParticleStateUpdate`, and an example `examples/particle_tracker.py` modelled on `stonesoup_tracker.py`.
 
-### 8. Order-independent transparency (`oit`)
+### 8. (Done) Order-independent transparency (`oit`)
 
 The README admits that "intersecting volumes can show blending artifacts" because instances are sorted by centre depth.
 
@@ -153,3 +153,4 @@ Don't start this until the owner has agreed the trailer format.
 - Task 7: particle updates are scored from the predicted measurement's weighted mean and sample covariance (`ParticleUpdater.predict_measurement` samples measurement noise, so R is included). A singular sample covariance gives a no-score row for particle tracks, while a Gaussian track with a bad innovation still raises, as before. A degenerate particle cloud is drawn with the smallest diagonal jitter (1e-9, 1e-6 or 1e-3 of the largest variance) that keeps it positive definite in float32, because the viewer rejects a whole frame with a covariance it cannot factor.
 - Task 7: flag bit 2 is not fully backwards compatible. Old viewers ignore the bit, but they throw on the NaN scores and drop the frame, so the formats page says to use matching versions. Only particle tracks without a usable measurement prediction produce such rows.
 - Task 7: ANIS alerts are frequent on the example's 300-particle tracks because the sample covariance is noisy. More particles help.
+- Task 8: the viewer no longer sorts instances when OIT is on (the default). `gaussian.wgsl` keeps `shade()` shared by the sorted `gaussian` and the `gaussianOit` entry points. The OIT weight uses `cam.forward.w` (the camera range, now uploaded in `uniforms[15]`) to normalise distance. The sorted path stays behind `?oit=0`. Benchmark (Intel gen-12lp, 1,024 instances): 6.1 ms sorted, 6.5 ms OIT median, about 7% slower, under the 20% threshold. Run-to-run noise on this machine is large (an earlier sorted run gave 4.0 ms at 1,024), so compare the two columns from one run. The smoke test checks the canvas centre pixel with two overlapping tracks in both modes.
