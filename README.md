@@ -230,7 +230,7 @@ From frontend run `npm run benchmark` with Chrome installed. The script requests
 
 ## CI
 
-On pushes and pull requests, GitHub Actions builds the viewer with Node 24 and runs `python backend/check.py` on Python 3.11. The check covers both default linear packet hashes, radar values after 100 ticks (to 5 cm, since trig and LAPACK round differently across platforms), radar determinism and layout, browser origins, metadata and the live shared clock. Chrome smoke remains a local check.
+On pushes and pull requests, GitHub Actions builds the viewer with Node 24 and runs `pytest` on Python 3.11 (`pip install -e ".[test]"`, then `pytest` from the repository root). The tests cover both default linear packet hashes, radar values after 100 ticks (to 5 cm, since trig and LAPACK round differently across platforms), radar determinism and layout, browser origins, metadata, the live shared clock, ADS-B and two-tracker streams, and the tracker monitor's encoding (padding, coasting, labels, truth association, row limit and handle errors). Chrome smoke remains a local check.
 
 Pushes to `main` deploy the viewer to [GitHub Pages](https://maxmil45.github.io/StoneSoup/). To release, set `version` in pyproject.toml, then push a matching tag such as `v0.1.0`. The release workflow refuses a tag that doesn't match the version, builds the wheel and sdist, checks that the wheel imports in a clean venv, and attaches both files to a GitHub release.
 
