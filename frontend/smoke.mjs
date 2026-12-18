@@ -17,7 +17,7 @@ const ready = Promise.race([
   }),
 ]);
 import { preview } from "vite";
-let browser, site;
+let browser, site, page;
 try {
   await ready;
   browser = await chromium.launch({
@@ -26,9 +26,15 @@ try {
       "--enable-unsafe-webgpu",
       "--use-angle=swiftshader",
       "--enable-unsafe-swiftshader",
+      // A CI runner has no GPU. Without SwiftShader's Vulkan backend Chrome
+      // destroys the WebGPU device before the viewer draws its first frame.
+      ...(process.env.CI
+        ? ["--enable-features=Vulkan", "--use-vulkan=swiftshader",
+           "--use-webgpu-adapter=swiftshader", "--disable-vulkan-surface"]
+        : []),
     ],
   });
-  const page = await browser.newPage({
+  page = await browser.newPage({
     viewport: { width: 1360, height: 860 },
   });
   page.on("console", (m) => console.log(m.text()));
@@ -36,10 +42,11 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   site = await preview({ preview: { host: "127.0.0.1", port: 4173 } });
   await page.goto(site.resolvedUrls.local[0]);
+  // The first run computes the 800-frame loop on demand, which is slow on a cold CI cache.
   await page.waitForFunction(
     () => document.querySelector("#count").textContent === "25",
     null,
-    { timeout: 6000 },
+    { timeout: 60000 },
   );
   const canvas = page.locator("canvas");
   await canvas.evaluate((c) => (c.style.display = "none"));
@@ -170,6 +177,15 @@ try {
   );
   assert.deepEqual(errors, []);
   assert.ok(await page.isVisible("#notice"));
+} catch (error) {
+  // Say what the viewer showed, since CI has no screen to look at.
+  for (const selector of ["#status", "#state", "#time", "#notice", "#count"])
+    console.log(selector, "=", await page?.textContent(selector, { timeout: 1000 }).catch(() => "?"));
+  console.log("adapter:", await page?.evaluate(async () => {
+    const adapter = await navigator.gpu?.requestAdapter();
+    return adapter ? JSON.stringify(adapter.info) : "none";
+  }).catch((e) => "? " + e));
+  throw error;
 } finally {
   server.kill();
   site?.httpServer.close();
