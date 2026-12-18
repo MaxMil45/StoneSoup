@@ -26,6 +26,12 @@ try {
       "--enable-unsafe-webgpu",
       "--use-angle=swiftshader",
       "--enable-unsafe-swiftshader",
+      // A CI runner has no GPU. Without SwiftShader's Vulkan backend Chrome
+      // destroys the WebGPU device before the viewer draws its first frame.
+      ...(process.env.CI
+        ? ["--enable-features=Vulkan", "--use-vulkan=swiftshader",
+           "--use-webgpu-adapter=swiftshader", "--disable-vulkan-surface"]
+        : []),
     ],
   });
   page = await browser.newPage({
@@ -175,7 +181,10 @@ try {
   // Say what the viewer showed, since CI has no screen to look at.
   for (const selector of ["#status", "#state", "#time", "#notice", "#count"])
     console.log(selector, "=", await page?.textContent(selector, { timeout: 1000 }).catch(() => "?"));
-  console.log("webgpu:", await page?.evaluate(() => "gpu" in navigator).catch(() => "?"));
+  console.log("adapter:", await page?.evaluate(async () => {
+    const adapter = await navigator.gpu?.requestAdapter();
+    return adapter ? JSON.stringify(adapter.info) : "none";
+  }).catch((e) => "? " + e));
   throw error;
 } finally {
   server.kill();
