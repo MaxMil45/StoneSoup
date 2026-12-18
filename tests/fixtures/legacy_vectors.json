@@ -1,0 +1,249 @@
+{
+  "vectors": {
+    "bareSs01": {
+      "hex": "5353303107000000010000000000c03f01000000010003000000803f0000004000004040000080400000a0400000c0400000803f00000000000000000000000000000000000000000000803f000000000000000000000000000000000000803f0000000000000000000000000000803f00000000000000000000803f000000000000803f00002040000020404012fa40",
+      "bytes": 144,
+      "seq": 7,
+      "time": 1.5,
+      "trackId": 1,
+      "flags": 0,
+      "dof": 3,
+      "mean": [
+        1.0,
+        2.0,
+        3.0,
+        4.0,
+        5.0,
+        6.0
+      ],
+      "nis": 2.5
+    },
+    "sm01Single": {
+      "hex": "535330310000000002000000000000000100000001000300000020410000803f0000a041000000400000f041000000000000804000000000000000000000000000000000000000000000803f00000000000000000000000000000000000010410000000000000000000000000000803f000000000000000000008041000000000000803f00000040000000404012fa4002000000010102000000c84200000000000000000000000000000000000000000000803f00000000000000000000000000000000000000000000803f000000000000000000000000000000000000803f0000000000000000000000000000803f00000000000000000000803f000000000000803f000010410000104115babf40000040410000803f0000a041000000400000f041000000000000c07f0000c07f0000c07f0000c07f0000c07f0000c07f534d30310000cc42000000400000803f0000803f00000000",
+      "bytes": 344,
+      "seq": 0,
+      "time": 0.0,
+      "trackCount": 2,
+      "matchedNees": 1.0,
+      "scene": {
+        "gospa": 102.0,
+        "localisation": 2.0,
+        "missed": 1,
+        "false": 1,
+        "switches": 0
+      }
+    },
+    "noScoreSingle": {
+      "hex": "535330310000000002000000000000000100000001040200000020410000803f0000a0410000004000000000000000000000803f00000000000000000000000000000000000000000000803f000000000000000000000000000000000000803f0000000000000000000000000000803f00000000000000000000803f000000000000803f0000c07f0000c07f0000c07f02000000010003000000f04100000000000020420000000000004842000000000000803f00000000000000000000000000000000000000000000803f000000000000000000000000000000000000803f0000000000000000000000000000803f00000000000000000000803f000000000000803f0000c03f0000c03f4012fa40",
+      "bytes": 272,
+      "seq": 0,
+      "time": 0.0,
+      "trackCount": 2,
+      "unscoredFlags": 4,
+      "unscoredDof": 2
+    },
+    "ssp1Pair": {
+      "hex": "53535031a80000005353303100000000010000000000000001000000010003000000803f00000000000000400000000000004040000000000000803f00000000000000000000000000000000000000000000803f000000000000000000000000000000000000803f0000000000000000000000000000803f00000000000000000000803f000000000000803f0000803f0000803f4012fa400000000000000000000000000000000000000000000000001000000053533031000000000000000000000000",
+      "bytes": 196,
+      "seq": 0,
+      "time": 0.0,
+      "sideACount": 1,
+      "sideBCount": 0,
+      "sideANees": 14.0
+    },
+    "ssr1Recording": {
+      "hex": "53535231900000005353303107000000010000000000c03f01000000010003000000803f0000004000004040000080400000a0400000c0400000803f00000000000000000000000000000000000000000000803f000000000000000000000000000000000000803f0000000000000000000000000000803f00000000000000000000803f000000000000803f00002040000020404012fa40",
+      "bytes": 152,
+      "frameCount": 1
+    },
+    "ssr2Recording": {
+      "hex": "53535232120000007b227363656e6172696f223a22766563227d900000005353303107000000010000000000c03f01000000010003000000803f0000004000004040000080400000a0400000c0400000803f00000000000000000000000000000000000000000000803f000000000000000000000000000000000000803f0000000000000000000000000000803f00000000000000000000803f000000000000803f00002040000020404012fa40",
+      "bytes": 174,
+      "frameCount": 1,
+      "metadata": {
+        "scenario": "vec"
+      }
+    },
+    "lengthAmbiguityHazard": {
+      "hex": "5353303107000000010000000000c03f01000000010003000000803f0000004000004040000080400000a0400000c0400000803f00000000000000000000000000000000000000000000803f000000000000000000000000000000000000803f0000000000000000000000000000803f00000000000000000000803f000000000000803f00002040000020404012fa40544553541000000000000000000000000000000000000000",
+      "bytes": 168,
+      "firstTruthFloat": 3629604929536.0,
+      "nees": 1.3174031944504773e+25
+    }
+  },
+  "goldenFiles": {
+    "turn.ssr": {
+      "path": "examples/turn.ssr",
+      "bytes": 3518004,
+      "magic": "SSR1",
+      "frameCount": 500,
+      "metadata": {},
+      "firstSeq": 0,
+      "lastSeq": 499,
+      "firstTime": 0.0,
+      "lastTime": 24.950000762939453,
+      "firstTrackCount": 25,
+      "lastTrackCount": 25,
+      "paired": true,
+      "ssp1": false,
+      "firstTrackId": 1,
+      "firstTrackFlags": 0,
+      "firstTrackDof": 3,
+      "firstTrackNees": 0.09024797639714222
+    },
+    "radar.ssr": {
+      "path": "examples/radar.ssr",
+      "bytes": 5629334,
+      "magic": "SSR2",
+      "frameCount": 800,
+      "metadata": {
+        "mode": "loop",
+        "format_version": 1,
+        "scenario": "radar",
+        "seed": 42,
+        "rate_hz": 20,
+        "tick_count": 800,
+        "loop_seconds": 40.0,
+        "track_count": 25,
+        "measurement_model": {
+          "description": "CartesianToElevationBearingRange",
+          "sensor_enu_m": [
+            2200,
+            400,
+            0
+          ],
+          "noise_std": {
+            "elevation_rad": 0.1,
+            "bearing_rad": 0.15,
+            "range_m": 8
+          }
+        },
+        "initial_std": [
+          400,
+          30,
+          400,
+          30,
+          150,
+          10
+        ],
+        "filters": [
+          "EKF",
+          "UKF"
+        ],
+        "producer": {
+          "name": "stonesoup-webgpu",
+          "version": "1"
+        },
+        "saved_at": "2026-12-16T19:30:09Z",
+        "frame_count": 800,
+        "source": "live"
+      },
+      "firstSeq": 0,
+      "lastSeq": 799,
+      "firstTime": 0.0,
+      "lastTime": 39.95000076293945,
+      "firstTrackCount": 25,
+      "lastTrackCount": 25,
+      "paired": true,
+      "ssp1": false,
+      "firstTrackId": 1,
+      "firstTrackFlags": 0,
+      "firstTrackDof": 3,
+      "firstTrackNees": 87.43290535977806,
+      "frame100Ekf0Nees": 25.850772305047048,
+      "frame100Ukf0Nees": 6.125331022603898
+    },
+    "compare.ssr": {
+      "path": "examples/compare.ssr",
+      "bytes": 620601,
+      "magic": "SSR2",
+      "frameCount": 240,
+      "metadata": {
+        "format_version": 1,
+        "scenario": "Nominal vs High Q",
+        "filters": [
+          "Nominal",
+          "High Q"
+        ],
+        "comparison": "trackers",
+        "seed": 42,
+        "rate_hz": 20,
+        "frame_count": 240
+      },
+      "firstSeq": 0,
+      "lastSeq": 239,
+      "firstTime": 0.0,
+      "lastTime": 11.949999809265137,
+      "firstTrackCount": 0,
+      "lastTrackCount": 11,
+      "paired": false,
+      "ssp1": true,
+      "frame120SideACount": 8,
+      "frame120SideBCount": 8
+    },
+    "scene_metrics.ssr": {
+      "path": "tests/fixtures/scene_metrics.ssr",
+      "bytes": 494,
+      "magic": "SSR2",
+      "frameCount": 2,
+      "metadata": {
+        "format_version": 1,
+        "scenario": "sm01-golden",
+        "gospa": {
+          "cutoff_m": 200.0,
+          "order": 1.0,
+          "alpha": 2
+        }
+      },
+      "firstSeq": 0,
+      "lastSeq": 1,
+      "firstTime": 0.0,
+      "lastTime": 0.5,
+      "firstTrackCount": 2,
+      "lastTrackCount": 0,
+      "paired": false,
+      "ssp1": false,
+      "sha256": "c3b1eecb9f3885f86f1214c7a5c0d37c3f48c37fa0cdfb268cbbbda012af7d48",
+      "firstTrackId": 1,
+      "firstTrackFlags": 0,
+      "firstTrackDof": 3,
+      "firstTrackNees": 1.0,
+      "firstScene": {
+        "gospa": 102.0,
+        "localisation": 2.0,
+        "missed": 1,
+        "false": 1,
+        "switches": 0
+      },
+      "lastScene": {
+        "gospa": 100.0,
+        "localisation": 0.0,
+        "missed": 1,
+        "false": 0,
+        "switches": 0
+      }
+    },
+    "no_score.ssr": {
+      "path": "tests/fixtures/no_score.ssr",
+      "bytes": 481,
+      "magic": "SSR2",
+      "frameCount": 2,
+      "metadata": {
+        "format_version": 1,
+        "scenario": "no-score-golden"
+      },
+      "firstSeq": 0,
+      "lastSeq": 1,
+      "firstTime": 0.0,
+      "lastTime": 1.0,
+      "firstTrackCount": 2,
+      "lastTrackCount": 1,
+      "paired": false,
+      "ssp1": false,
+      "sha256": "5a6c8a5e4109f23f7b0f596d9bc1de7ff56dbd9d7b2f4f1b6a43a33c92c960d7",
+      "firstTrackId": 1,
+      "firstTrackFlags": 4,
+      "firstTrackDof": 2
+    }
+  }
+}

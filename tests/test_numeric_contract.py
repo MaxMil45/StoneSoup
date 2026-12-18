@@ -1,19 +1,28 @@
 """Covariance and innovation maths held to the fixtures that frontend/numeric.test.ts also reads."""
 import json
+import time
 from math import sqrt
 from pathlib import Path
-import time
 
 import numpy as np
 import pytest
 from stonesoup.models.measurement.linear import LinearGaussian
 from stonesoup.types.array import StateVectors
 from stonesoup.types.prediction import ParticleMeasurementPrediction
+from test_monitor import COVAR, NIS, NO_SCORE, at, cloud, endless, one, path, track, update, update_dof
 
 from stonesoup_webgpu.monitor import (
-    PIVOT_RATIO, _drawable, _factor_position, _frames, _gospa, _innovation_score, _nees_available, _viewable, monitor)
+    PIVOT_RATIO,
+    _drawable,
+    _factor_position,
+    _frames,
+    _gospa,
+    _innovation_score,
+    _nees_available,
+    _viewable,
+    monitor,
+)
 from stonesoup_webgpu.stream import _bound
-from test_monitor import COVAR, NIS, NO_SCORE, at, cloud, endless, one, path, track, update, update_dof
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "numeric_contract.json").read_text())
 TOLERANCE = FIXTURE["tolerance"]

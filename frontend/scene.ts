@@ -160,12 +160,12 @@ let lastTags = "";
 // Fill lines, values and the label overlay for the selected frame.
 // Returns how many floats of values to upload and whether the grid changed.
 // frame is undefined until the first frame arrives.
-export function buildScene(frame: Frame, focus: Frame["tracks"][number] | undefined,
+export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][number] | undefined,
     w: number, h: number, eye: number[], forward: number[], focal: number) {
   const depth = (m: ArrayLike<number>) =>
     m[0] * forward[0] + m[2] * forward[1] + m[4] * forward[2];
   tracks.length = frame?.tracks.length ?? 0;
-  for (let i = 0; i < tracks.length; i++) tracks[i] = frame.tracks[i];
+  if (frame) for (let i = 0; i < tracks.length; i++) tracks[i] = frame.tracks[i];
   tracks.sort((x, y) => depth(y.mean) - depth(x.mean));
   let offset = 0;
   const gridChanged = updateGrid();
@@ -217,7 +217,7 @@ export function buildScene(frame: Frame, focus: Frame["tracks"][number] | undefi
   label([cam.origin[0], cam.origin[1] + 25 * step, 0], "N ↑");
   label([cam.origin[0] + 25 * step, cam.origin[1], 0], "E →");
   if (reference) label([0, 0, 0], clean(reference.origin.name ?? "") || "ORIGIN");
-  const actual = focus && frame.truth?.[frame.tracks.indexOf(focus)];
+  const actual = focus && frame?.truth?.[frame.tracks.indexOf(focus)];
   if (state.showTruth && actual) {
     const truth = pos(actual);
     label(truth, "✛ TRUTH");

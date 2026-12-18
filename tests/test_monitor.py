@@ -6,13 +6,16 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from stonesoup.models.measurement.linear import LinearGaussian
+from stonesoup.types.array import StateVectors
 from stonesoup.types.detection import Detection
 from stonesoup.types.groundtruth import GroundTruthPath, GroundTruthState
 from stonesoup.types.hypothesis import SingleHypothesis
 from stonesoup.types.prediction import (
-    GaussianMeasurementPrediction, GaussianStatePrediction, ParticleMeasurementPrediction,
-    ParticleStatePrediction)
-from stonesoup.types.array import StateVectors
+    GaussianMeasurementPrediction,
+    GaussianStatePrediction,
+    ParticleMeasurementPrediction,
+    ParticleStatePrediction,
+)
 from stonesoup.types.state import GaussianState, State
 from stonesoup.types.update import GaussianStateUpdate, ParticleStateUpdate
 
@@ -574,7 +577,7 @@ def test_handle_type():
     handle = monitor(endless(), port=0, rate_hz=1000, block=False)
     try:
         assert isinstance(handle, MonitorHandle)
-        assert handle.viewer_url.startswith("https://maxmil45.github.io/StoneSoup/?producer=ws%3A")
+        assert handle.hosted_url.startswith("https://maxmil45.github.io/StoneSoup/?producer=ws%3A")
     finally:
         handle.stop()
 

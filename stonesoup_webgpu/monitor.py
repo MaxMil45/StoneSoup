@@ -1,13 +1,14 @@
 """Adapt Stone Soup trackers to a shared SS01 feed."""
+
 import asyncio
-import json
 import errno
+import json
 import re
 import struct
 from html import escape
+from math import isfinite, sqrt
 from threading import Event, Thread
 from urllib.parse import quote
-from math import isfinite, sqrt
 
 import numpy as np
 from scipy.linalg import solve_triangular
@@ -18,7 +19,6 @@ from stonesoup.types.state import GaussianState, ParticleState
 from stonesoup.types.update import GaussianStateUpdate, ParticleStateUpdate
 
 from .stream import HEADER, SharedFeed, StoneSoupWebGPUStream, frame_server, radar_residual
-
 
 FLOAT32_MAX = float(np.finfo(np.float32).max)
 # Aggregate GOSPA is at most cutoff x (tracks + truths) / 2 for order 1, so this leaves room for 3e7 of them.
@@ -115,7 +115,7 @@ def _gospa(estimates, truths, cutoff, order):
     matched = pairs.size
     missed, false = n - matched, m - matched
     # The largest pair scales the sum, so that terms that underflow are the negligible ones.
-    largest = float(pairs.max()) if matched else 0.0
+    largest = float(np.max(pairs)) if matched else 0.0
     local = largest * float(np.sum((pairs / largest) ** order)) ** (1 / order) if largest else 0.0
     if missed + false:
         total = float(np.sum((pairs / cutoff) ** order)) + (missed + false) / 2
@@ -222,8 +222,14 @@ def _factor_position(upper):
     lower = _cholesky(((a, b, c), (b, d, e), (c, e, f)))
     if lower is None:
         return None
-    return (float(lower[0, 0]), float(lower[1, 0]), float(lower[2, 0]),
-            float(lower[1, 1]), float(lower[2, 1]), float(lower[2, 2]))
+    return (
+        float(lower[0, 0]),
+        float(lower[1, 0]),
+        float(lower[2, 0]),
+        float(lower[1, 1]),
+        float(lower[2, 1]),
+        float(lower[2, 2]),
+    )
 
 
 def _padded(covar):
@@ -252,8 +258,9 @@ def _viewable(mean, covar):
     with np.errstate(over="ignore"):
         finite = np.isfinite(np.asarray(mean, dtype=float).astype(np.float32)).all()
     full = _wire_matrix(covar)
-    return bool(finite and full is not None
-                and _factor_position(full[[0, 0, 0, 2, 2, 4], [0, 2, 4, 2, 4, 4]]) is not None)
+    return bool(
+        finite and full is not None and _factor_position(full[[0, 0, 0, 2, 2, 4], [0, 2, 4, 2, 4, 4]]) is not None
+    )
 
 
 def _nees_available(covar):
@@ -270,8 +277,12 @@ def _innovation_score(delta, covar):
     accurate to roughly the condition number of S times 1e-16.
     """
     covar = np.asarray(covar, dtype=float)
-    if (covar.shape != (delta.size, delta.size) or not np.isfinite(delta).all() or not np.isfinite(covar).all()
-            or np.abs(covar - covar.T).max(initial=0) > 1e-6 * np.abs(covar).max(initial=0)):
+    if (
+        covar.shape != (delta.size, delta.size)
+        or not np.isfinite(delta).all()
+        or not np.isfinite(covar).all()
+        or np.abs(covar - covar.T).max(initial=0) > 1e-6 * np.abs(covar).max(initial=0)
+    ):
         return None
     factor = _cholesky(0.5 * covar + 0.5 * covar.T)
     if factor is None:
@@ -325,12 +336,14 @@ class _Encoder:
         for track in tracks:
             state = track.state
             particle = isinstance(state, ParticleState)
-            if (not (particle or isinstance(state, GaussianState)) or state.timestamp is None
-                    or state.timestamp > stamp
-                    or (previous is not None and state.timestamp <= previous)):
+            if (
+                not (particle or isinstance(state, GaussianState))
+                or state.timestamp is None
+                or state.timestamp > stamp
+                or (previous is not None and state.timestamp <= previous)
+            ):
                 continue
-            hypothesis = (state.hypothesis
-                          if isinstance(state, (GaussianStateUpdate, ParticleStateUpdate)) else None)
+            hypothesis = state.hypothesis if isinstance(state, (GaussianStateUpdate, ParticleStateUpdate)) else None
             prediction = getattr(hypothesis, "measurement_prediction", None)
             score = None
             if not hypothesis or (prediction is None and not particle):
@@ -366,7 +379,8 @@ class _Encoder:
                     if score is None and not particle:
                         if np.isfinite(delta).all() and np.isfinite(covar).all():
                             raise np.linalg.LinAlgError(
-                                f"Innovation covariance of track {track.id} is not positive definite")
+                                f"Innovation covariance of track {track.id} is not positive definite"
+                            )
                         raise ValueError(f"Invalid NIS for track {track.id}")
                     if score is not None and not 0 <= score <= np.finfo(np.float32).max:
                         if not particle:
@@ -394,8 +408,7 @@ class _Encoder:
                 # The viewer requires a positive definite position covariance.
                 covar = np.pad(state.covar, ((0, 2), (0, 2)))
                 covar[4:, 4:] = np.eye(2)
-                state = GaussianState(np.pad(state.state_vector, ((0, 2), (0, 0))), covar,
-                                      timestamp=state.timestamp)
+                state = GaussianState(np.pad(state.state_vector, ((0, 2), (0, 0))), covar, timestamp=state.timestamp)
             elif state.ndim != 6:
                 raise ValueError("Expected [x, vx, y, vy] or [x, vx, y, vy, z, vz]")
             if not particle and not _viewable(state.state_vector, state.covar):
@@ -412,7 +425,7 @@ class _Encoder:
         while len(self.labels) > 2048:
             self.labels.pop(next(iter(self.labels)))
         while len(json.dumps(self.labels)) > 30000:
-            for old in list(self.labels)[:max(1, len(self.labels) // 20)]:
+            for old in list(self.labels)[: max(1, len(self.labels) // 20)]:
                 del self.labels[old]
         if len(states) > 1024:
             raise ValueError(f"Scan contains {len(states)} tracks, exceeding the limit of 1,024")
@@ -420,8 +433,14 @@ class _Encoder:
             # Initial empty scans have no measurement dimension yet.
             packet = HEADER.pack(b"SS01", tick, 0, seconds)
         else:
-            packet = stream.plot_tracks(states, scores, seconds, coasting=coasting, unscored=unscored,
-                                         dofs={k: self.dofs[k] for k in states if k in self.dofs})
+            packet = stream.plot_tracks(
+                states,
+                scores,
+                seconds,
+                coasting=coasting,
+                unscored=unscored,
+                dofs={k: self.dofs[k] for k in states if k in self.dofs},
+            )
         if truths is not None:
             vectors = _truth_vectors(truths, stamp)
             packet += _truth_rows(vectors, states, self.links, self.truth_gate, stamp)
@@ -429,7 +448,6 @@ class _Encoder:
             if self.gospa is not None and all(state.timestamp == stamp for state in states.values()):
                 packet += self.scene(states, vectors)
         return packet, len(states), len(ids)
-
 
     def scene(self, states, vectors):
         # A switch is a truth now linked to a different track than last time it was linked.
@@ -442,7 +460,9 @@ class _Encoder:
         truths = [v[::2].astype(float) for v in vectors.values()]
         distance, local, missed, false = _gospa(estimates, truths, *self.gospa)
         if not all(isfinite(x) and x <= FLOAT32_MAX for x in (distance, local)):
-            raise ValueError(f"GOSPA {distance:g} does not fit in a float32. Lower gospa_cutoff (now {self.gospa[0]:g}).")
+            raise ValueError(
+                f"GOSPA {distance:g} does not fit in a float32. Lower gospa_cutoff (now {self.gospa[0]:g})."
+            )
         return SCENE.pack(b"SM01", distance, local, missed, false, switches)
 
 
@@ -465,12 +485,12 @@ def _scans(tracker, compare):
         if any(time != stamp for time, _ in outputs):
             raise ValueError("Tracker timestamps must match the detector scan")
         # Stone Soup returns sets. Give seeded comparisons repeatable row order.
-        yield stamp, [sorted(rows, key=lambda t: tuple(t.state_vector.ravel()))
-                      for _, rows in outputs]
+        yield stamp, [sorted(rows, key=lambda t: tuple(t.state_vector.ravel())) for _, rows in outputs]
 
 
-def _frames(tracker, truths=None, compare=None, truth_gate=200.0, *, coast=False, label=None, metadata=None,
-            gospa=None):
+def _frames(
+    tracker, truths=None, compare=None, truth_gate=200.0, *, coast=False, label=None, metadata=None, gospa=None
+):
     if truths is not None and not callable(truths) and not isinstance(truths, GroundTruthReader):
         if iter(truths) is truths:
             truths = tuple(truths)
@@ -496,8 +516,7 @@ def _frames(tracker, truths=None, compare=None, truth_gate=200.0, *, coast=False
         if metadata is not None:
             metadata["compare_labels"] = b.labels.copy()
         left, right = first[0], second[0]
-        packet = (b"SSP1" + struct.pack("<I", len(left)) + left
-                  + struct.pack("<I", len(right)) + right)
+        packet = b"SSP1" + struct.pack("<I", len(left)) + left + struct.pack("<I", len(right)) + right
         yield packet, [first[1], second[1]], [first[2], second[2]]
 
 
@@ -523,7 +542,8 @@ class MonitorHandle:
 
     def _started(self, url, loop, stopping):
         self.url = url
-        self.viewer_url = "https://maxmil45.github.io/StoneSoup/?producer=" + quote(url, safe="")
+        self.viewer_url = _viewer_url(url)
+        self.hosted_url = "https://maxmil45.github.io/StoneSoup/?producer=" + quote(url, safe="")
         self._loop = loop
         self._stopping = stopping
         self._ready.set()
@@ -553,22 +573,56 @@ class MonitorHandle:
         if self._error is not None:
             status = "failed: " + escape(repr(self._error))
         link = escape(self.viewer_url)
-        return (f'<p>Monitor {status} &middot; <a href="{link}" target="_blank" '
-                f'rel="noopener">Open viewer</a></p>'
-                f'<iframe title="Stone Soup viewer" src="{link}" width="100%" height="540" '
-                'allow="local-network-access; fullscreen"></iframe>')
+        return (
+            f'<p>Monitor {status} &middot; <a href="{link}" target="_blank" '
+            f'rel="noopener">Open viewer</a></p>'
+            f'<iframe title="Stone Soup viewer" src="{link}" width="100%" height="540" '
+            'allow="local-network-access; fullscreen"></iframe>'
+        )
 
 
-async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, truth_gate, coast, label, attribution,
-               gospa, origin=None, handle=None):
-    info = {"format_version": 1, "mode": "live", "scenario": name,
-            "truth_gate_m": truth_gate, "rate_hz": rate_hz, "filters": [name], "producer": {"name": name}}
+def _viewer_url(url):
+    from .viewer import has_bundled_viewer
+
+    if has_bundled_viewer():
+        return "http://" + url.split("/")[2] + "/"
+    return "https://maxmil45.github.io/StoneSoup/?producer=" + quote(url, safe="")
+
+
+async def _run(
+    tracker,
+    truths,
+    port,
+    rate_hz,
+    name,
+    allow_origins,
+    compare,
+    compare_name,
+    truth_gate,
+    coast,
+    label,
+    attribution,
+    gospa,
+    origin=None,
+    *,
+    handle=None,
+):
+    info = {
+        "format_version": 1,
+        "mode": "live",
+        "scenario": name,
+        "truth_gate_m": truth_gate,
+        "rate_hz": rate_hz,
+        "filters": [name],
+        "producer": {"name": name},
+    }
     feed = SharedFeed()
     if compare is not None:
-        labels = [re.sub(r"[^a-zA-Z0-9 _.-]", "", label).strip()[:14] or fallback
-                  for label, fallback in zip((name, compare_name), "AB")]
-        info.update(comparison="trackers", filters=[name, compare_name],
-                    scenario=" vs ".join(labels))
+        labels = [
+            re.sub(r"[^a-zA-Z0-9 _.-]", "", label).strip()[:14] or fallback
+            for label, fallback in zip((name, compare_name), "AB")
+        ]
+        info.update(comparison="trackers", filters=[name, compare_name], scenario=" vs ".join(labels))
     if attribution:
         info["attribution"] = attribution
     if origin is not None:
@@ -581,7 +635,13 @@ async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, com
     loop = asyncio.get_running_loop()
     stopping = asyncio.Event()
     try:
-        server = await frame_server(feed, metadata=info, port=port, allow_origins=allow_origins)
+        server = await frame_server(
+            feed,
+            metadata=info,
+            port=port,
+            allow_origins=allow_origins,
+            viewer_mode="live" if compare is None else "compare",
+        )
     except OSError as exc:
         if exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) == 10048:
             raise OSError(f"Monitor port {port} is already in use. Choose another port.") from exc
@@ -590,6 +650,7 @@ async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, com
         url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
         if compare is not None:
             url += "/compare"
+        print(f"Viewer {_viewer_url(url)}", flush=True)
         if handle is None:
             print(f"Streaming {name} at {url}", flush=True)
         else:
@@ -602,9 +663,13 @@ async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, com
             if result is None:
                 return
             packet, active, total = result
-            info.update(tick=tick, active_tracks=active, total_tracks_created=total,
-                        lag_ms=round(max(0, loop.time() - deadline) * 1000, 2))
-            single = packet if compare is None else packet[8:8 + struct.unpack_from("<I", packet, 4)[0]]
+            info.update(
+                tick=tick,
+                active_tracks=active,
+                total_tracks_created=total,
+                lag_ms=round(max(0, loop.time() - deadline) * 1000, 2),
+            )
+            single = packet if compare is None else packet[8 : 8 + struct.unpack_from("<I", packet, 4)[0]]
             feed.publish(single, packet)
             tick += 1
             delay = deadline - loop.time()
@@ -627,14 +692,32 @@ def _origin(origin):
         if name is not None and not isinstance(name, str):
             raise ValueError
     except (TypeError, ValueError):
-        raise ValueError("origin must be (lat, lon) or (lat, lon, name) with lat in [-90, 90] and lon in [-180, 180]") from None
+        raise ValueError(
+            "origin must be (lat, lon) or (lat, lon, name) with lat in [-90, 90] and lon in [-180, 180]"
+        ) from None
     return {"lat": lat, "lon": lon, **({"name": name} if name else {})}
 
 
-def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allow_origins=(),
-            block=True, compare=None, compare_name="B", truth_gate: float = 200.0,
-            coast=True, label=None, attribution=None, scene_metrics=True,
-            gospa_cutoff: float | None = None, gospa_order: float = 1.0, origin=None):
+def monitor(
+    tracker,
+    *,
+    truths=None,
+    port=8765,
+    rate_hz=20,
+    name="tracker",
+    allow_origins=(),
+    block=True,
+    compare=None,
+    compare_name="B",
+    truth_gate: float = 200.0,
+    coast=True,
+    label=None,
+    attribution=None,
+    scene_metrics=True,
+    gospa_cutoff: float | None = None,
+    gospa_order: float = 1.0,
+    origin=None,
+):
     """Broadcast one scan per tick on loopback until the tracker ends.
 
     By default this blocks. In Jupyter, pass block=False for a MonitorHandle
@@ -683,7 +766,22 @@ def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allo
     origin = _origin(origin)
     if compare is not None:
         _validate_pair(tracker, compare)
-    args = tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, truth_gate, coast, label, attribution, gospa, origin
+    args = (
+        tracker,
+        truths,
+        port,
+        rate_hz,
+        name,
+        allow_origins,
+        compare,
+        compare_name,
+        truth_gate,
+        coast,
+        label,
+        attribution,
+        gospa,
+        origin,
+    )
     if not block:
         return MonitorHandle(*args)
     try:

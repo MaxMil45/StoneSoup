@@ -1,28 +1,29 @@
 """Stone Soup Gaussian state stream in local ENU metres."""
+
 import argparse
 import asyncio
 import hashlib
 import os
+import secrets
+import struct
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from itertools import count
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from time import monotonic
-import struct
-import secrets
-from itertools import count
-from functools import lru_cache
 from threading import Lock
-from datetime import datetime, timedelta, timezone
+from time import monotonic
 
 import numpy as np
-from stonesoup.models.transition.linear import CombinedLinearGaussianTransitionModel, ConstantVelocity
 from stonesoup.models.measurement.linear import LinearGaussian
 from stonesoup.models.measurement.nonlinear import CartesianToElevationBearingRange
+from stonesoup.models.transition.linear import CombinedLinearGaussianTransitionModel, ConstantVelocity
 from stonesoup.predictor.kalman import ExtendedKalmanPredictor, UnscentedKalmanPredictor
-from stonesoup.updater.kalman import ExtendedKalmanUpdater, UnscentedKalmanUpdater
-from stonesoup.types.state import GaussianState, State
 from stonesoup.types.detection import Detection
 from stonesoup.types.hypothesis import SingleHypothesis
+from stonesoup.types.state import GaussianState, State
+from stonesoup.updater.kalman import ExtendedKalmanUpdater, UnscentedKalmanUpdater
 
 from .stream import HEADER, ROW, SharedFeed, StoneSoupWebGPUStream, radar_residual, serve_frames
 
@@ -47,43 +48,44 @@ class _DemoMotion(CombinedLinearGaussianTransitionModel):
         return super().covar(time_interval=interval)
 
 
-def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
-               tracks=25, ids=None, live=False):
+def simulation(stream, seed=42, turn=True, compare=False, scenario="linear", tracks=25, ids=None, live=False):
     radar = scenario == "radar"
     if not radar and scenario != "linear":
         raise ValueError("Unknown scenario")
     rng = np.random.default_rng(seed)
-    motion = _DemoMotion([ConstantVelocity(q) for q in (15., 9., 2.)])
-    sensor = LinearGaussian(6, [0, 2, 4], np.diag([380., 320., 210.])**2)
+    motion = _DemoMotion([ConstantVelocity(q) for q in (15.0, 9.0, 2.0)])
+    sensor = LinearGaussian(6, [0, 2, 4], np.diag([380.0, 320.0, 210.0]) ** 2)
     if radar:
         sensor = CartesianToElevationBearingRange(
-            ndim_state=6, mapping=(0, 2, 4),
-            translation_offset=np.array([[2200.], [400.], [0.]]),
-            noise_covar=np.diag([.10, .15, 8.])**2)
-        step = timedelta(seconds=.05)
+            ndim_state=6,
+            mapping=(0, 2, 4),
+            translation_offset=np.array([[2200.0], [400.0], [0.0]]),
+            noise_covar=np.diag([0.10, 0.15, 8.0]) ** 2,
+        )
+        step = timedelta(seconds=0.05)
         process = np.linalg.cholesky(motion.covar(time_interval=step))
     predict = ExtendedKalmanPredictor(motion)
     update = ExtendedKalmanUpdater(sensor)
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
     truth, states = {}, {}
-    initial = np.diag([105., 12., 95., 12., 65., 5.])**2
+    initial = np.diag([105.0, 12.0, 95.0, 12.0, 65.0, 5.0]) ** 2
     if radar:
         # Cold start from a coarse cue: the prior spread is wide enough that the
         # range-bearing linearisation matters during convergence.
-        initial = np.diag([400., 30., 400., 30., 150., 10.])**2
+        initial = np.diag([400.0, 30.0, 400.0, 30.0, 150.0, 10.0]) ** 2
     ids = range(1, tracks + 1) if ids is None else ids
     streams = {k: rng if tracks == 25 else np.random.default_rng([seed, k]) for k in ids}
     side = int(np.ceil(np.sqrt(tracks)))
-    for k in (() if live else ids):
+    for k in () if live else ids:
         rng = streams[k]
-        x, y = divmod((k+11) % 25, 5)
-        p = np.array([(x-2)*815., (y-2)*815., rng.uniform(230, 880)])
+        x, y = divmod((k + 11) % 25, 5)
+        p = np.array([(x - 2) * 815.0, (y - 2) * 815.0, rng.uniform(230, 880)])
         if tracks != 25:
             grid = np.array(divmod(k - 1, side))
-            p[:2] = (grid - (side - 1)/2) * (3400/max(1, side - 1))
-        v = rng.uniform([-17,-17,-2], [17,17,2])
+            p[:2] = (grid - (side - 1) / 2) * (3400 / max(1, side - 1))
+        v = rng.uniform([-17, -17, -2], [17, 17, 2])
         if k == 1:
-            p, v = np.array([-1800., 0., 640.]), np.array([120., 0., 0.])
+            p, v = np.array([-1800.0, 0.0, 640.0]), np.array([120.0, 0.0, 0.0])
         truth[k] = np.column_stack((p, v)).ravel()
         mean = truth[k].copy()
         if radar:
@@ -94,13 +96,15 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
         sigma_states = states.copy()
         sigma_predict = UnscentedKalmanPredictor(motion)
         sigma_update = UnscentedKalmanUpdater(sensor)
-    noise_std = np.sqrt(sensor.covar().diagonal()).reshape(3, 1) if radar else np.array([380., 320., 210.])
-    births, turns = {}, {}
+    noise_std = np.sqrt(sensor.covar().diagonal()).reshape(3, 1) if radar else np.array([380.0, 320.0, 210.0])
+    births: dict[int, int] = {}
+    turns: dict[int, int] = {}
     serial = count(1)
-    for tick in (count() if live else range(TICKS)):
-        t = tick/20
+    for tick in count() if live else range(TICKS):
+        t = tick / 20
         stamp = start + timedelta(seconds=t)
-        scores, sigma_scores = {}, {}
+        scores: dict[int, float] = {}
+        sigma_scores: dict[int, float] = {}
 
         filters = [(predict, update, states, scores)]
         if compare:
@@ -108,19 +112,22 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
 
         # Measure and filter one track. The loop interleaves this with each
         # track's truth step so its RNG draw order matches the original demo.
-        def observe(k, a):
+        def observe(k, a, stamp=stamp, filters=filters):
             rng = streams[k]
             if radar:
                 noise = rng.normal(size=(3, 1)) * noise_std
                 z = sensor.function(State(a), noise=noise)
             else:
-                z = a[::2] + rng.normal(size=3)*noise_std
+                z = a[::2] + rng.normal(size=3) * noise_std
             obs = Detection(z, timestamp=stamp, measurement_model=sensor)
             for predictor, updater, estimates, nis in filters:
                 prior = predictor.predict(estimates[k], timestamp=stamp)
                 expected = updater.predict_measurement(prior)
-                residual = (radar_residual(obs.state_vector, expected.state_vector)
-                            if radar else z - np.asarray(expected.state_vector).ravel())
+                residual = (
+                    radar_residual(obs.state_vector, expected.state_vector)
+                    if radar
+                    else z - np.asarray(expected.state_vector).ravel()
+                )
                 nis[k] = residual @ np.linalg.solve(expected.covar, residual)
                 estimates[k] = updater.update(SingleHypothesis(prior, obs, expected))
 
@@ -131,7 +138,7 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
                 noise = process @ rng.standard_normal((6, 1))
                 a[:] = motion.function(State(a), time_interval=step, noise=noise).ravel()
             elif tick:
-                a[::2] += a[1::2]*.05
+                a[::2] += a[1::2] * 0.05
             if live:
                 if max(abs(a[0]), abs(a[2])) > 2500 or tick - births[k] >= 1200:
                     for table in (truth, states, streams, births, turns):
@@ -141,23 +148,30 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
                 elif turns.get(k) == tick:
                     a[1], a[3] = -a[3], a[1]
             elif turn and k == 1 and tick == 300:
-                a[1], a[3] = -50., 85.
+                a[1], a[3] = -50.0, 85.0
             if not live:
                 observe(k, a)
 
         while live and len(truth) < tracks:
             k = next(serial)
             rng = streams[k] = np.random.default_rng([seed, k])
-            edge = rng.choice([-2500., 2500.])
-            a = np.array([edge, -np.sign(edge)*rng.uniform(90, 180),
-                          rng.uniform(-2000, 2000), rng.uniform(-55, 55),
-                          rng.uniform(230, 880), rng.uniform(-2, 2)])
+            edge = rng.choice([-2500.0, 2500.0])
+            a = np.array(
+                [
+                    edge,
+                    -np.sign(edge) * rng.uniform(90, 180),
+                    rng.uniform(-2000, 2000),
+                    rng.uniform(-55, 55),
+                    rng.uniform(230, 880),
+                    rng.uniform(-2, 2),
+                ]
+            )
             if rng.integers(2):
                 a[:4] = a[[2, 3, 0, 1]]
             truth[k] = a
             births[k] = tick
-            if turn and rng.random() < .2:
-                turns[k] = tick + rng.integers(140, 401)
+            if turn and rng.random() < 0.2:
+                turns[k] = tick + int(rng.integers(140, 401))
             mean = a.copy()
             if radar:
                 mean += rng.multivariate_normal(np.zeros(6), initial)
@@ -176,8 +190,7 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear",
 
 
 def compute_chunk(scenario, tracks, ids):
-    source = simulation(StoneSoupWebGPUStream(), compare=True, scenario=scenario,
-                        tracks=tracks, ids=ids)
+    source = simulation(StoneSoupWebGPUStream(), compare=True, scenario=scenario, tracks=tracks, ids=ids)
     return ids, list(source)
 
 
@@ -187,28 +200,31 @@ def scaled_loop(scenario, tracks, status):
     folder = CACHE_DIR
     folder.mkdir(exist_ok=True)
     # Key on this file's contents so editing the simulation invalidates old caches.
-    source = hashlib.sha256(Path(__file__).read_bytes() + Path(__file__).with_name("stream.py").read_bytes()).hexdigest()[:12]
+    source = hashlib.sha256(
+        Path(__file__).read_bytes() + Path(__file__).with_name("stream.py").read_bytes()
+    ).hexdigest()[:12]
     path = folder / f"{scenario}-{tracks}-42-{source}.bin"
     size = HEADER.size + ROW.size * tracks
     stride = 2 * size + 24 * tracks
     if path.exists() and path.stat().st_size == stride * TICKS + 32:
         with path.open("rb") as file:
-            data = file.read(stride * TICKS)
-            if hashlib.sha256(data).digest() == file.read():
+            cached = file.read(stride * TICKS)
+            if hashlib.sha256(cached).digest() == file.read():
                 print(f"Loaded {path}", flush=True)
-                return data
+                return cached
 
     data = bytearray(stride * TICKS)
     for tick in range(TICKS):
         for offset in (0, size):
-            HEADER.pack_into(data, tick * stride + offset, b"SS01", tick, tracks, tick/20)
+            HEADER.pack_into(data, tick * stride + offset, b"SS01", tick, tracks, tick / 20)
     workers = min(12, os.cpu_count() or 1, tracks)
     width = min(16, max(1, tracks // (workers * 2)))
     print(f"Computing {tracks} tracks with {workers} processes", flush=True)
     with ProcessPoolExecutor(workers) as pool:
-        jobs = [pool.submit(compute_chunk, scenario, tracks,
-                            range(i, min(i + width, tracks + 1)))
-                for i in range(1, tracks + 1, width)]
+        jobs = [
+            pool.submit(compute_chunk, scenario, tracks, range(i, min(i + width, tracks + 1)))
+            for i in range(1, tracks + 1, width)
+        ]
         for job in as_completed(jobs):
             jobs.remove(job)
             ids, packets = job.result()
@@ -217,15 +233,15 @@ def scaled_loop(scenario, tracks, status):
                 base = tick * stride
                 for src, dest in ((0, 0), (chunk, size)):
                     start = base + dest + HEADER.size + (ids.start - 1) * ROW.size
-                    data[start:start + chunk - HEADER.size] = packet[src + HEADER.size:src + chunk]
+                    data[start : start + chunk - HEADER.size] = packet[src + HEADER.size : src + chunk]
                 start = base + 2 * size + (ids.start - 1) * 24
-                data[start:start + 24 * len(ids)] = packet[2 * chunk:]
+                data[start : start + 24 * len(ids)] = packet[2 * chunk :]
             status["completed_tracks"] += len(ids)
-            print(f"{status['completed_tracks']}/{tracks} tracks ({monotonic()-started:.1f}s)", flush=True)
-    with NamedTemporaryFile(dir=folder, delete=False) as file:
-        file.write(data)
-        file.write(hashlib.sha256(data).digest())
-    os.replace(file.name, path)
+            print(f"{status['completed_tracks']}/{tracks} tracks ({monotonic() - started:.1f}s)", flush=True)
+    with NamedTemporaryFile(dir=folder, delete=False) as tmp:
+        tmp.write(data)
+        tmp.write(hashlib.sha256(data).digest())
+    os.replace(tmp.name, path)
     return data
 
 
@@ -245,7 +261,7 @@ class DemoCache:
                 if len(self.packets) <= tick:
                     paired = next(self.source)
                     count = HEADER.unpack_from(paired)[2]
-                    self.packets.append((paired[:HEADER.size + count*ROW.size], paired))
+                    self.packets.append((paired[: HEADER.size + count * ROW.size], paired))
 
     async def get(self, tick, compare):
         if tick >= len(self.packets):
@@ -254,7 +270,7 @@ class DemoCache:
 
 
 def metadata(scenario):
-    model = {
+    model: dict[str, object] = {
         "description": "LinearGaussian Cartesian ENU position",
         "noise_std_m": [380, 320, 210],
     }
@@ -262,13 +278,20 @@ def metadata(scenario):
         model = {
             "description": "CartesianToElevationBearingRange",
             "sensor_enu_m": [2200, 400, 0],
-            "noise_std": {"elevation_rad": .10, "bearing_rad": .15, "range_m": 8},
+            "noise_std": {"elevation_rad": 0.10, "bearing_rad": 0.15, "range_m": 8},
         }
     return {
-        "mode": "loop", "format_version": 1, "scenario": scenario, "seed": 42,
-        "rate_hz": 20, "tick_count": TICKS, "loop_seconds": TICKS / 20,
-        "track_count": 25, "measurement_model": model,
-        "initial_std": [400, 30, 400, 30, 150, 10] if scenario == "radar" else [105, 12, 95, 12, 65, 5], "filters": ["EKF", "UKF"],
+        "mode": "loop",
+        "format_version": 1,
+        "scenario": scenario,
+        "seed": 42,
+        "rate_hz": 20,
+        "tick_count": TICKS,
+        "loop_seconds": TICKS / 20,
+        "track_count": 25,
+        "measurement_model": model,
+        "initial_std": [400, 30, 400, 30, 150, 10] if scenario == "radar" else [105, 12, 95, 12, 65, 5],
+        "filters": ["EKF", "UKF"],
         "producer": {"name": "stonesoup-webgpu", "version": "1"},
     }
 
@@ -277,10 +300,12 @@ class LiveFeed(SharedFeed):
     def __init__(self, scenario, tracks, seed):
         self.info = metadata(scenario)
         del self.info["tick_count"], self.info["loop_seconds"]
-        self.info.update(mode="live", seed=seed, track_count=tracks, tick=None,
-                         active_tracks=0, total_tracks_created=0, lag_ms=0)
-        self.source = simulation(StoneSoupWebGPUStream(), scenario=scenario, tracks=tracks,
-                                 seed=seed, compare=True, live=True)
+        self.info.update(
+            mode="live", seed=seed, track_count=tracks, tick=None, active_tracks=0, total_tracks_created=0, lag_ms=0
+        )
+        self.source = simulation(
+            StoneSoupWebGPUStream(), scenario=scenario, tracks=tracks, seed=seed, compare=True, live=True
+        )
         super().__init__()
 
     async def run(self):
@@ -288,15 +313,19 @@ class LiveFeed(SharedFeed):
         size = HEADER.size + tracks * ROW.size
         start = monotonic()
         for tick in count():
-            deadline = start + (tick + 1)/20
+            deadline = start + (tick + 1) / 20
             paired = await asyncio.to_thread(next, self.source)
             delay = deadline - monotonic()
             if delay > 0:
                 await asyncio.sleep(delay)
             # Survivors retain insertion order and new IDs append monotonically.
             newest = struct.unpack_from("<I", paired, size - ROW.size)[0]
-            self.info.update(tick=tick, active_tracks=tracks, total_tracks_created=newest,
-                             lag_ms=round(max(0, monotonic() - deadline)*1000, 2))
+            self.info.update(
+                tick=tick,
+                active_tracks=tracks,
+                total_tracks_created=newest,
+                lag_ms=round(max(0, monotonic() - deadline) * 1000, 2),
+            )
             self.publish(paired[:size], paired)
 
 
@@ -305,8 +334,7 @@ async def main(args):
         seed = secrets.randbits(32) if args.seed is None else args.seed
         feed = LiveFeed(args.scenario, args.tracks, seed)
         print(f"Live {args.scenario}, seed {seed}", flush=True)
-        await asyncio.gather(feed.run(), serve_frames(
-            feed, metadata=feed.info, allow_origins=args.allow_origin))
+        await asyncio.gather(feed.run(), serve_frames(feed, metadata=feed.info, allow_origins=args.allow_origin))
         return
     info = metadata(args.scenario)
     info["track_count"] = args.tracks
@@ -322,7 +350,7 @@ async def main(args):
         size = HEADER.size + ROW.size * args.tracks
         stride = 2 * size + 24 * args.tracks
         for offset in range(0, len(data), stride):
-            packets.append((data[offset:offset + size], data[offset:offset + stride]))
+            packets.append((data[offset : offset + size], data[offset : offset + stride]))
         info.update(status="ready", completed_tracks=args.tracks)
         ready.set()
 
@@ -365,8 +393,10 @@ def cli():
         if args.tracks > max(limit, 25):
             parser.error(f"Live {args.scenario} supports at most {max(limit, 25)} tracks")
         if args.tracks > limit:
-            print(f"Warning: above {limit} radar tracks may lag behind 20 Hz. "
-                  "Check /metadata lag_ms or lower --tracks.", flush=True)
+            print(
+                f"Warning: above {limit} radar tracks may lag behind 20 Hz. Check /metadata lag_ms or lower --tracks.",
+                flush=True,
+            )
     if not 1 <= args.tracks <= 1024:
         parser.error("--tracks must be between 1 and 1024")
     asyncio.run(main(args))
