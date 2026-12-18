@@ -17,7 +17,7 @@ const loader = new SessionLoadGuard();
 
 function hideLoadingNotice() {
   if (state.renderFailed) return;
-  if (state.recorded || state.connected) el("notice").hidden = true;
+  el("notice").hidden = true;
 }
 
 function showLoadingNotice(label: string) {
@@ -131,7 +131,8 @@ export function initSession() {
   }
 
   // ?recording=<url> opens a shared session on load, e.g. a raw GitHub file.
-  const shared = new URLSearchParams(location.search).get("recording");
+  const shared = document.querySelector('meta[name="viewer-mode"][content="file"]')
+    ? "/recording.ssr" : new URLSearchParams(location.search).get("recording");
   if (shared)
     openRecording(new URL(shared, location.href)).catch((e) =>
       alert("Cannot open shared recording. " + e),

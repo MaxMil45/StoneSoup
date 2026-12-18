@@ -10,8 +10,9 @@ const decodeTracker = new LiveDecodeTracker();
 export function connect() {
   let ws: WebSocket;
   try {
+    const mode = document.querySelector<HTMLMetaElement>('meta[name="viewer-mode"]')?.content;
     const url = new URL(new URLSearchParams(location.search).get("producer")
-      ?? "ws://127.0.0.1:8765/compare");
+      ?? (mode ? "ws://" + location.host + (mode === "compare" ? "/compare" : "/") : "ws://127.0.0.1:8765/compare"));
     if (!["ws:", "wss:"].includes(url.protocol)) throw Error();
     ws = new WebSocket(url);
   } catch {

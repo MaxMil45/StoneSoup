@@ -65,7 +65,10 @@ async function boot() {
   }
 
   active.controller = new ViewerController(renderer, {
-    connect,
+    connect: () => {
+      if (!document.querySelector('meta[name="viewer-mode"][content="file"]') &&
+          !new URLSearchParams(location.search).get("recording")) connect();
+    },
     inspect,
     playback,
     fit,

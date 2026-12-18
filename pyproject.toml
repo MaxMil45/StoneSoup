@@ -34,6 +34,7 @@ Source = "https://github.com/MaxMil45/StoneSoup"
 Issues = "https://github.com/MaxMil45/StoneSoup/issues"
 
 [project.scripts]
+stonesoup-webgpu = "stonesoup_webgpu.viewer:cli"
 stonesoup-webgpu-demo = "stonesoup_webgpu.demo:cli"
 
 [tool.setuptools]
