@@ -6,15 +6,19 @@ import { type Frame } from "./history.ts";
 import { buildScene, lines, scene, tracks, values } from "./scene.ts";
 import { state } from "./state.ts";
 
-export async function createWebGPURenderer(): Promise<ViewerRenderer> {
+export async function createWebGPURenderer(
+  onLost?: (reason: string) => void,
+): Promise<ViewerRenderer> {
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter)
-    throw Error("WebGPU unavailable · Use a WebGPU-enabled browser");
+    throw Error("WebGPU unavailable · Use Chrome or Edge for 3D WebGPU");
   const device = await adapter.requestDevice();
   let lost = false;
   device.lost.then((info) => {
     lost = true;
-    showFailure("WebGPU device lost (" + info.reason + ") " + info.message);
+    const message = "WebGPU device lost (" + info.reason + ")" + (info.message ? " " + info.message : "");
+    if (onLost) onLost(message);
+    else showFailure(message);
   });
   device.addEventListener("uncapturederror", (event) =>
     showFailure(event.error.message),
