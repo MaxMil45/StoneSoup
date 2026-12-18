@@ -1,8 +1,10 @@
+import { createRequire } from "node:module";
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+const axePath = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 const python =
   ["../backend/.venv/Scripts/python.exe", "../backend/.venv/bin/python"].find(
     existsSync,
@@ -41,7 +43,19 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   site = await preview({ preview: { host: "127.0.0.1", port: 4173 } });
-  await page.goto(site.resolvedUrls.local[0]);
+  await page.addInitScript(() => {
+    window.violations = [];
+    document.addEventListener("securitypolicyviolation", e => window.violations.push(e.violatedDirective));
+  });
+  const root = site.resolvedUrls.local[0];
+  await page.route("https://shared.example/demo.ssr", route => route.fulfill({
+    path: "../examples/radar.ssr", headers: { "Access-Control-Allow-Origin": "*" },
+  }));
+  await page.goto(root + "?recording=https://shared.example/demo.ssr");
+  await page.waitForFunction(() => document.querySelector("#count").textContent === "25");
+  assert.deepEqual(await page.evaluate(() => window.violations), []);
+  assert.ok(await page.locator('meta[http-equiv="Content-Security-Policy"]').count());
+  await page.goto(root + "?producer=ws://localhost:8765/compare");
   // The first run computes the 800-frame loop on demand, which is slow on a cold CI cache.
   await page.waitForFunction(
     () => document.querySelector("#count").textContent === "25",
@@ -81,6 +95,41 @@ try {
   );
   assert.match(await page.textContent("#anees"), /EKF [0-9.]+ \/ UKF [0-9.]+/);
   assert.match(await page.textContent("#nees"), /NEES [0-9.]+/);
+  // Keyboard & accessibility pass on the populated alert view.
+  assert.match(await page.textContent("#plotSummary"), /above bound — alert/);
+  assert.match(await page.textContent("#metrics"), /⚠/);
+  // Sortable track table checks (review mode): scoped meanState, sorting, keyboard selection, no aria-live.
+  assert.equal(await page.locator("#meanState tbody tr").count(), 3);
+  assert.equal(await page.locator("#trackTableBody tr").count(), 25);
+  assert.equal(await page.getAttribute("#trackTable", "aria-live"), null);
+  assert.equal(await page.getAttribute("#trackTableBody", "aria-live"), null);
+  await page.click("#trackTable thead button[data-sort='anis']");
+  assert.equal(await page.locator("#trackTable thead th:nth-child(4)").getAttribute("aria-sort"), "descending");
+  const topAnisId = await page.locator("#trackTableBody tr").first().getAttribute("data-track-id");
+  const topAnisBtn = page.locator(`#trackTableBody tr[data-track-id='${topAnisId}'] .track-select`);
+  await topAnisBtn.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator("#pick").inputValue(), topAnisId);
+  assert.equal(await topAnisBtn.getAttribute("aria-pressed"), "true");
+  await page.click("#trackTable thead button[data-sort='id']");
+  await page.selectOption("#pick", "1");
+  await page.keyboard.press("?");
+  assert.equal(await page.isVisible("#shortcuts"), true);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.isVisible("#shortcuts"), false);
+  await page.keyboard.press("a");
+  await page.keyboard.press("+");
+  await page.keyboard.press("r");
+  await page.click("#palette");
+  assert.equal(await page.getAttribute("#palette", "aria-pressed"), "true");
+  await page.click("#palette");
+  const runAxe = async (label) => {
+    if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(readFileSync(axePath, "utf8"));
+    const results = await page.evaluate(() => window.axe.run());
+    const bad = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    assert.deepEqual(bad, [], `axe ${label} violations: ` + JSON.stringify(bad.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.map((n) => n.html) }))));
+  };
+  await runAxe("populated");
   await page.click("#follow");
   await page.waitForTimeout(200);
   await page.screenshot({ path: "smoke.png" });
@@ -117,12 +166,26 @@ try {
   await page.waitForFunction(() =>
     document.querySelector("#status").textContent.includes("LIVE"),
   );
+  // Live mode track table focus survival across live NIS sorting updates.
+  await page.click("#trackTable thead button[data-sort='nis']");
+  assert.equal(await page.locator("#trackTable thead th:nth-child(3)").getAttribute("aria-sort"), "descending");
+  const liveFocusId = await page.locator("#trackTableBody tr").nth(3).getAttribute("data-track-id");
+  await page.locator(`#trackTableBody tr[data-track-id='${liveFocusId}'] .track-select`).focus();
+  const tLive1 = await page.textContent("#time");
+  await page.waitForFunction((prev) => document.querySelector("#time").textContent !== prev, tLive1);
+  const tLive2 = await page.textContent("#time");
+  await page.waitForFunction((prev) => document.querySelector("#time").textContent !== prev, tLive2);
+  const stillFocusedId = await page.evaluate(() =>
+    document.activeElement?.closest("#trackTableBody tr")?.getAttribute("data-track-id") ?? null,
+  );
+  assert.equal(stillFocusedId, liveFocusId, "focus did not survive live sorting in track table");
   assert.deepEqual(errors, []);
   await page.selectOption("#samples", "radar.ssr");
   await page.waitForFunction(() => document.querySelector("#scenario").textContent.includes("RADAR"));
   await page.click("#fit");
   await page.click("#modes button:text-is('NEES')");
   assert.match(await page.textContent("#plotKey"), /NEES/);
+  assert.deepEqual(await page.evaluate(() => window.violations), []);
   await page.selectOption("#samples", "compare.ssr");
   await page.waitForFunction(() => document.querySelector("#ekf").textContent === "Nominal");
   await page.locator("input[type=range]").fill("2");
@@ -149,8 +212,9 @@ try {
   const header = Buffer.alloc(8);
   header.write("SSR2");
   header.writeUInt32LE(meta.length, 4);
-  await page.setInputFiles("#file", { name: "coast.ssr", mimeType: "application/octet-stream",
-    buffer: Buffer.concat([header, meta, packet]) });
+  const labelled = { name: "coast.ssr", mimeType: "application/octet-stream",
+    buffer: Buffer.concat([header, meta, packet]) };
+  await page.setInputFiles("#file", labelled);
   await page.waitForFunction(() => document.querySelector("#state").textContent.includes("COASTING"));
   assert.equal(await page.locator("#pick option").first().textContent(), "<b>TEST</b>");
   assert.equal(await page.getAttribute("#labels", "aria-pressed"), "true");
@@ -222,6 +286,18 @@ try {
   assert.match(await page.textContent("#scene"), /1 MISSED.*1 FALSE.*2 ID SWITCHES/);
   await page.click("#modes button:has-text('GOSPA')");
   await page.waitForFunction(() => document.querySelector("#plotKey").textContent.startsWith("GOSPA (m)"));
+  // Empty scene (0 tracks) axe check.
+  const emptyFrame = Buffer.alloc(20);
+  emptyFrame.writeUInt32LE(16, 0);
+  emptyFrame.write("SS01", 4);
+  const emptyMeta = Buffer.from(JSON.stringify({ scenario: "empty-a11y" }));
+  const emptyHead = Buffer.alloc(8);
+  emptyHead.write("SSR2");
+  emptyHead.writeUInt32LE(emptyMeta.length, 4);
+  await page.setInputFiles("#file", { name: "empty.ssr", mimeType: "application/octet-stream",
+    buffer: Buffer.concat([emptyHead, emptyMeta, emptyFrame]) });
+  await page.waitForFunction(() => document.querySelector("#count").textContent === "0");
+  await runAxe("empty");
   await page.click("#live");
   await page.waitForFunction(() => document.querySelector("#status").textContent.includes("LIVE"));
   await page.evaluate(() => {
@@ -240,14 +316,221 @@ try {
   );
   assert.deepEqual(errors, []);
   assert.ok(await page.isVisible("#notice"));
-  // The sorted fallback, last: CI's software GPU stalls on a second WebGPU page, so reuse this one.
+  // The sorted fallback, last for WebGPU: CI's software GPU stalls on a second WebGPU page, so reuse this one.
   await page.goto(site.resolvedUrls.local[0] + "?oit=0&producer=ws://127.0.0.1:65530");
   await page.waitForFunction(() => document.querySelector("#notice").textContent.includes("No producer"),
     null, { timeout: 60000 });
   await page.setInputFiles("#file", overlap);
   await page.waitForFunction(() => document.querySelector("#count").textContent === "2");
   assert.ok(painted(await centre()), "sorted fallback drew nothing");
+
+  // Canvas 2D fallback checks: forced ?renderer=2d, missing adapter, rejected device, and device loss.
+  // Build a rotated-ellipse SSR2 fixture (east/north cross-covariance xy = 60, xx = 100, yy = 64).
+  const rotRow = Buffer.alloc(128);
+  rotRow.writeUInt32LE(1, 0);
+  rotRow[4] = 1; rotRow[5] = 0; rotRow.writeUInt16LE(3, 6);
+  const rotUpper = [100, 0, 60, 0, 0, 0, 1, 0, 0, 0, 0, 64, 0, 0, 0, 1, 0, 0, 25, 0, 1];
+  rotUpper.forEach((v, idx) => rotRow.writeFloatLE(v, 32 + idx * 4));
+  rotRow.writeFloatLE(2.5, 116); rotRow.writeFloatLE(2.5, 120); rotRow.writeFloatLE(7.8147, 124);
+  const rotHead = Buffer.alloc(20);
+  rotHead.writeUInt32LE(16 + 128 + 24, 0);
+  rotHead.write("SS01", 4);
+  rotHead.writeUInt32LE(1, 12);
+  const rotTruth = Buffer.alloc(24);
+  rotTruth.writeFloatLE(10, 0);
+  const rotMeta = Buffer.from(JSON.stringify({ scenario: "rotated-2d" }));
+  const rotFileHead = Buffer.alloc(8);
+  rotFileHead.write("SSR2"); rotFileHead.writeUInt32LE(rotMeta.length, 4);
+  const rotatedFixture = { name: "rotated.ssr", mimeType: "application/octet-stream",
+    buffer: Buffer.concat([rotFileHead, rotMeta, rotHead, rotRow, rotTruth]) };
+
+  // Record WebGPU NEES & CSV on the rotated-ellipse fixture first.
+  await page.setInputFiles("#file", rotatedFixture);
+  await page.waitForFunction(() => document.querySelector("#scenario").textContent.includes("rotated-2d")
+    && document.querySelector("#nees").textContent.includes("NEES "));
+  const webgpuNees = await page.textContent("#nees");
+  const webgpuMetrics = await page.textContent("#metrics");
+  const dlGpu = page.waitForEvent("download");
+  await page.click("#export");
+  const csvGpu = readFileSync(await (await dlGpu).path(), "utf8");
+
+  // 1. Forced Canvas 2D (?renderer=2d): agrees on rotated ellipse, ID, scores and CSV.
+  await page.goto(site.resolvedUrls.local[0] + "?renderer=2d&producer=ws://127.0.0.1:65530");
+  await page.waitForFunction(() => document.querySelector("#rendererBadge").textContent === "2D");
+  await page.setInputFiles("#file", rotatedFixture);
+  await page.waitForFunction(() => document.querySelector("#scenario").textContent.includes("rotated-2d")
+    && document.querySelector("#nees").textContent.includes("NEES "));
+  assert.equal(await page.textContent("#nees"), webgpuNees);
+  assert.equal(await page.textContent("#metrics"), webgpuMetrics);
+  const dl2d = page.waitForEvent("download");
+  await page.click("#export");
+  const csv2d = readFileSync(await (await dl2d).path(), "utf8");
+  assert.equal(csv2d, csvGpu);
+  assert.ok(painted(await centre()), "Canvas 2D drew nothing for rotated ellipse");
+
+  await page.setInputFiles("#file", labelled);
+  await page.waitForFunction(() => document.querySelector("#tags").textContent.includes("<b>TEST</b>"));
+  assert.equal(await page.locator("#tags b").count(), 0);
+
+  // 2. Missing WebGPU adapter falls back automatically to Canvas 2D.
+  const ctxMissing = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+  const pMissing = await ctxMissing.newPage();
+  await pMissing.addInitScript(() => {
+    Object.defineProperty(navigator, "gpu", {
+      value: { requestAdapter: async () => null },
+      configurable: true,
+    });
+  });
+  await pMissing.goto(site.resolvedUrls.local[0] + "?producer=ws://127.0.0.1:65530");
+  await pMissing.waitForFunction(() => document.querySelector("#rendererBadge").textContent === "2D FALLBACK");
+  assert.match(await pMissing.textContent("#fallbackInfo"), /WebGPU.*Chrome/);
+  await pMissing.setInputFiles("#file", rotatedFixture);
+  await pMissing.waitForFunction(() => document.querySelector("#count").textContent === "1");
+  assert.ok(painted(await centre(pMissing)), "missing-adapter fallback drew nothing");
+  await ctxMissing.close();
+
+  // 3. Rejected WebGPU device falls back automatically to Canvas 2D.
+  const ctxRejected = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+  const pRejected = await ctxRejected.newPage();
+  await pRejected.addInitScript(() => {
+    Object.defineProperty(navigator, "gpu", {
+      value: {
+        requestAdapter: async () => ({
+          requestDevice: async () => {
+            throw Error("mock device rejected");
+          },
+        }),
+      },
+      configurable: true,
+    });
+  });
+  await pRejected.goto(site.resolvedUrls.local[0] + "?producer=ws://127.0.0.1:65530");
+  await pRejected.waitForFunction(() => document.querySelector("#rendererBadge").textContent === "2D FALLBACK");
+  assert.match(await pRejected.textContent("#fallbackInfo"), /mock device rejected/);
+  await pRejected.setInputFiles("#file", rotatedFixture);
+  await pRejected.waitForFunction(() => document.querySelector("#count").textContent === "1");
+  assert.ok(painted(await centre(pRejected)), "rejected-device fallback drew nothing");
+  await ctxRejected.close();
+
+  // 4. WebGPU device loss switches live to Canvas 2D and preserves the selected track ID.
+  await page.addInitScript(() => {
+    if (typeof GPUAdapter !== "undefined") {
+      const orig = GPUAdapter.prototype.requestDevice;
+      GPUAdapter.prototype.requestDevice = async function (...args) {
+        const dev = await orig.apply(this, args);
+        window.__lastGpuDevice = dev;
+        return dev;
+      };
+    }
+  });
+  await page.goto(site.resolvedUrls.local[0] + "?producer=ws://127.0.0.1:65530");
+  await page.waitForFunction(() => document.querySelector("#rendererBadge").textContent === "WEBGPU");
+  await page.setInputFiles("#file", overlap);
+  await page.waitForFunction(() => document.querySelector("#count").textContent === "2");
+  await page.selectOption("#pick", "2");
+  assert.equal(await page.locator("#pick").inputValue(), "2");
+  await page.evaluate(() => window.__lastGpuDevice.destroy());
+  await page.waitForFunction(() => document.querySelector("#rendererBadge").textContent === "2D FALLBACK");
+  assert.equal(await page.locator("#pick").inputValue(), "2");
+  assert.ok(painted(await centre()), "device-loss fallback drew nothing");
   assert.deepEqual(errors, []);
+
+  // Mobile layout & touch input checks: 390x844 portrait and 844x390 landscape.
+  const ctxMobile = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const pMobile = await ctxMobile.newPage();
+  const mobileErrors = [];
+  pMobile.on("pageerror", (e) => mobileErrors.push(e.message));
+  const runAxeOn = async (targetPage, label) => {
+    if (!(await targetPage.evaluate(() => Boolean(window.axe))))
+      await targetPage.evaluate(readFileSync(axePath, "utf8"));
+    const results = await targetPage.evaluate(() => window.axe.run());
+    const bad = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    assert.deepEqual(
+      bad,
+      [],
+      `axe ${label} violations: ` +
+        JSON.stringify(bad.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.map((n) => n.html) }))),
+    );
+  };
+  await pMobile.goto(site.resolvedUrls.local[0] + "?renderer=2d&producer=ws://127.0.0.1:65530");
+  await pMobile.waitForFunction(() => document.querySelector("#rendererBadge").textContent === "2D");
+  await pMobile.selectOption("#samples", "radar.ssr");
+  await pMobile.waitForFunction(() => document.querySelector("#count").textContent === "25");
+  // Drawer starts closed on phone viewport; check axe with drawer closed.
+  assert.equal(await pMobile.isVisible("#drawerBtn"), true);
+  assert.equal(await pMobile.isVisible("#inspector"), false);
+  assert.equal(await pMobile.getAttribute("#drawerBtn", "aria-expanded"), "false");
+  await runAxeOn(pMobile, "mobile-portrait-closed");
+  // Scrub timeline on phone viewport.
+  await pMobile.locator("input[type=range]").fill("120");
+  await pMobile.waitForFunction(() => parseFloat(document.querySelector("#time").textContent) > 0);
+  // Test synthetic multi-touch pinch zoom, two-finger pan, and single-finger tap to select.
+  await pMobile.click("#labels");
+  await pMobile.waitForFunction(() => document.querySelectorAll("#tags .track").length > 0);
+  const beforeTouch = await pMobile.evaluate(() => document.querySelector("#extent").textContent);
+  const tappedTrack = await pMobile.evaluate(() => {
+    const c = document.querySelector("canvas");
+    const rect = c.getBoundingClientRect();
+    const fire = (type, id, x, y) =>
+      c.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerId: id, pointerType: "touch", clientX: x, clientY: y,
+      }));
+    // Pinch zoom out/in + two-finger pan.
+    fire("pointerdown", 1, rect.left + 120, rect.top + 200);
+    fire("pointerdown", 2, rect.left + 220, rect.top + 200);
+    fire("pointermove", 2, rect.left + 300, rect.top + 240);
+    fire("pointermove", 1, rect.left + 100, rect.top + 230);
+    fire("pointerup", 1, rect.left + 100, rect.top + 230);
+    fire("pointercancel", 2, rect.left + 300, rect.top + 240);
+    // Tap a non-selected track label's position to select it.
+    const current = document.querySelector("#pick").value;
+    const tag = [...document.querySelectorAll("#tags .track")].find(
+      (el) => !el.classList.contains("selected") && el.textContent && el.textContent.trim() !== current,
+    );
+    if (!tag) return null;
+    const tr = tag.getBoundingClientRect();
+    const x = tr.left + 2;
+    const y = tr.top + 2;
+    fire("pointerdown", 3, x, y);
+    fire("pointerup", 3, x, y);
+    return tag.textContent.trim();
+  });
+  await pMobile.waitForTimeout(100);
+  assert.ok(tappedTrack, "expected a visible non-selected track label to tap");
+  assert.notEqual(await pMobile.evaluate(() => document.querySelector("#extent").textContent), beforeTouch);
+  // Open drawer, check focus & axe, select a track, then close with button and verify focus return.
+  await pMobile.click("#drawerBtn");
+  assert.equal(await pMobile.isVisible("#inspector"), true);
+  assert.equal(await pMobile.getAttribute("#drawerBtn", "aria-expanded"), "true");
+  assert.equal(await pMobile.evaluate(() => document.activeElement?.id), "closeDrawer");
+  await pMobile.selectOption("#pick", "2");
+  assert.equal(await pMobile.locator("#pick").inputValue(), "2");
+  await runAxeOn(pMobile, "mobile-portrait-open");
+  await pMobile.click("#closeDrawer");
+  assert.equal(await pMobile.isVisible("#inspector"), false);
+  assert.equal(await pMobile.getAttribute("#drawerBtn", "aria-expanded"), "false");
+  assert.equal(await pMobile.evaluate(() => document.activeElement?.id), "drawerBtn");
+  // Landscape 844x390: drawer still collapses, scrubbing + track selection + Escape close + axe pass.
+  await pMobile.setViewportSize({ width: 844, height: 390 });
+  assert.equal(await pMobile.isVisible("#drawerBtn"), true);
+  assert.equal(await pMobile.isVisible("#inspector"), false);
+  await runAxeOn(pMobile, "mobile-landscape-closed");
+  await pMobile.locator("input[type=range]").fill("200");
+  await pMobile.waitForFunction(() => parseFloat(document.querySelector("#time").textContent) >= 10);
+  await pMobile.click("#drawerBtn");
+  assert.equal(await pMobile.isVisible("#inspector"), true);
+  await pMobile.selectOption("#pick", "3");
+  assert.equal(await pMobile.locator("#pick").inputValue(), "3");
+  await runAxeOn(pMobile, "mobile-landscape-open");
+  await pMobile.keyboard.press("Escape");
+  assert.equal(await pMobile.isVisible("#inspector"), false);
+  assert.equal(await pMobile.evaluate(() => document.activeElement?.id), "drawerBtn");
+  assert.deepEqual(mobileErrors, []);
+  await ctxMobile.close();
 } catch (error) {
   // Say what the viewer showed, since CI has no screen to look at.
   for (const selector of ["#status", "#state", "#time", "#notice", "#count"])

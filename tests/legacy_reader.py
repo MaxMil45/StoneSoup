@@ -99,8 +99,13 @@ def _unpack_bare(buf: bytes) -> tuple[int, float, list[TrackRow]]:
         upper = tuple(float(x) for x in values[10:31])
         nis, avg, limit = float(values[31]), float(values[32]), float(values[33])
         unscored = (flags & 4) != 0
-        check = mean + upper if unscored else mean + upper + (nis, avg, limit)
-        if not all(math.isfinite(x) for x in check):
+        if not all(math.isfinite(x) for x in mean + upper):
+            raise ValueError("Invalid SS01 state")
+        scores = (nis, avg, limit)
+        if unscored:
+            if not all(math.isnan(x) for x in scores):
+                raise ValueError("Invalid SS01 state")
+        elif not all(math.isfinite(x) for x in scores):
             raise ValueError("Invalid SS01 state")
         cov = (upper[0], upper[2], upper[4], upper[11], upper[13], upper[18])
         lower = _factor_position(cov)

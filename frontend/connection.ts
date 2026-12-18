@@ -1,14 +1,17 @@
-import { el, slider } from "./dom.ts";
+import { el, slider, viewerMode } from "./dom.ts";
 import { decode } from "./frame.ts";
 import { type Frame } from "./history.ts";
 import { mergeLabels, showSource } from "./metadata.ts";
+import { LiveDecodeTracker } from "./recording.ts";
 import { history, state } from "./state.ts";
+
+const decodeTracker = new LiveDecodeTracker();
 
 export function connect() {
   let ws: WebSocket;
   try {
     const url = new URL(new URLSearchParams(location.search).get("producer")
-      ?? "ws://127.0.0.1:8765/compare");
+      ?? (viewerMode ? "ws://" + location.host + (viewerMode === "compare" ? "/compare" : "/") : "ws://127.0.0.1:8765/compare"));
     if (!["ws:", "wss:"].includes(url.protocol)) throw Error();
     ws = new WebSocket(url);
   } catch {
@@ -17,6 +20,7 @@ export function connect() {
     return;
   }
   ws.onopen = () => {
+    decodeTracker.reset();
     state.metadataPending = true;
     state.liveMetadata = {};
     showSource();
@@ -56,11 +60,17 @@ export function connect() {
         throw Error("Expected binary frame");
       frame = decode(e.data, state.ukf);
     } catch (error) {
+      const notice = decodeTracker.recordError(error);
       console.warn("Skipping invalid telemetry", error);
+      if (!state.renderFailed && !state.recorded) {
+        el("notice").textContent = notice;
+        el("notice").hidden = false;
+      }
       return;
     }
+    decodeTracker.recordValid();
     state.connected = true;
-    if (!state.renderFailed) el("notice").hidden = true;
+    if (!state.renderFailed && !state.recorded) el("notice").hidden = true;
     history.push(frame);
     slider.max = String(history.frames.length - 1);
   };
