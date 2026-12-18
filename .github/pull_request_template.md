@@ -2,6 +2,14 @@
 
 <!-- One or two sentences. Link the issue or the roadmap task. -->
 
+## How to reproduce or try it
+
+<!-- Steps, ideally with a bundled sample (turn.ssr, radar.ssr, compare.ssr) or examples/producer.py. -->
+
+## Expected behaviour
+
+<!-- What should happen before and after this change. -->
+
 ## Checks
 
 - [ ] `pytest` (repository root)

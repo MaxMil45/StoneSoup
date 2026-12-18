@@ -11,7 +11,7 @@ macOS or Linux:
 ```sh
 git clone https://github.com/MaxMil45/StoneSoup.git
 cd StoneSoup
-python -m venv .venv
+python3 -m venv .venv
 . .venv/bin/activate
 pip install -e ".[test]"
 (cd frontend && npm ci)
@@ -41,7 +41,7 @@ Run all four before you open a pull request. CI runs the same ones.
 | `frontend` | `npm test` | frame decoding, sessions, consistency maths, history and the bundled samples |
 | `frontend` | `npm run smoke` | builds, starts a producer and a static server, then drives Chrome through playback, the inspector, CSV export and rendering failures |
 
-`npm run smoke` starts the producer with the first `python` on your PATH, so run it in the shell where the virtual environment is active (otherwise it stops with "Producer exited"). It needs port 8765 free (stop any running demo) and an installed Chrome. It writes `frontend/smoke.png`, which git ignores. On a machine with no GPU, set `CI=1` first so that it uses SwiftShader (`CI=1 npm run smoke`, or `$env:CI=1` in PowerShell).
+`npm run smoke` starts the producer with `backend/.venv/Scripts/python.exe` or `backend/.venv/bin/python` if either exists (the `start` scripts create them), and otherwise with the first `python` on your PATH. Without `backend/.venv`, run it in the shell where your virtual environment is active, or it stops with "Producer exited". It needs port 8765 free (stop any running demo) and an installed Chrome. It writes `frontend/smoke.png`, which git ignores. On a machine with no GPU, set `CI=1` first so that it uses SwiftShader (`CI=1 npm run smoke`, or `$env:CI=1` in PowerShell).
 
 ## Branches and pull requests
 
@@ -66,7 +66,15 @@ This change touches the viewer only, and needs no new test.
 5. Run `pytest` from the root. It should pass without touching `tests/test_packets.py`, which confirms that the packet hashes are unchanged.
 6. Run the rest of the standard checks, commit with `git commit -am "Rename the turn sample"` and open a pull request against `main`.
 
-Revert the change if you only wanted to follow the steps: `git checkout main && git branch -D rename-turn-sample`.
+If you only wanted to follow the steps, restore the edited file and delete the branch, running these one at a time (Windows PowerShell 5.1 does not accept `&&`):
+
+```sh
+git checkout -- frontend/index.html
+git checkout main
+git branch -D rename-turn-sample
+```
+
+If you submit this as a real change, also update the sample's name in the README and in `.github/ISSUE_TEMPLATE/rendering_issue.yml`.
 
 ## Reporting a problem
 
