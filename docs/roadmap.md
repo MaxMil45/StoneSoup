@@ -4,7 +4,7 @@ Written 2026-12-18 against `main` at `bf1b0a0` (v0.1.0 is the only release, so e
 
 Do the tasks in order, one branch and one PR each, the same way PRs #1 to #15 were done.
 
-**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Task 6 is done (PR pending). Task 7 is next.
+**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6 and 7 are done (PRs #21 and this one). Task 8 is next.
 
 ## Rules for every task
 
@@ -103,7 +103,7 @@ The README is about 30 KB and mixes the quickstart with byte-level specs.
 
 ## Phase 3: features
 
-### 7. Particle filter support in `monitor()` (`particle-states`)
+### 7. (Done) Particle filter support in `monitor()` (`particle-states`)
 
 The monitor currently skips anything that isn't a `GaussianState`, so particle-filter trackers show nothing.
 
@@ -150,3 +150,6 @@ Don't start this until the owner has agreed the trailer format.
 - Task 5: the changelog is dated 2026-12-18. Change the date if the tag is pushed on another day.
 - Task 6: the README is 20.7 KB, down from 30.4 KB. Moved word for word: SS01, local access and comparison formats to `docs/formats.md`; External producers and Producer API to `docs/producers.md`; Scaling, the radar results paragraphs with their table (under a new heading "Radar comparison results") and Benchmark to `docs/performance.md`. The only text edits are three cross references in External producers that now link to `docs/formats.md`, and a one-line pointer to the radar results in the README. Every internal link and anchor resolves (checked with a script). The README links to the docs files by absolute URL on `main`, so they only work once this is merged.
 - Task 6: "Live mode", "State consistency", "Reproduce the warning", "CI" and "Verify" are still in the README. They are reference material too, so a later pass could trim them.
+- Task 7: particle updates are scored from the predicted measurement's weighted mean and sample covariance (`ParticleUpdater.predict_measurement` samples measurement noise, so R is included). A singular sample covariance gives a no-score row for particle tracks, while a Gaussian track with a bad innovation still raises, as before. A degenerate particle cloud is drawn with the smallest diagonal jitter (1e-9, 1e-6 or 1e-3 of the largest variance) that keeps it positive definite in float32, because the viewer rejects a whole frame with a covariance it cannot factor.
+- Task 7: flag bit 2 is not fully backwards compatible. Old viewers ignore the bit, but they throw on the NaN scores and drop the frame, so the formats page says to use matching versions. Only particle tracks without a usable measurement prediction produce such rows.
+- Task 7: ANIS alerts are frequent on the example's 300-particle tracks because the sample covariance is noisy. More particles help.

@@ -89,6 +89,12 @@ describe("review", () => {
     expect(samples).toHaveLength(7);
   });
 
+  it("never counts a row with no score as an alert", () => {
+    const blank = { id: 1, flags: 4, nis: NaN, avg: NaN, limit: NaN };
+    const frames = [single(0, [alert(1, 5)]), single(1, [blank]), single(2, [alert(1, 4)])];
+    expect(review(frames, 1).peaks).toEqual([0, 2]);
+  });
+
   it("splits a run at a sequence gap", () => {
     const frames = [single(0, [alert(1, 5)]), single(1, [alert(1, 6)]), single(3, [alert(1, 4)])];
     expect(review(frames, 1).peaks).toEqual([1, 2]);
@@ -153,6 +159,13 @@ describe("csv", () => {
     const f = single(0, [{ id: 4, sd: [1, 0, 1, 1, 1, 1] }], zero);
     expect(f.tracks[0].nees).toBeNaN();
     expect(csv([f], 4).split("\r\n")[1].split(",").slice(-2)).toEqual(["", ""]);
+  });
+
+  it("leaves the score columns blank for a row with no score", () => {
+    const f = single(0, [{ id: 4, flags: 4, nis: NaN, avg: NaN, limit: NaN, mean: [1.5, 2, 3.25, 4, 5, 6] }]);
+    const fields = csv([f], 4).split("\r\n")[1].split(",");
+    expect(fields.slice(3, 9)).toEqual(["1.5", "2", "3.25", "4", "5", "6"]);
+    expect(fields.slice(9, 13)).toEqual(["", "", "", "0"]); // nis, anis, anis_upper, alert
   });
 
   it("skips frames where the track is absent and ends every line with CRLF", () => {

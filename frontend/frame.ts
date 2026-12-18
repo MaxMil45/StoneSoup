@@ -25,7 +25,9 @@ function unpack(buf: ArrayBuffer, offset: number, size: number) {
   for (let p = 16; p < size; p += 128) {
     if (ids.has(u(p))) throw Error("Invalid SS01 state");
     ids.add(u(p));
-    for (let j = p / 4 + 2; j < p / 4 + 32; j++)
+    // Flag bit 2 marks a row with no NIS: its three scores are NaN.
+    const unscored = (d.getUint8(p + 5) & 4) !== 0;
+    for (let j = p / 4 + 2; j < p / 4 + (unscored ? 29 : 32); j++)
       if (!Number.isFinite(floats[j])) throw Error("Invalid SS01 state");
     const upper = floats.subarray(p / 4 + 8, p / 4 + 29);
     const cov = [upper[0], upper[2], upper[4], upper[11], upper[13], upper[18]];

@@ -2,6 +2,13 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/). Before 1.0, minor versions may change behaviour.
 
+## [Unreleased]
+
+### Added
+
+- **Particle filters:** `monitor()` draws `ParticleState` tracks as their weighted mean and covariance and scores them from the predicted measurement's sample covariance. Example: `examples/particle_tracker.py`.
+- **No-score rows:** SS01 flags bit 2 marks a row without a NIS (NaN scores). The viewer shows dashes, draws no plot point and raises no alert. Rows that never carry this bit are unchanged.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added
@@ -39,5 +46,6 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 First release: the WebGPU viewer, the demo producer, the `monitor()` adapter for Stone Soup trackers with ground truth and NEES, Jupyter support (`block=False`) and the SS01 and SSR formats.
 
+[Unreleased]: https://github.com/MaxMil45/StoneSoup/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/MaxMil45/StoneSoup/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/MaxMil45/StoneSoup/releases/tag/v0.1.0

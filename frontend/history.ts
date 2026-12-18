@@ -70,6 +70,7 @@ export function review(frames: Frame[], id: number) {
 
 // Nine significant digits suffice for a binary32 round trip.
 function decimal(value: number) {
+  if (Number.isNaN(value)) return "";
   const f = Math.fround(value);
   if (Object.is(f, -0)) return "-0";
   for (let digits = 1; digits <= 9; digits++) {

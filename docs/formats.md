@@ -10,13 +10,15 @@ One little-endian message per tick at ws://127.0.0.1:8765. Header fields are ASC
 |---|---|---|
 | 0 | u32 | Track ID |
 | 4 | u8 | Filter type (1 = EKF) |
-| 5 | u8 | Flags (bit 0 = high ANIS, bit 1 = coasting with repeated scores and bit 0 clear) |
+| 5 | u8 | Flags (bit 0 = high ANIS, bit 1 = coasting with repeated scores and bit 0 clear, bit 2 = no score) |
 | 6 | u16 | Measurement DOF |
 | 8 | 6 f32 | East, east velocity, north, north velocity, up, up velocity in m and m/s |
 | 32 | 21 f32 | Upper triangle including diagonal in row order |
 | 116 | f32 | Current NIS |
 | 120 | f32 | Average NIS in window |
 | 124 | f32 | Upper bound for that average |
+
+Bit 2 marks a row without a NIS, such as a particle update with no usable predicted measurement. Its three score fields (current NIS, average NIS and bound) are NaN, the viewer shows dashes, draws no plot point and raises no alert, and the row does not change the ANIS window. A coasting row for a track that has never had a score has bits 1 and 2 set. NaN is accepted in those three fields only when bit 2 is set. Viewers that predate the bit ignore flags they do not know, but they reject the NaN scores, so use matching versions.
 
 The renderer takes rows and columns 0, 2 and 4 of the covariance. Each cube spans ±3 in Cholesky coordinates. Forward substitution whitens the ray. The shader integrates a unit-peak Gaussian between the clipped sphere intersections using the error function and converts the integral to opacity. Derivative-based contours mark projected Mahalanobis radii 1 and 2. Translucent instances are sorted by center depth, so intersecting volumes can show blending artifacts.
 

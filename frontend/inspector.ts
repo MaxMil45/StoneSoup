@@ -128,7 +128,7 @@ export function inspect(frame: Frame) {
   el("state").innerHTML =
     (frame.pair ? "TRACKER " + (state.ukf ? "B" : "A") : t.type === 1 ? "EKF" : t.type === 2 ? "UKF" : "FILTER " + t.type) +
     " &nbsp; / &nbsp; " +
-    (t.flags & 2 ? "\u25cc COASTING" : t.flags & 1 ? '<span class="warn">⚠ HIGH ANIS</span>' : "● NOMINAL");
+    (t.flags & 2 ? "\u25cc COASTING" : t.flags & 4 ? "\u25cb NO SCORE" : t.flags & 1 ? '<span class="warn">⚠ HIGH ANIS</span>' : "● NOMINAL");
   document.querySelector("tbody")!.innerHTML = ["E", "N", "U"]
     .map(
       (a, i) =>
@@ -144,15 +144,16 @@ export function inspect(frame: Frame) {
   el("eig").textContent = eigen(t.cov)
     .map((v) => v.toFixed(0))
     .join("  ·  ");
+  const dash = (x: number) => (Number.isFinite(x) ? x.toFixed(2) : "\u2014");
   const metric = (label: string, x: number, y: number) =>
     "<div><span>" +
     label +
     '</span><span class="' +
     (x > y ? "warn" : "") +
     '">' +
-    x.toFixed(2) +
+    dash(x) +
     " / " +
-    y.toFixed(2) +
+    dash(y) +
     "</span></div>";
   el("metrics").style.filter = t.flags & 2 ? "grayscale(1) opacity(.55)" : "";
   el("metrics").innerHTML =
@@ -194,7 +195,7 @@ function drawPlot(frame: Frame) {
   const primary = series("track"), secondary = frame.sigma ? series("other") : [];
   const limits = mode === "ANIS" ? samples.map(s => s.track.limit) : [];
   const maximum = Math.max(mode === "NEES" ? 14.449 : mode === "ANIS" ? 6 : 0.001,
-    ...limits, ...primary.filter(Number.isFinite), ...secondary.filter(Number.isFinite));
+    ...limits.filter(Number.isFinite), ...primary.filter(Number.isFinite), ...secondary.filter(Number.isFinite));
   const y = (value: number) => 66 - 63 * value / maximum;
   function path(values: number[], style: string) {
     let d = "", start = true;
