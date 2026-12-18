@@ -1,4 +1,5 @@
 import { interval, nisBound } from "./consistency.ts";
+import { lostFramesBefore } from "./controller.ts";
 import { pos } from "./camera.ts";
 import { button, el, pick, slider } from "./dom.ts";
 import { eigen } from "./frame.ts";
@@ -129,11 +130,25 @@ export function inspect(frame: Frame) {
     el("ukf").textContent = "UKF " + b.toFixed(1) + " m";
     el("delta").textContent = "Δ ERROR  " + Math.abs(a - b).toFixed(2) + " m";
   }
+  let trailOldest = frame.time;
+  for (let i = cursor, age = 0; i >= 0 && age < 240; i--, age++) {
+    const f = history.frames[i];
+    if (f.seq + age !== frame.seq || !f.tracks.some((row) => row.id === t.id)) break;
+    trailOldest = f.time;
+  }
+  const trailSpan = Math.max(0, frame.time - trailOldest);
+  const lost = lostFramesBefore(history.frames, cursor);
+  const trailNote = state.trails && trailSpan > 0
+    ? "   ·   Trail " + (trailSpan < 4.9 ? Number(trailSpan.toFixed(2)) : Math.round(trailSpan)) + " s"
+    : "";
+  const gapNote = lost ? "   ·   " + lost + (lost === 1 ? " lost frame" : " lost frames") : "";
   el("motion").textContent =
     nameOf(t.id) +
     "   ·   " +
     Math.hypot(t.mean[1], t.mean[3], t.mean[5]).toFixed(1) +
-    " m/s   ·   Dashed line = 3 s projection";
+    " m/s   ·   Dashed line = 3 s projection" +
+    trailNote +
+    gapNote;
   pick.value = String(state.selected);
   el("state").innerHTML =
     (frame.pair ? "TRACKER " + (state.ukf ? "B" : "A") : t.type === 1 ? "EKF" : t.type === 2 ? "UKF" : "FILTER " + t.type) +
@@ -239,11 +254,13 @@ function drawPlot(frame: Frame) {
     path(primary, 'stroke="#66e6da"');
   const key = gospa ? "GOSPA (m)" : mode === "Error" ? "3D ERROR (m)" : mode === "NEES" ? "NEES · 95% BAND" : "ANIS";
   const shown = gospa ? scenes.length : samples.length;
-  const span = shown ? frame.time - frames[cursor - shown + 1].time : 0;
+  const span = shown ? Math.max(0, frame.time - frames[cursor - shown + 1].time) : 0;
   const seconds = span < 4.9 ? Number(span.toFixed(2)) : Math.round(span);
+  const lost = lostFramesBefore(frames, cursor);
+  const gap = lost ? ` · ${lost} LOST` : "";
   const faint = frame.sigma ? (state.ukf ? " · EKF faint" : " · UKF faint")
     : gospa && frame.pair ? (state.ukf ? " · A faint" : " · B faint") : "";
-  el("plotKey").textContent = key + " / LAST " + seconds + " S" + faint;
+  el("plotKey").textContent = key + " / LAST " + seconds + " S" + gap + faint;
 }
 export function initInspector() {
   button("ukf").onclick = () => choose(true);

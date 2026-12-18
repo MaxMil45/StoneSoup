@@ -20,7 +20,7 @@ Open the [hosted viewer](https://maxmil45.github.io/StoneSoup/) and choose **Sam
 
 The inspector compares instantaneous Euclidean position errors in metres. Click **EKF** or **UKF** to switch all estimates, covariance shells, alerts, history and CSV output. Both filters receive the same observations and prior. The constant-velocity and Cartesian measurement models are linear, so the extended and unscented filters agree within floating-point precision. The unmodeled turn affects both. At 19.15 s the position error is about 355.47 m.
 
-**Save session** captures the whole buffered review window including both filters and truth when available. Opening a file pauses at its first frame. Play runs at 20 Hz and stops at the end. Live data continues buffering separately. **Live** switches back when connected. Files stay local. The viewer accepts up to 1,600 frames and 32 MiB, whichever comes first (255 frames at 1,024 tracks), and rejects a larger file whole.
+**Save session** captures the whole buffered review window including both filters and truth when available. Opening a file pauses at its first frame. Play advances using the recording's timestamp deltas at the chosen speed (default `1×`, up to `10×`) and stops at the end. Live data continues buffering separately. **Live** switches back when connected. Files stay local. The viewer accepts up to 1,600 frames and 32 MiB, whichever comes first (255 frames at 1,024 tracks), and rejects a larger file whole.
 
 ## Run locally
 
@@ -144,8 +144,8 @@ For consistent Gaussian errors the two-sided 95% reference interval is [1.237, 1
 - **Fit view** frames the current estimates and visible truth positions. The grid spacing follows zoom. Sources other than `linear` and `radar` fit once on the first non-empty frame unless you have moved the camera.
 - The five-second plot shows **ANIS** and its upper bound. With matched truth in the window, choose **NEES** for the 95% band or **Error** for 3D position error in metres. The other filter appears faintly in paired EKF/UKF sessions. Independent trackers show only the selected tracker.
 - **Follow** centers the camera on the selected estimate. Pan to release the camera or use **Reset view** for the full grid.
-- **12 s trail** shows up to the last 240 estimated position changes. The white dashed line projects the current velocity three seconds forward. Neither is ground truth. The trail stops at sequence breaks.
-- Amber timeline marks show the highest ANIS in each uninterrupted run of alerts for the selected track. Use the chevrons to jump between peaks. The arrow keys step by 50 ms when the slider and selector are unfocused.
+- **Trail** shows up to the last 240 contiguous estimated position changes and reports its elapsed duration in the bottom readout alongside any lost-frame count. The white dashed line projects the current velocity three seconds forward. Neither is ground truth. The trail stops at sequence breaks.
+- Amber timeline marks show the highest ANIS in each uninterrupted run of alerts for the selected track. Use the chevrons to jump between peaks. The arrow keys step one frame at a time when the slider and selector are unfocused, and the playback speed menu scales replay from `0.25×` to `10×`.
 - Scrub to pause. Play resumes from the cursor. When the live buffer (up to 80 seconds) would overwrite a paused or replaying window, the viewer preserves that window until you click **Live**. Playback stops at the end of a preserved window.
 - **Export track CSV** downloads the selected track's entire review window, including sequence, simulation time, state, scores, threshold and alert flag. In loop mode the simulation clock and sequence restart every 40 seconds.
 

@@ -35,6 +35,11 @@ export function initPlayback() {
     }
   });
   el("pause").onclick = () => playback(!history.playing);
+  const speed = el("speed") as HTMLSelectElement;
+  speed.onchange = () => {
+    const value = Number(speed.value);
+    if (Number.isFinite(value) && value > 0) state.speed = value;
+  };
   slider.oninput = () => seek(+slider.value);
   el("live").onclick = () => {
     cancelPendingLoad();

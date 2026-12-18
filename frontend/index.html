@@ -108,7 +108,16 @@
       <button id="export" disabled>Export track CSV</button>
     </aside>
     <footer>
-      <button id="pause" aria-label="Pause">Ⅱ</button><b id="time">00.00 s</b
+      <button id="pause" aria-label="Pause">Ⅱ</button
+      ><select id="speed" aria-label="Playback speed">
+        <option value="0.25">0.25×</option>
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+        <option value="5">5×</option>
+        <option value="10">10×</option>
+      </select
+      ><b id="time">00.00 s</b
       ><button
         id="previous"
         aria-label="Previous alert peak"

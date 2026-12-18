@@ -1,6 +1,32 @@
 import { type Frame, type HistoryBuffer, review } from "./history.ts";
 import { history as defaultHistory, state as defaultState } from "./state.ts";
 
+export const DEFAULT_STEP_MS = 50;
+export const MAX_GAP_STEP_MS = 60_000;
+
+/**
+ * Compute the wall-clock replay interval (ms at 1x) between two consecutive frames.
+ * - Positive timestamp delta within 60 s: exact `(next.time - cur.time) * 1000`.
+ * - Repeated timestamp (`delta <= 0`) or loop reset (`next.seq <= cur.seq`): fallback cadence.
+ * - Large outage gap (`delta > 60 s`): clamped to 60 s so replay does not appear frozen.
+ */
+export function stepIntervalMs(cur: Frame, next: Frame, fallbackMs = DEFAULT_STEP_MS) {
+  const delta = next.time - cur.time;
+  if (next.seq <= cur.seq || !Number.isFinite(delta) || delta <= 0) return fallbackMs;
+  return Math.min(MAX_GAP_STEP_MS, delta * 1000);
+}
+
+/**
+ * Count lost frames immediately preceding `cursor` (sequence jump > 1 with monotonic time).
+ * Distinct from missed detections, which keep contiguous sequence numbers and set coasting bit 1.
+ */
+export function lostFramesBefore(frames: Frame[], cursor: number) {
+  if (cursor <= 0 || cursor >= frames.length) return 0;
+  const cur = frames[cursor], prev = frames[cursor - 1];
+  if (cur.seq <= prev.seq) return 0;
+  return Math.max(0, cur.seq - prev.seq - 1);
+}
+
 export interface ViewerRenderer {
   readonly lost?: boolean;
   render(frame: Frame | undefined, now: number, forceScene: boolean): void;
@@ -46,6 +72,7 @@ export class ViewerController {
   private seen: number;
   private prev = 0;
   private acc = 0;
+  private lastCursor = 0;
   private old: Frame | undefined;
   private oldId = 0;
   private readonly drawBound: (now: number) => void;
@@ -56,12 +83,20 @@ export class ViewerController {
     this.history = hooks.history ?? defaultHistory;
     this.state = hooks.state ?? defaultState;
     this.seen = this.state.revision;
+    this.lastCursor = this.history.cursor;
     this.drawBound = (now) => this.draw(now);
+  }
+
+  private fallbackStepMs() {
+    const meta = this.state.recorded ? this.state.fileMetadata : this.state.liveMetadata;
+    const rate = typeof meta.rate_hz === "number" ? meta.rate_hz : NaN;
+    return Number.isFinite(rate) && rate > 0 ? 1000 / rate : DEFAULT_STEP_MS;
   }
 
   start() {
     this.hooks.connect();
     this.prev = this.hooks.now();
+    this.lastCursor = this.history.cursor;
     this.hooks.schedule(this.drawBound);
   }
 
@@ -82,16 +117,23 @@ export class ViewerController {
     if (this.samples.length > 120) this.samples.shift();
 
     const { frames, playing } = this.history;
+    if (this.history.cursor !== this.lastCursor) this.acc = 0;
     if (playing && this.history.cursor < frames.length - 1) {
-      this.acc += dt;
-      this.history.cursor = Math.min(
-        frames.length - 1,
-        this.history.cursor + Math.floor(this.acc / 50),
-      );
-      this.acc %= 50;
-    } else {
+      const speed = Number.isFinite(this.state.speed) && this.state.speed > 0 ? this.state.speed : 1;
+      const fallback = this.fallbackStepMs();
+      this.acc += Math.max(0, dt) * speed;
+      while (this.history.cursor < frames.length - 1) {
+        const needed = stepIntervalMs(frames[this.history.cursor], frames[this.history.cursor + 1], fallback);
+        // 1 µs tolerance absorbs binary32 header timestamp rounding (e.g. fround(0.05) * 1000 = 50.0000007 ms).
+        if (this.acc + 1e-3 < needed) break;
+        this.acc = Math.max(0, this.acc - needed);
+        this.history.cursor++;
+      }
+      if (this.history.cursor === frames.length - 1) this.acc = 0;
+    } else if (this.history.cursor >= frames.length - 1) {
       this.acc = 0;
     }
+    this.lastCursor = this.history.cursor;
 
     const cursor = this.history.cursor;
     if (playing && frames !== this.history.live && cursor === frames.length - 1)

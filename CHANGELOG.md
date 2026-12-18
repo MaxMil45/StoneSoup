@@ -23,6 +23,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - Compatibility matrix in CI (`compat` job) testing Python 3.11 and 3.13 against `stonesoup==1.9` and latest `stonesoup>=1.9,<2` on Linux, plus representative Windows and macOS runs.
 - Frozen legacy format specification, hex test vectors and golden recordings: expanded `docs/formats.md` with exact byte offsets, hex vectors, the 24-byte `TEST` length-ambiguity hazard and a compatibility policy; added `tests/fixtures/scene_metrics.ssr`, `tests/fixtures/no_score.ssr`, `tests/fixtures/legacy_vectors.json`, a test-only Python reader (`tests/legacy_reader.py` reusing `unpack_frame`) and cross-language golden tests in pytest and vitest.
 - Extracted the renderer-independent `ViewerController` (`frontend/controller.ts`, tested with a stub renderer in `frontend/controller.test.ts`) from `frontend/renderer.ts` with no behaviour or DOM changes, preparing for the recording clock and Canvas 2D fallback.
+- **Recording clock and playback speed:** `ViewerController` now advances replay by frame timestamp deltas (`stepIntervalMs`) instead of a fixed 50 ms step, with a footer speed selector (`0.25×` to `10×`), fallback cadence for repeated timestamps and loop resets, a 60 s cap on huge gaps, and zero drift across pause and resume. Plot and motion readouts show elapsed trail duration and flag lost frames (`seq` jumps) distinctly from missed detections (coasting), while arrow keys remain single-frame steps.
 
 ## [0.2.0] - date set when tagged
 

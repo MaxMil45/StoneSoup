@@ -316,6 +316,12 @@ input {
   width: 2px;
   height: 8px;
 }
+#speed {
+  width: auto;
+  margin: 0;
+  padding: 6px 8px;
+  font: 12px Consolas, monospace;
+}
 #time {
   min-width: 60px;
 }
