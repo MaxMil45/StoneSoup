@@ -30,10 +30,11 @@
         <option value="compare.ssr">Two trackers · process noise</option>
       </select>
       <button id="save" disabled>Save session</button
-      ><button id="open">Open session</button>
+      ><button id="open">Open session</button
+      ><button id="drawerBtn" type="button" aria-expanded="false" aria-controls="inspector" aria-label="Toggle inspector">Inspector</button>
       <input type="file" hidden id="file" accept=".ssr" />
-      <span id="status">Connecting</span><b id="count">—</b> TRACKS
-      <b id="perf">—</b> MS P95
+      <span id="status">Connecting</span><span class="stat"><b id="count">—</b> TRACKS</span>
+      <span class="stat"><b id="perf">—</b> MS P95</span>
     </header>
     <main>
       <canvas></canvas>
@@ -66,7 +67,11 @@
         </div>
       </div>
     </main>
-    <aside aria-label="Track inspector">
+    <aside id="inspector" aria-label="Track inspector">
+      <div class="drawer-head">
+        <span>TRACK INSPECTOR</span>
+        <button id="closeDrawer" type="button" aria-label="Close inspector">×</button>
+      </div>
       <section>
         TRACK INSPECTOR<select aria-label="Track" id="pick"></select>
         <div id="state"></div>
@@ -88,7 +93,7 @@
       </section>
       <section>
         MEAN STATE
-        <table aria-label="Mean state in ENU coordinates">
+        <table id="meanState" aria-label="Mean state in ENU coordinates">
           <thead>
             <tr>
               <th scope="col">Axis</th>
@@ -115,6 +120,24 @@
         <svg id="plot" viewBox="0 0 220 68" role="img" aria-labelledby="plotKey" aria-describedby="plotSummary"></svg>
         <div class="key" id="plotKey">ANIS</div>
         <div class="key" id="plotSummary"></div>
+      </section>
+      <section id="trackTableSection">
+        TRACKS
+        <div class="track-table-wrap">
+          <table id="trackTable" aria-label="Tracked targets">
+            <thead>
+              <tr>
+                <th scope="col" aria-sort="ascending"><button type="button" data-sort="id">ID</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="label">Label</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="nis">NIS</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="anis">ANIS</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="nees">NEES</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="alert">State</button></th>
+              </tr>
+            </thead>
+            <tbody id="trackTableBody"></tbody>
+          </table>
+        </div>
       </section>
       <div class="help">
         Drag to orbit · Shift-drag to pan<br />Scroll to zoom · Click to inspect · Press ? for shortcuts
