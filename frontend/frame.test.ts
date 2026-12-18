@@ -427,3 +427,17 @@ describe("frozen legacy vectors and golden files", () => {
     });
   }
 });
+
+describe("named golden frame", () => {
+  it("decodes the Python codec's recording with generic and particle rows and an unscored row", () => {
+    const raw = readFileSync(new URL("../tests/fixtures/golden.ssr", import.meta.url));
+    const { frames, metadata } = openSession(buffer(raw));
+    expect(metadata.scenario).toBe("golden");
+    expect(frames).toHaveLength(1);
+    const [a, b, c] = frames[0].tracks;
+    expect([a.type, b.type, c.type]).toEqual([0, 3, 0]);
+    expect([a.flags, b.flags, c.flags]).toEqual([0, 1, 4]);
+    expect(a.nis).toBe(2.5);
+    expect(Number.isNaN(c.nis)).toBe(true);
+  });
+});

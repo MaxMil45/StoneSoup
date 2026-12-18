@@ -5,97 +5,15 @@ import ipaddress
 import json
 import re
 import socket
-import struct
-from collections import deque
-from functools import lru_cache
 
 import numpy as np
-from scipy.stats import chi2
+from stonesoup_webgpu_codec import HEADER, ROW, UPPER, FrameEncoder, _bound, unpack_frame  # noqa: F401
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-HEADER = struct.Struct("<4sIIf")
-ROW = struct.Struct("<IBBH30f")
-UPPER = np.triu_indices(6)
 
-
-def unpack_frame(buf):
-    """Return sequence, elapsed seconds and row tuples from one bare SS01 packet."""
-    if len(buf) < HEADER.size:
-        raise ValueError("Invalid SS01 frame")
-    magic, seq, count, seconds = HEADER.unpack_from(buf)
-    if magic != b"SS01" or len(buf) != HEADER.size + count * ROW.size:
-        raise ValueError("Invalid SS01 frame")
-    return seq, seconds, list(ROW.iter_unpack(buf[HEADER.size :]))
-
-
-@lru_cache(maxsize=4096)
-def _bound(total_dof, count):
-    # Sum of `count` independent NIS values with `total_dof` degrees of freedom in all
-    # is chi-square(total_dof), so the average has a one-sided 95% bound of that over count.
-    return float(chi2.ppf(0.95, total_dof) / count)
-
-
-class StoneSoupWebGPUStream:
-    """Call plot_tracks with {id: GaussianState or Track} and fresh NIS scores.
-
-    dof is the default measurement DOF of a row. plot_tracks(dofs={id: dof}) overrides it per
-    track and update. A window can mix DOFs: its ANIS is sum(NIS)/n against
-    chi-square(sum of the DOFs, 0.95)/n.
-    """
-
-    def __init__(self, window=10, dof=3):
-        self.window = window
-        self.dof = dof
-        self.history = {}
-        self.seq = 0
-
-    def plot_tracks(self, tracks, nis, seconds, filter_type=1, *, coasting=(), unscored=(), dofs=None):
-        # dofs maps a track to its measurement DOF for this scan. A coasting track repeats
-        # the DOF of its last update.
-        dofs = dofs or {}
-        # Rows in unscored carry no NIS: flag bit 2 is set and the three scores are NaN.
-        for key in tracks:
-            if key not in unscored and key not in (self.history if key in coasting else nis):
-                raise ValueError(f"Missing NIS for track {key}")
-        for key in self.history.keys() - tracks.keys():
-            del self.history[key]
-        buf = bytearray(HEADER.size + ROW.size * len(tracks))
-        HEADER.pack_into(buf, 0, b"SS01", self.seq, len(tracks), seconds)
-        # Keep struct range checks for integer fields and write floats in place.
-        rows = np.frombuffer(buf, dtype="<f4", offset=HEADER.size).reshape(-1, 32)
-        for i, (key, state) in enumerate(tracks.items()):
-            history = self.history.get(key)
-            dof = dofs.get(key, history[-1][1] if key in coasting and history else self.dof)
-            if key in unscored:
-                struct.pack_into(
-                    "<IBBH", buf, HEADER.size + i * ROW.size, key, filter_type, 6 if key in coasting else 4, dof
-                )
-                rows[i, 2:8] = np.asarray(state.state_vector).reshape(6)
-                rows[i, 8:29] = np.asarray(state.covar)[UPPER]
-                rows[i, 29:] = np.nan
-                continue
-            scores = self.history.get(key)
-            if scores is None:
-                scores = self.history[key] = deque(maxlen=self.window)
-            if key not in coasting:
-                scores.append((float(nis[key]), dof))
-            avg = sum(score for score, _ in scores) / len(scores)
-            limit = _bound(sum(d for _, d in scores), len(scores))
-            struct.pack_into(
-                "<IBBH",
-                buf,
-                HEADER.size + i * ROW.size,
-                key,
-                filter_type,
-                2 if key in coasting else int(avg > limit),
-                dof,
-            )
-            rows[i, 2:8] = np.asarray(state.state_vector).reshape(6)
-            rows[i, 8:29] = np.asarray(state.covar)[UPPER]
-            rows[i, 29:] = scores[-1][0], avg, limit
-        self.seq += 1
-        return bytes(buf)
+class StoneSoupWebGPUStream(FrameEncoder):
+    """The SS01 encoder from ``stonesoup_webgpu_codec`` plus a WebSocket sender."""
 
     async def run(self, socket, frames, hz=20):
         loop = asyncio.get_running_loop()

@@ -39,8 +39,13 @@ stonesoup-webgpu = "stonesoup_webgpu.viewer:cli"
 stonesoup-webgpu-demo = "stonesoup_webgpu.demo:cli"
 
 [tool.setuptools]
-packages = ["stonesoup_webgpu"]
+packages = ["stonesoup_webgpu", "stonesoup_webgpu_codec"]
 include-package-data = false
+
+# One source for the codec: the wheel ships it beside the monitor, and codec/ builds it alone without Stone Soup.
+[tool.setuptools.package-dir]
+stonesoup_webgpu = "stonesoup_webgpu"
+stonesoup_webgpu_codec = "codec/stonesoup_webgpu_codec"
 
 [tool.setuptools.package-data]
 stonesoup_webgpu = ["_viewer/*", "_viewer/**/*"]
@@ -48,7 +53,7 @@ stonesoup_webgpu = ["_viewer/*", "_viewer/**/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # The repo root exposes examples/, backend/ exposes the stream.py shim used by start scripts.
-pythonpath = [".", "backend"]
+pythonpath = [".", "backend", "codec"]
 
 [tool.ruff]
 target-version = "py311"
