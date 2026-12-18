@@ -1,8 +1,10 @@
+import { createRequire } from "node:module";
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+const axePath = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 const python =
   ["../backend/.venv/Scripts/python.exe", "../backend/.venv/bin/python"].find(
     existsSync,
@@ -81,6 +83,26 @@ try {
   );
   assert.match(await page.textContent("#anees"), /EKF [0-9.]+ \/ UKF [0-9.]+/);
   assert.match(await page.textContent("#nees"), /NEES [0-9.]+/);
+  // Keyboard & accessibility pass on the populated alert view.
+  assert.match(await page.textContent("#plotSummary"), /above bound — alert/);
+  assert.match(await page.textContent("#metrics"), /⚠/);
+  await page.keyboard.press("?");
+  assert.equal(await page.isVisible("#shortcuts"), true);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.isVisible("#shortcuts"), false);
+  await page.keyboard.press("a");
+  await page.keyboard.press("+");
+  await page.keyboard.press("r");
+  await page.click("#palette");
+  assert.equal(await page.getAttribute("#palette", "aria-pressed"), "true");
+  await page.click("#palette");
+  const runAxe = async (label) => {
+    if (!(await page.evaluate(() => Boolean(window.axe)))) await page.addScriptTag({ path: axePath });
+    const results = await page.evaluate(() => window.axe.run());
+    const bad = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    assert.deepEqual(bad, [], `axe ${label} violations: ` + JSON.stringify(bad.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.map((n) => n.html) }))));
+  };
+  await runAxe("populated");
   await page.click("#follow");
   await page.waitForTimeout(200);
   await page.screenshot({ path: "smoke.png" });
@@ -222,6 +244,18 @@ try {
   assert.match(await page.textContent("#scene"), /1 MISSED.*1 FALSE.*2 ID SWITCHES/);
   await page.click("#modes button:has-text('GOSPA')");
   await page.waitForFunction(() => document.querySelector("#plotKey").textContent.startsWith("GOSPA (m)"));
+  // Empty scene (0 tracks) axe check.
+  const emptyFrame = Buffer.alloc(20);
+  emptyFrame.writeUInt32LE(16, 0);
+  emptyFrame.write("SS01", 4);
+  const emptyMeta = Buffer.from(JSON.stringify({ scenario: "empty-a11y" }));
+  const emptyHead = Buffer.alloc(8);
+  emptyHead.write("SSR2");
+  emptyHead.writeUInt32LE(emptyMeta.length, 4);
+  await page.setInputFiles("#file", { name: "empty.ssr", mimeType: "application/octet-stream",
+    buffer: Buffer.concat([emptyHead, emptyMeta, emptyFrame]) });
+  await page.waitForFunction(() => document.querySelector("#count").textContent === "0");
+  await runAxe("empty");
   await page.click("#live");
   await page.waitForFunction(() => document.querySelector("#status").textContent.includes("LIVE"));
   await page.evaluate(() => {

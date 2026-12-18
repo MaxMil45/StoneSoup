@@ -1,3 +1,4 @@
+import { type PlotMode, summarizePlot } from "./a11y.ts";
 import { interval, nisBound } from "./consistency.ts";
 import { lostFramesBefore } from "./controller.ts";
 import { pos } from "./camera.ts";
@@ -170,16 +171,21 @@ export function inspect(frame: Frame) {
     .map((v) => v.toFixed(0))
     .join("  ·  ");
   const dash = (x: number) => (Number.isFinite(x) ? x.toFixed(2) : "\u2014");
-  const metric = (label: string, x: number, y: number) =>
-    "<div><span>" +
-    label +
-    '</span><span class="' +
-    (x > y ? "warn" : "") +
-    '">' +
-    dash(x) +
-    " / " +
-    dash(y) +
-    "</span></div>";
+  const metric = (label: string, x: number, y: number) => {
+    const over = Number.isFinite(x) && Number.isFinite(y) && x > y;
+    return (
+      "<div><span>" +
+      label +
+      '</span><span class="' +
+      (over ? "warn" : "") +
+      '">' +
+      (over ? "⚠ " : "") +
+      dash(x) +
+      " / " +
+      dash(y) +
+      "</span></div>"
+    );
+  };
   el("metrics").style.filter = t.flags & 2 ? "grayscale(1) opacity(.55)" : "";
   el("metrics").innerHTML =
     metric("NIS", t.nis, nisBound(t.dof)) + metric("ANIS", t.avg, t.limit);
@@ -247,11 +253,30 @@ function drawPlot(frame: Frame) {
     });
     return d ? `<path d="${d}" fill="none" stroke-width="1.6" stroke-linecap="round" ${style}/>` : "";
   }
+  const accent = state.cvdPalette ? "#56b4e9" : "#66e6da";
+  const alertStroke = state.cvdPalette ? "#e69f00" : "#ffc06a";
+  const otherStroke = state.cvdPalette ? "#cc79a7" : "#b8caff";
+  // Non-colour diamond cue at the highest plotted point.
+  let peakIndex = -1, peakVal = -Infinity;
+  primary.forEach((v, idx) => {
+    if (Number.isFinite(v) && v > peakVal) {
+      peakVal = v;
+      peakIndex = idx;
+    }
+  });
+  const peakMarker = peakIndex >= 0
+    ? (() => {
+        const px = (100 - primary.length + peakIndex) * 2.2;
+        const py = y(peakVal);
+        const over = mode === "ANIS" && Number.isFinite(limits[peakIndex]) && peakVal > limits[peakIndex];
+        return `<polygon points="${px},${py - 4} ${px + 4},${py} ${px},${py + 4} ${px - 4},${py}" fill="${over ? alertStroke : accent}" stroke="#08121c" stroke-width="0.8"/>`;
+      })()
+    : "";
   const reference = mode === "NEES"
-    ? `<rect width="220" y="${y(14.449)}" height="${y(1.237)-y(14.449)}" fill="#ffc06a22" stroke="#ffc06a88"/>`
-    : path(limits, 'stroke="#ffc06a" stroke-dasharray="4 4"');
-  el("plot").innerHTML = reference + path(secondary, 'stroke="#b8caff" opacity=".55"') +
-    path(primary, 'stroke="#66e6da"');
+    ? `<rect width="220" y="${y(14.449)}" height="${y(1.237)-y(14.449)}" fill="${alertStroke}22" stroke="${alertStroke}88"/>`
+    : path(limits, `stroke="${alertStroke}" stroke-dasharray="4 4"`);
+  el("plot").innerHTML = reference + path(secondary, `stroke="${otherStroke}" opacity=".55"`) +
+    path(primary, `stroke="${accent}"`) + peakMarker;
   const key = gospa ? "GOSPA (m)" : mode === "Error" ? "3D ERROR (m)" : mode === "NEES" ? "NEES · 95% BAND" : "ANIS";
   const shown = gospa ? scenes.length : samples.length;
   const span = shown ? Math.max(0, frame.time - frames[cursor - shown + 1].time) : 0;
@@ -261,6 +286,13 @@ function drawPlot(frame: Frame) {
   const faint = frame.sigma ? (state.ukf ? " · EKF faint" : " · UKF faint")
     : gospa && frame.pair ? (state.ukf ? " · A faint" : " · B faint") : "";
   el("plotKey").textContent = key + " / LAST " + seconds + " S" + gap + faint;
+  el("plotSummary").textContent = summarizePlot({
+    mode: mode as PlotMode,
+    values: primary,
+    limits,
+    spanSeconds: seconds,
+    lostFrames: lost,
+  });
 }
 export function initInspector() {
   button("ukf").onclick = () => choose(true);

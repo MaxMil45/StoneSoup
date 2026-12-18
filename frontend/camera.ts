@@ -1,3 +1,4 @@
+import { KEYBOARD_SHORTCUTS } from "./a11y.ts";
 import { button, canvas, el } from "./dom.ts";
 import { eigen } from "./frame.ts";
 import type { Frame } from "./history.ts";
@@ -92,6 +93,94 @@ export function initCamera() {
     const frame = history.frames[history.cursor];
     if (frame) fit(frame);
   };
+  const paletteBtn = button("palette");
+  paletteBtn.onclick = () => {
+    state.cvdPalette = !state.cvdPalette;
+    paletteBtn.ariaPressed = String(state.cvdPalette);
+    if (state.cvdPalette) document.documentElement.dataset.palette = "cvd";
+    else delete document.documentElement.dataset.palette;
+    state.revision++;
+  };
+  const shortcuts = el("shortcuts");
+  const list = el("shortcutsList");
+  list.replaceChildren(
+    ...KEYBOARD_SHORTCUTS.flatMap(([key, desc]) => {
+      const dt = document.createElement("dt");
+      dt.textContent = key;
+      const dd = document.createElement("dd");
+      dd.textContent = desc;
+      return [dt, dd];
+    }),
+  );
+  const toggleHelp = (open?: boolean) => {
+    const show = open ?? shortcuts.hidden;
+    shortcuts.hidden = !show;
+    if (show) button("closeHelp").focus();
+    else button("helpBtn").focus();
+  };
+  button("helpBtn").onclick = () => toggleHelp();
+  button("closeHelp").onclick = () => toggleHelp(false);
+  shortcuts.onclick = (e) => {
+    if (e.target === shortcuts) toggleHelp(false);
+  };
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !shortcuts.hidden) {
+      e.preventDefault();
+      toggleHelp(false);
+      return;
+    }
+    if (
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      e.target instanceof HTMLSelectElement ||
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement
+    )
+      return;
+    if (e.key === "?") {
+      e.preventDefault();
+      toggleHelp();
+      return;
+    }
+    if (!shortcuts.hidden) return;
+    const k = e.key.toLowerCase();
+    if (k === "a" || k === "d") {
+      e.preventDefault();
+      state.autoFit = false;
+      cam.yaw += (k === "a" ? 1 : -1) * 0.12;
+    } else if (k === "w" || k === "s") {
+      e.preventDefault();
+      state.autoFit = false;
+      cam.pitch = Math.max(0.06, Math.min(1.56, cam.pitch + (k === "w" ? -0.1 : 0.1)));
+    } else if (k === "i" || k === "k" || k === "j" || k === "l") {
+      e.preventDefault();
+      state.autoFit = false;
+      follow(false);
+      const { horizontal, vertical } = cameraAxes();
+      const step = cam.range * 0.08;
+      const dx = k === "l" ? step : k === "j" ? -step : 0;
+      const dy = k === "i" ? step : k === "k" ? -step : 0;
+      cam.target = cam.target.map((v, idx) => v + dx * horizontal[idx] + dy * vertical[idx]);
+    } else if (k === "q" || k === "+" || k === "=" || k === "e" || k === "-") {
+      e.preventDefault();
+      state.autoFit = false;
+      const factor = k === "q" || k === "+" || k === "=" ? 0.85 : 1.18;
+      cam.range = Math.min(18000 * cam.baseScale, Math.max(140 * cam.baseScale, cam.range * factor));
+    } else if (k === "r") {
+      e.preventDefault();
+      state.autoFit = false;
+      reset();
+    } else if (k === "f") {
+      e.preventDefault();
+      state.autoFit = false;
+      const frame = history.frames[history.cursor];
+      if (frame) fit(frame);
+    } else if (k === "t") {
+      e.preventDefault();
+      button("truth").click();
+    }
+  });
   canvas.oncontextmenu = (e) => e.preventDefault();
   canvas.onpointerdown = (e) => {
     canvas.setPointerCapture(e.pointerId);
