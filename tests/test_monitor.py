@@ -577,7 +577,7 @@ def test_handle_type():
     handle = monitor(endless(), port=0, rate_hz=1000, block=False)
     try:
         assert isinstance(handle, MonitorHandle)
-        assert handle.viewer_url.startswith("https://maxmil45.github.io/StoneSoup/?producer=ws%3A")
+        assert handle.hosted_url.startswith("https://maxmil45.github.io/StoneSoup/?producer=ws%3A")
     finally:
         handle.stop()
 

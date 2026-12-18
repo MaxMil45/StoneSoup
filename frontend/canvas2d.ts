@@ -9,6 +9,10 @@ import { history, state } from "./state.ts";
 
 export { ellipse2d, type Ellipse2D };
 
+function labelText(text: string) {
+  return clean(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+}
+
 function niceStep(span: number) {
   const raw = Math.max(1e-3, span / 8);
   const p = 10 ** Math.floor(Math.log10(raw));
@@ -87,12 +91,18 @@ export function createCanvas2DRenderer(): ViewerRenderer {
       ctx.strokeStyle = gridColor;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      for (let e = Math.ceil(minE / step) * step; e <= maxE; e += step) {
+      // niceStep spans at most eight intervals. Bound the count even when
+      // adding a grid step at a large world coordinate would round back to itself.
+      for (let i = 0; i < 12; i++) {
+        const e = (Math.ceil(minE / step) + i) * step;
+        if (e > maxE) break;
         const x = toX(e);
         ctx.moveTo(x, 0);
         ctx.lineTo(x, h);
       }
-      for (let n = Math.ceil(minN / step) * step; n <= maxN; n += step) {
+      for (let i = 0; i < 12; i++) {
+        const n = (Math.ceil(minN / step) + i) * step;
+        if (n > maxN) break;
         const y = toY(n);
         ctx.moveTo(0, y);
         ctx.lineTo(w, y);
@@ -130,12 +140,12 @@ export function createCanvas2DRenderer(): ViewerRenderer {
         ctx.arc(ox, oy, 8, 0, Math.PI * 2);
         ctx.stroke();
         tags.push(
-          `<span class="track" style="left:${ox + 10}px;top:${oy - 8}px">${clean(origin.name ?? "") || "ORIGIN"}</span>`,
+          `<span class="track" style="left:${ox + 10}px;top:${oy - 8}px">${labelText(origin.name ?? "") || "ORIGIN"}</span>`,
         );
         for (const tick of grat.ticks) {
           const tx = toX(tick.x), ty = toY(tick.y);
           if (tx >= 4 && tx <= w - 40 && ty >= 4 && ty <= h - 16)
-            tags.push(`<span class="track" style="left:${tx}px;top:${ty}px">${clean(tick.text)}</span>`);
+            tags.push(`<span class="track" style="left:${tx}px;top:${ty}px">${labelText(tick.text)}</span>`);
         }
       }
 
@@ -254,10 +264,10 @@ export function createCanvas2DRenderer(): ViewerRenderer {
 
         if (isSelected) {
           tags.push(
-            `<span class="selected" style="left:${x}px;top:${y}px">${clean(nameOf(t.id))} · ${Math.round(t.mean[4])} m</span>`,
+            `<span class="selected" style="left:${x}px;top:${y}px">${labelText(nameOf(t.id))} · ${Math.round(t.mean[4])} m</span>`,
           );
         } else if (showLabels && x > -80 && x < w + 80 && y > -20 && y < h + 20) {
-          tags.push(`<span class="track" style="left:${x + 6}px;top:${y - 6}px">${clean(nameOf(t.id))}</span>`);
+          tags.push(`<span class="track" style="left:${x + 6}px;top:${y - 6}px">${labelText(nameOf(t.id))}</span>`);
         }
       }
 
