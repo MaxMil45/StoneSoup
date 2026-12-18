@@ -143,6 +143,7 @@ class _Encoder:
         self.truth_gate = truth_gate
         self.ids = {}
         self.noscore = set()  # Keys whose latest row has no NIS
+        self.dofs = {}  # Key -> DOF of its latest measurement
         self.links = {}
         self.stream = None
 
@@ -189,8 +190,6 @@ class _Encoder:
                 if stream is None:
                     self.stream = stream = StoneSoupWebGPUStream(dof=dof)
                     stream.seq = tick
-                elif dof != stream.dof:
-                    raise ValueError("monitor requires a fixed measurement dimension across all tracks")
                 if delta is not None:
                     try:
                         score = float(delta @ np.linalg.solve(covar, delta))
@@ -203,6 +202,7 @@ class _Encoder:
                             raise ValueError(f"Invalid NIS for track {track.id}")
                         score = None
                 key = ids.setdefault(str(track.id), len(ids) + 1)
+                self.dofs[key] = dof  # Each row carries its own measurement's DOF
                 if score is None:
                     unscored.add(key)
                 else:
@@ -244,7 +244,8 @@ class _Encoder:
             # Initial empty scans have no measurement dimension yet.
             packet = HEADER.pack(b"SS01", tick, 0, seconds)
         else:
-            packet = stream.plot_tracks(states, scores, seconds, coasting=coasting, unscored=unscored)
+            packet = stream.plot_tracks(states, scores, seconds, coasting=coasting, unscored=unscored,
+                                         dofs={k: self.dofs[k] for k in states if k in self.dofs})
         if truths is not None:
             vectors = _truth_vectors(truths, stamp)
             packet += _truth_rows(vectors, states, self.links, self.truth_gate)

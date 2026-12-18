@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chiSquare, interval, nees } from "./consistency.ts";
+import { chiSquare, interval, nees, nisBound } from "./consistency.ts";
 
 // Packed upper triangle (row order) of a diagonal covariance.
 const diag = (v: number[]) => {
@@ -80,5 +80,18 @@ describe("nees", () => {
     const a = nees([1, 2, 3, 4, 5, 6], [0, 0, 0, 0, 0, 0], upper);
     nees([9, 9, 9, 9, 9, 9], [0, 0, 0, 0, 0, 0], diag([2, 2, 2, 2, 2, 2]));
     expect(nees([1, 2, 3, 4, 5, 6], [0, 0, 0, 0, 0, 0], upper)).toBe(a);
+  });
+});
+
+describe("nisBound", () => {
+  it("uses the row's DOF for the single-NIS bound", () => {
+    // scipy: chi2.ppf(.95, 2) = 5.991464547107979, chi2.ppf(.95, 3) = 7.814727903251179
+    relative(nisBound(2), 5.991464547107979);
+    relative(nisBound(3), 7.814727903251179);
+  });
+
+  it("is NaN for an unsupported DOF", () => {
+    expect(nisBound(0)).toBeNaN();
+    expect(nisBound(65535)).toBeNaN();
   });
 });

@@ -511,12 +511,84 @@ def test_particle_and_gaussian_tracks_share_a_scan():
     assert n == 2 and rows[0][3] == rows[1][3] == 2
 
 
-def test_mixed_measurement_dimension_is_still_rejected_for_particles():
-    odd = cloud(0)
+def update_dof(seconds, dof, nis, state=(10., 1., 20., 2., 30., 3.)):
+    """A Gaussian update with `dof` measured position axes whose NIS is exactly `nis`."""
+    ndim = len(state)
+    stamp = at(seconds)
+    model = LinearGaussian(ndim, [0, 2, 4][:dof], np.eye(dof))
+    vector = np.array(state, dtype=float).reshape(-1, 1)
+    prior = GaussianStatePrediction(vector, np.eye(ndim), timestamp=stamp)
+    miss = np.zeros((dof, 1))
+    miss[0] = np.sqrt(nis)  # S = I, so NIS = miss squared
+    detection = Detection(miss, timestamp=stamp, measurement_model=model)
+    expected = GaussianMeasurementPrediction(np.zeros((dof, 1)), np.eye(dof), timestamp=stamp)
+    return GaussianStateUpdate(vector, np.eye(ndim), SingleHypothesis(prior, detection, expected),
+                               timestamp=stamp)
+
+
+def test_each_row_carries_its_own_measurement_dof():
+    scan = [track("a", update_dof(0, 2, 1.)), track("b", update_dof(0, 3, 1.))]
+    (rows, n), = one([(at(0), scan)])
+    assert n == 2 and [r[3] for r in rows] == [2, 3]
+
+
+def test_measurement_dof_may_change_within_one_track():
+    scans = [(at(i), [track("a", update_dof(i, 3 if i % 2 else 2, 1.))]) for i in range(4)]
+    assert [rows[0][3] for rows, _ in one(scans)] == [2, 3, 2, 3]
+
+
+def test_anis_window_spanning_a_dof_change_uses_the_summed_dof():
+    from scipy.stats import chi2
+
+    nis, dofs = [1., 4., 2., 9., 5.], [2, 2, 3, 3, 2]
+    scans = [(at(i), [track("a", update_dof(i, d, v))]) for i, (v, d) in enumerate(zip(nis, dofs))]
+    results = one(scans)
+    for i, (rows, _) in enumerate(results):
+        n = i + 1
+        row = rows[0]
+        assert row[3] == dofs[i] and row[NIS] == pytest.approx(nis[i])
+        assert row[AVG] == pytest.approx(sum(nis[:n]) / n)
+        assert row[BOUND] == pytest.approx(chi2.ppf(.95, sum(dofs[:n])) / n, rel=1e-5)
+    # The 3-DOF bound would be wrong here: a 2-DOF row contributes 2 degrees of freedom, not 3.
+    assert results[-1][0][0][BOUND] != pytest.approx(chi2.ppf(.95, 3 * 5) / 5, rel=1e-3)
+
+
+def test_anis_window_drops_old_dofs_when_it_slides():
+    from scipy.stats import chi2
+
+    dofs = [3] * 10 + [2] * 10  # A full window of 3-DOF rows is replaced one row at a time
+    scans = [(at(i), [track("a", update_dof(i, d, 2.))]) for i, d in enumerate(dofs)]
+    rows = [r[0] for r, _ in one(scans)]
+    assert rows[9][BOUND] == pytest.approx(chi2.ppf(.95, 30) / 10, rel=1e-5)
+    assert rows[14][BOUND] == pytest.approx(chi2.ppf(.95, 5 * 3 + 5 * 2) / 10, rel=1e-5)
+    assert rows[19][BOUND] == pytest.approx(chi2.ppf(.95, 20) / 10, rel=1e-5)
+
+
+def test_anis_alert_follows_the_mixed_bound():
+    from scipy.stats import chi2
+
+    # Average NIS 4.5 over two 2-DOF rows: bound chi2(4)/2 = 4.744, so no alert.
+    # After a 3-DOF row it is 3 values of 4.5 over chi2(7)/3 = 4.676, still none; 4.8 alerts.
+    low = [(at(i), [track("a", update_dof(i, d, 4.5))]) for i, d in enumerate([2, 2, 3])]
+    assert [rows[0][2] for rows, _ in one(low)] == [0, 0, 0]
+    high = [(at(i), [track("a", update_dof(i, d, 4.8))]) for i, d in enumerate([2, 2, 3])]
+    assert [rows[0][2] for rows, _ in one(high)] == [0, 1, 1]  # One 2-DOF row: bound 5.99
+    assert chi2.ppf(.95, 4) / 2 < 4.8 and chi2.ppf(.95, 7) / 3 < 4.8
+
+
+def test_coasting_row_repeats_the_dof_of_its_last_update():
+    scans = [(at(0), [track("a", update_dof(0, 2, 1.))]), (at(1), [track("a", prediction(1, 6))])]
+    (first, _), (coast, _) = one(scans, coast=True)
+    assert coast[0][2] == COASTING and coast[0][3] == first[0][3] == 2
+    assert coast[0][BOUND] == first[0][BOUND]
+
+
+def test_mixed_dimensions_with_particle_rows():
+    odd = cloud(0, measurement="none")  # No predicted measurement, so the DOF comes from the model
     odd.hypothesis.measurement.measurement_model = LinearGaussian(4, [0, 1, 2], np.eye(3))
     odd.hypothesis.measurement.state_vector = np.zeros((3, 1))
-    with pytest.raises(ValueError):
-        one([(at(0), [track("g", update(0)), track("p", odd)])])
+    (rows, n), = one([(at(0), [track("g", update(0)), track("p", odd)])])
+    assert n == 2 and [r[3] for r in rows] == [2, 3]
 
 
 def test_stream_writes_nan_scores_for_unscored_rows():

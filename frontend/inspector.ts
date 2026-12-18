@@ -1,4 +1,4 @@
-import { interval } from "./consistency.ts";
+import { interval, nisBound } from "./consistency.ts";
 import { pos } from "./camera.ts";
 import { button, el, pick, slider } from "./dom.ts";
 import { eigen } from "./frame.ts";
@@ -167,7 +167,7 @@ export function inspect(frame: Frame) {
     "</span></div>";
   el("metrics").style.filter = t.flags & 2 ? "grayscale(1) opacity(.55)" : "";
   el("metrics").innerHTML =
-    metric("NIS", t.nis, 7.8147279) + metric("ANIS", t.avg, t.limit);
+    metric("NIS", t.nis, nisBound(t.dof)) + metric("ANIS", t.avg, t.limit);
   drawPlot(frame);
 }
 
