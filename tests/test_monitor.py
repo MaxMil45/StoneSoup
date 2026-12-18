@@ -9,9 +9,12 @@ from stonesoup.models.measurement.linear import LinearGaussian
 from stonesoup.types.detection import Detection
 from stonesoup.types.groundtruth import GroundTruthPath, GroundTruthState
 from stonesoup.types.hypothesis import SingleHypothesis
-from stonesoup.types.prediction import GaussianMeasurementPrediction, GaussianStatePrediction
+from stonesoup.types.prediction import (
+    GaussianMeasurementPrediction, GaussianStatePrediction, ParticleMeasurementPrediction,
+    ParticleStatePrediction)
+from stonesoup.types.array import StateVectors
 from stonesoup.types.state import GaussianState, State
-from stonesoup.types.update import GaussianStateUpdate
+from stonesoup.types.update import GaussianStateUpdate, ParticleStateUpdate
 
 from stonesoup_webgpu import monitor
 from stonesoup_webgpu.monitor import MonitorHandle, _frames
@@ -317,3 +320,140 @@ def test_handle_type():
         assert handle.viewer_url.startswith("https://maxmil45.github.io/StoneSoup/?producer=ws%3A")
     finally:
         handle.stop()
+
+
+# Particle states: moment matching, and rows without a NIS.
+
+NO_SCORE = 4
+
+
+def cloud(seconds, seed=1, ndim=4, spread=3.0, measurement="particles", miss=2.0):
+    """A ParticleStateUpdate of 300 particles, plus the moments the monitor should draw."""
+    rng = np.random.default_rng(seed)
+    centre = np.array([10., 1., 20., 2., 300., 0.][:ndim])
+    particles = centre[:, None] + spread * rng.standard_normal((ndim, 300))
+    weight = rng.random(300)
+    weight /= weight.sum()
+    stamp = at(seconds)
+    model = LinearGaussian(ndim, [0, 2], np.eye(2))
+    detection = Detection(np.array([[10. + miss], [20.]]), timestamp=stamp, measurement_model=model)
+    prior = ParticleStatePrediction(StateVectors(particles), weight=weight, timestamp=stamp)
+    expected = None
+    if measurement == "particles":
+        # The predicted measurement carries noise, as Stone Soup's ParticleUpdater produces.
+        predicted = particles[[0, 2]] + rng.standard_normal((2, 300))
+        expected = ParticleMeasurementPrediction(StateVectors(predicted), weight=weight, timestamp=stamp)
+    elif measurement == "degenerate":
+        expected = ParticleMeasurementPrediction(StateVectors(np.ones((2, 300))), weight=weight, timestamp=stamp)
+    state = ParticleStateUpdate(StateVectors(particles), weight=weight,
+                                hypothesis=SingleHypothesis(prior, detection, expected), timestamp=stamp)
+    return state
+
+
+def test_particle_state_is_drawn_as_its_weighted_mean_and_covariance():
+    state = cloud(0)
+    (rows, n), = one([(at(0), [track("p", state)])])
+    assert n == 1 and rows[0][3] == 2 and rows[0][2] == 0
+    assert rows[0][STATE] == pytest.approx(tuple(np.asarray(state.mean).ravel()) + (0, 0), rel=1e-5)
+    covar = np.asarray(state.covar)
+    assert rows[0][COVAR][0] == pytest.approx(covar[0, 0], rel=1e-5)  # (0,0)
+    assert rows[0][COVAR][6] == pytest.approx(covar[1, 1], rel=1e-5)  # (1,1)
+    assert rows[0][COVAR][1] == pytest.approx(covar[0, 1], rel=1e-5)  # (0,1)
+    assert rows[0][COVAR][18] == 1 and rows[0][COVAR][20] == 1  # Padded vertical axis
+
+
+def test_particle_nis_uses_the_measurement_prediction_moments():
+    state = cloud(0, miss=2.)
+    prediction = state.hypothesis.measurement_prediction
+    delta = np.array([12., 20.]) - np.asarray(prediction.mean).ravel()
+    expected = float(delta @ np.linalg.solve(np.asarray(prediction.covar), delta))
+    (rows, _), = one([(at(0), [track("p", state)])])
+    assert rows[0][NIS] == pytest.approx(expected, rel=1e-4)
+    assert rows[0][AVG] == pytest.approx(expected, rel=1e-4)
+
+
+def test_six_dimensional_particle_state_passes_through():
+    state = cloud(0, ndim=6)
+    (rows, _), = one([(at(0), [track("p", state)])])
+    assert rows[0][STATE] == pytest.approx(tuple(np.asarray(state.mean).ravel()), rel=1e-5)
+
+
+def test_particle_update_without_a_measurement_prediction_has_no_score():
+    state = cloud(0, measurement=None)
+    (rows, n), = one([(at(0), [track("p", state)])])
+    assert n == 1 and rows[0][2] == NO_SCORE and rows[0][3] == 2
+    assert all(np.isnan(rows[0][NIS:BOUND + 1]))
+    assert rows[0][STATE][0] == pytest.approx(float(np.asarray(state.mean).ravel()[0]), rel=1e-5)
+
+
+def test_singular_particle_innovation_covariance_has_no_score_instead_of_failing():
+    (rows, _), = one([(at(0), [track("p", cloud(0, measurement="degenerate"))])])
+    assert rows[0][2] == NO_SCORE and np.isnan(rows[0][NIS])
+
+
+def test_a_gaussian_track_with_a_bad_innovation_still_raises():
+    state = update(0)
+    state.hypothesis.measurement_prediction.covar[:] = 0
+    with pytest.raises(np.linalg.LinAlgError):
+        one([(at(0), [track("g", state)])])
+
+
+def test_unscored_rows_do_not_touch_the_anis_window():
+    scans = [(at(0), [track("p", cloud(0, seed=1, miss=2.))]),
+             (at(1), [track("p", cloud(1, seed=2, measurement=None))]),
+             (at(2), [track("p", cloud(2, seed=3, miss=2.))])]
+    (first, _), (blank, _), (third, _) = one(scans)
+    assert blank[0][2] == NO_SCORE and not blank[0][2] & 1
+    assert third[0][2] & NO_SCORE == 0
+    assert third[0][AVG] == pytest.approx((first[0][NIS] + third[0][NIS]) / 2, rel=1e-4)
+
+
+def test_unscored_track_coasts_with_flags_for_both():
+    scans = [(at(0), [track("p", cloud(0, measurement=None))]),
+             (at(1), [track("p", ParticleStatePrediction(cloud(1).state_vector, weight=cloud(1).weight,
+                                                         timestamp=at(1)))])]
+    (_, _), (coast, n) = one(scans, coast=True)
+    assert n == 1 and coast[0][2] == COASTING | NO_SCORE and np.isnan(coast[0][AVG])
+    (_, _), (_, n) = one(scans, coast=False)
+    assert n == 0
+
+
+def test_scored_particle_track_coasts_like_a_gaussian_one():
+    scans = [(at(0), [track("p", cloud(0, miss=2.))]),
+             (at(1), [track("p", ParticleStatePrediction(cloud(1).state_vector, weight=cloud(1).weight,
+                                                         timestamp=at(1)))])]
+    (first, _), (coast, _) = one(scans, coast=True)
+    assert coast[0][2] == COASTING
+    assert coast[0][NIS:BOUND + 1] == first[0][NIS:BOUND + 1]
+
+
+def test_degenerate_particle_cloud_is_still_drawable():
+    state = cloud(0, spread=0.0)  # Every particle identical, so the sample covariance is zero
+    (rows, n), = one([(at(0), [track("p", state)])])
+    assert n == 1 and all(np.isfinite(rows[0][STATE])) and rows[0][COVAR][0] > 0
+
+
+def test_particle_and_gaussian_tracks_share_a_scan():
+    scan = [track("g", update(0, miss=2.)), track("p", cloud(0))]
+    (rows, n), = one([(at(0), scan)])
+    assert n == 2 and rows[0][3] == rows[1][3] == 2
+
+
+def test_mixed_measurement_dimension_is_still_rejected_for_particles():
+    odd = cloud(0)
+    odd.hypothesis.measurement.measurement_model = LinearGaussian(4, [0, 1, 2], np.eye(3))
+    odd.hypothesis.measurement.state_vector = np.zeros((3, 1))
+    with pytest.raises(ValueError):
+        one([(at(0), [track("g", update(0)), track("p", odd)])])
+
+
+def test_stream_writes_nan_scores_for_unscored_rows():
+    from stonesoup_webgpu import StoneSoupWebGPUStream
+
+    stream = StoneSoupWebGPUStream(dof=2)
+    gaussian = GaussianState(np.array([[1.], [0.], [2.], [0.], [3.], [0.]]), np.eye(6))
+    packet = stream.plot_tracks({1: gaussian}, {}, 0., unscored={1})
+    (row,) = unpack_frame(packet)[2]
+    assert row[2] == NO_SCORE and all(np.isnan(row[NIS:BOUND + 1])) and 1 not in stream.history
+    with pytest.raises(ValueError, match="Missing NIS"):
+        stream.plot_tracks({1: gaussian}, {}, 0.05)

@@ -32,9 +32,10 @@ class StoneSoupWebGPUStream:
         self.history = {}
         self.seq = 0
 
-    def plot_tracks(self, tracks, nis, seconds, filter_type=1, *, coasting=()):
+    def plot_tracks(self, tracks, nis, seconds, filter_type=1, *, coasting=(), unscored=()):
+        # Rows in unscored carry no NIS: flag bit 2 is set and the three scores are NaN.
         for key in tracks:
-            if key not in (self.history if key in coasting else nis):
+            if key not in unscored and key not in (self.history if key in coasting else nis):
                 raise ValueError(f"Missing NIS for track {key}")
         for key in self.history.keys() - tracks.keys():
             del self.history[key]
@@ -43,6 +44,13 @@ class StoneSoupWebGPUStream:
         # Keep struct range checks for integer fields and write floats in place.
         rows = np.frombuffer(buf, dtype="<f4", offset=HEADER.size).reshape(-1, 32)
         for i, (key, state) in enumerate(tracks.items()):
+            if key in unscored:
+                struct.pack_into("<IBBH", buf, HEADER.size+i*ROW.size, key, filter_type,
+                                 6 if key in coasting else 4, self.dof)
+                rows[i, 2:8] = np.asarray(state.state_vector).reshape(6)
+                rows[i, 8:29] = np.asarray(state.covar)[UPPER]
+                rows[i, 29:] = np.nan
+                continue
             scores = self.history.get(key)
             if scores is None:
                 scores = self.history[key] = deque(maxlen=self.window)

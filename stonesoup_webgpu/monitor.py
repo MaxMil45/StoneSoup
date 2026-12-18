@@ -13,8 +13,8 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial.distance import cdist
 from stonesoup.reader.base import GroundTruthReader
-from stonesoup.types.state import GaussianState
-from stonesoup.types.update import GaussianStateUpdate
+from stonesoup.types.state import GaussianState, ParticleState
+from stonesoup.types.update import GaussianStateUpdate, ParticleStateUpdate
 
 from .stream import HEADER, SharedFeed, StoneSoupWebGPUStream, frame_server, radar_residual
 
@@ -72,6 +72,34 @@ def _truth_rows(source, stamp, states, links, gate):
     return rows.tobytes()
 
 
+def _moments(state):
+    """Mean (column) and covariance of a Gaussian state, or of a particle state by moment matching."""
+    if isinstance(state, ParticleState):
+        mean = np.asarray(state.mean, dtype=float).reshape(-1, 1)
+        return mean, np.asarray(state.covar, dtype=float).reshape(mean.size, mean.size)
+    return state.state_vector, state.covar
+
+
+def _drawable(covar):
+    """A symmetric positive definite float32 version of a particle covariance, or None.
+
+    Resampled particle clouds can be degenerate in some dimension. The viewer rejects a frame
+    with a covariance it cannot factor, so add the smallest diagonal jitter that makes it work.
+    """
+    covar = (covar + covar.T) / 2
+    if not np.isfinite(covar).all():
+        return None
+    scale = max(float(np.max(np.diag(covar))), 1e-12)
+    for epsilon in (0, 1e-9, 1e-6, 1e-3):
+        trial = covar + epsilon * scale * np.eye(len(covar))
+        try:
+            np.linalg.cholesky(trial.astype(np.float32))
+        except np.linalg.LinAlgError:
+            continue
+        return trial
+    return None
+
+
 def _label(track):
     metadata = getattr(track, "metadata", {}) or {}
     return next((metadata[k] for k in ("label", "name", "callsign") if metadata.get(k)), None)
@@ -85,42 +113,81 @@ class _Encoder:
         self.labels = {}
         self.truth_gate = truth_gate
         self.ids = {}
+        self.noscore = set()  # Keys whose latest row has no NIS
         self.links = {}
         self.stream = None
 
     def encode(self, tick, stamp, seconds, tracks, truths):
         previous, self.previous = self.previous, stamp
         ids, stream = self.ids, self.stream
-        states, scores, coasting = {}, {}, set()
+        states, scores, coasting, unscored = {}, {}, set(), set()
         for track in tracks:
             state = track.state
-            if (not isinstance(state, GaussianState) or state.timestamp is None
+            particle = isinstance(state, ParticleState)
+            if (not (particle or isinstance(state, GaussianState)) or state.timestamp is None
                     or state.timestamp > stamp
                     or (previous is not None and state.timestamp <= previous)):
                 continue
-            hypothesis = state.hypothesis if isinstance(state, GaussianStateUpdate) else None
+            hypothesis = (state.hypothesis
+                          if isinstance(state, (GaussianStateUpdate, ParticleStateUpdate)) else None)
             prediction = getattr(hypothesis, "measurement_prediction", None)
-            if prediction is None or not hypothesis:
+            score = None
+            if not hypothesis or (prediction is None and not particle):
                 key = ids.get(str(track.id))
-                if state.timestamp != stamp or not self.coast or stream is None or key not in stream.history:
+                if state.timestamp != stamp or not self.coast or key is None:
                     continue
-                coasting.add(key)
+                if stream is not None and key in stream.history:
+                    coasting.add(key)
+                elif key in self.noscore:
+                    coasting.add(key)
+                    unscored.add(key)
+                else:
+                    continue
             else:
                 measurement = hypothesis.measurement
-                delta = radar_residual(measurement.state_vector, prediction.state_vector)
-                dof = getattr(measurement.measurement_model, "ndim_meas", delta.size)
-                if dof != delta.size or not 1 <= dof <= 65535:
+                if prediction is not None:
+                    mean, covar = _moments(prediction)
+                    delta = radar_residual(measurement.state_vector, mean)
+                    dof = getattr(measurement.measurement_model, "ndim_meas", delta.size)
+                    if dof != delta.size:
+                        raise ValueError("Measurement dimension must match the innovation and fit uint16")
+                else:
+                    # A particle update without a predicted measurement has no innovation.
+                    delta = None
+                    dof = getattr(measurement.measurement_model, "ndim_meas", measurement.state_vector.size)
+                if not 1 <= dof <= 65535:
                     raise ValueError("Measurement dimension must match the innovation and fit uint16")
                 if stream is None:
                     self.stream = stream = StoneSoupWebGPUStream(dof=dof)
                     stream.seq = tick
                 elif dof != stream.dof:
                     raise ValueError("monitor requires a fixed measurement dimension across all tracks")
-                score = float(delta @ np.linalg.solve(prediction.covar, delta))
-                if not isfinite(score) or not 0 <= score <= np.finfo(np.float32).max:
-                    raise ValueError(f"Invalid NIS for track {track.id}")
+                if delta is not None:
+                    try:
+                        score = float(delta @ np.linalg.solve(covar, delta))
+                    except np.linalg.LinAlgError:
+                        if not particle:
+                            raise
+                        score = float("nan")  # Sample covariances can be singular
+                    if not isfinite(score) or not 0 <= score <= np.finfo(np.float32).max:
+                        if not particle:
+                            raise ValueError(f"Invalid NIS for track {track.id}")
+                        score = None
                 key = ids.setdefault(str(track.id), len(ids) + 1)
-                scores[key] = score
+                if score is None:
+                    unscored.add(key)
+                else:
+                    scores[key] = score
+                    self.noscore.discard(key)
+            if particle:
+                mean, covar = _moments(state)
+                covar = _drawable(covar)
+                if covar is None or not np.isfinite(mean).all():
+                    coasting.discard(key)
+                    unscored.discard(key)
+                    scores.pop(key, None)
+                    continue
+                state = GaussianState(mean, covar, timestamp=state.timestamp)
             if state.ndim == 4:
                 # The viewer requires a positive definite position covariance.
                 covar = np.pad(state.covar, ((0, 2), (0, 2)))
@@ -129,6 +196,7 @@ class _Encoder:
             elif state.ndim != 6:
                 raise ValueError("Expected [x, vx, y, vy] or [x, vx, y, vy, z, vz]")
             states[key] = state
+            self.noscore |= unscored
             value = self.label(track)
             if isinstance(value, str):
                 value = "".join(c for c in value if c.isprintable()).strip()[:16]
@@ -147,7 +215,7 @@ class _Encoder:
             # Initial empty scans have no measurement dimension yet.
             packet = HEADER.pack(b"SS01", tick, 0, seconds)
         else:
-            packet = stream.plot_tracks(states, scores, seconds, coasting=coasting)
+            packet = stream.plot_tracks(states, scores, seconds, coasting=coasting, unscored=unscored)
         if truths is not None:
             packet += _truth_rows(truths, stamp, states, self.links, self.truth_gate)
         return packet, len(states), len(ids)

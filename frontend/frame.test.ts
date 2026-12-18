@@ -133,6 +133,20 @@ describe("decode SS01", () => {
     expect(invalid(new Uint8Array([...h, ...new Uint8Array(128 * 1025)]))).toThrow("Invalid frame size");
   });
 
+  it("accepts NaN scores only on a row flagged as having no score", () => {
+    const blank = { nis: NaN, avg: NaN, limit: NaN };
+    const f = decode(buffer(ss01(0, 0, [{ id: 1, flags: 4, ...blank }, { id: 2 }])));
+    expect(f.tracks[0].flags).toBe(4);
+    expect([f.tracks[0].nis, f.tracks[0].avg, f.tracks[0].limit].every(Number.isNaN)).toBe(true);
+    expect(f.tracks[1].nis).toBe(1);
+    // A coasting row can also have no score (flags 6).
+    expect(() => decode(buffer(ss01(0, 0, [{ id: 1, flags: 6, ...blank }])))).not.toThrow();
+    // Bit 2 does not excuse NaN anywhere else.
+    expect(invalid(ss01(0, 0, [{ id: 1, flags: 0, ...blank }]))).toThrow("Invalid SS01 state");
+    expect(invalid(ss01(0, 0, [{ id: 1, flags: 4, ...blank, mean: [NaN, 0, 0, 0, 0, 0] }]))).toThrow("Invalid SS01 state");
+    expect(invalid(ss01(0, 0, [{ id: 1, flags: 4, ...blank, sd: [1, 1, 0, 1, 1, 1] }]))).toThrow("Invalid SS01 state");
+  });
+
   it("rejects duplicate ids, non-finite values and non-positive-definite covariance", () => {
     expect(invalid(ss01(0, 0, [{ id: 1 }, { id: 1 }]))).toThrow("Invalid SS01 state");
     expect(invalid(ss01(0, 0, [{ id: 1, nis: NaN }]))).toThrow("Invalid SS01 state");

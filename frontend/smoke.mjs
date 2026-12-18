@@ -159,6 +159,16 @@ try {
   await page.waitForFunction(() => !document.querySelector("#tags .track"));
   assert.equal(await page.locator("#tags b").count(), 0);
   assert.equal(await page.textContent("#credit"), "Test data");
+  // The same packet with no scores (flags bit 2, NaN NIS, ANIS and bound) shows dashes, not NaN.
+  for (let i = 0; i < packet.readUInt32LE(12); i++) {
+    const offset = 20 + i * 128;
+    packet[offset + 5] = 4;
+    for (const field of [116, 120, 124]) packet.writeFloatLE(NaN, offset + field);
+  }
+  await page.setInputFiles("#file", { name: "noscore.ssr", mimeType: "application/octet-stream",
+    buffer: Buffer.concat([header, meta, packet]) });
+  await page.waitForFunction(() => document.querySelector("#state").textContent.includes("NO SCORE"));
+  assert.match(await page.textContent("#metrics"), /NIS\u2014 \/ [0-9.]+ANIS\u2014 \/ \u2014/);
   await page.click("#live");
   await page.waitForFunction(() => document.querySelector("#status").textContent.includes("LIVE"));
   await page.evaluate(() => {
