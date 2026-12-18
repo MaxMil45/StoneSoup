@@ -33,3 +33,34 @@ it("preserves optional blocks on empty SS01 and SSP1", async () => {
     expect(() => decode(buffer(join(bytes, bytes.slice(-10))))).toThrow();
   }
 });
+
+import { band, ensemble } from "./consistency.ts";
+import scipy from "./dof.json";
+it("uses original dimensions for score, plot band and ensemble", () => {
+  const rows = [
+    { id: 1, mean: [1, 1, 1, 1, 100, 100] },
+    { id: 2, mean: [1, 1, 1, 1, 1, 1] },
+  ];
+  const msg = ss01(0, 0, rows, [Array(6).fill(0), Array(6).fill(0)]);
+  const dims = (n: number, m: number) => [n, m, ...Array(8).fill(0)];
+  const frame = decode(
+    buffer(wrap(msg, "DIMS", [...dims(4, 4), ...dims(6, 6)])),
+  );
+  const [a, b] = frame.tracks;
+  expect([a.nees, b.nees]).toEqual([4, 6]);
+  const stats = ensemble(frame.tracks, frame.truth);
+  expect(stats.mean).toBe(5);
+  for (const i of [0, 1]) {
+    expect(band(a)[i]).toBeCloseTo(scipy[4][i], 8);
+    expect(band(b)[i]).toBeCloseTo(scipy[6][i], 8);
+    expect(stats.bounds[i]).toBeCloseTo(scipy[10][i] / 2, 8);
+  }
+  const mismatch = decode(
+    buffer(wrap(msg, "DIMS", [...dims(4, 6), ...dims(6, 6)])),
+  );
+  expect(mismatch.tracks[0].nees).toBeNaN();
+  expect(ensemble(mismatch.tracks, mismatch.truth).mean).toBe(6);
+  expect(ensemble(frame.tracks, []).mean).toBeNaN();
+  a.nees = NaN;
+  expect(ensemble(frame.tracks, frame.truth).mean).toBeNaN();
+});

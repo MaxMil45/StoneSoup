@@ -821,3 +821,14 @@ def test_slow_notebook_subscriber():
     assert handle._poll()[0]["ended"] == "Monitor stopped"
     handle._error = ValueError("tracker failure")
     assert handle._poll()[0]["ended"] == "tracker failure"
+
+
+@pytest.mark.parametrize("dimension", [4, 6])
+def test_original_state_dimensions(dimension):
+    from stonesoup_webgpu.reader import decode_message
+
+    truth = GroundTruthPath([GroundTruthState([0]*dimension, timestamp=at(0))])
+    message, _, _ = next(_frames([(at(0), [track("a", update(0))])], truths=[truth], extensions=True))
+    row = decode_message(message).tracks[0]
+    assert (row.state_dim, row.truth_dim, row.jitter) == (4, dimension, 0)
+    assert row.nees == 505 if dimension == 4 else np.isnan(row.nees)

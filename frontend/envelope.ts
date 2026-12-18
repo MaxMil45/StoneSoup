@@ -27,7 +27,7 @@ export function unwrap(raw: ArrayBuffer) {
       pos + size > raw.byteLength
     )
       throw Error("Invalid block");
-    if (/^[A-Z]/.test(key)) throw Error(newer);
+    if (/^[A-Z]/.test(key) && key !== "DIMS") throw Error(newer);
     blocks.set(key, new Uint8Array(raw, pos, size));
     pos += size;
   }

@@ -44,7 +44,7 @@ def unwrap(buf: bytes):
         offset += 8
         if not re.fullmatch("[A-Za-z][A-Za-z0-9]{3}", tag) or tag in spans or offset + length > len(buf):
             raise ValueError("Invalid block")
-        if tag[0].isupper():
+        if tag[0].isupper() and tag != "DIMS":
             raise ValueError(NEWER)
         spans[tag] = (offset, offset + length)
         offset += length
