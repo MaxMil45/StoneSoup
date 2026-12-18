@@ -542,7 +542,8 @@ class MonitorHandle:
 
     def _started(self, url, loop, stopping):
         self.url = url
-        self.viewer_url = "https://maxmil45.github.io/StoneSoup/?producer=" + quote(url, safe="")
+        self.viewer_url = _viewer_url(url)
+        self.hosted_url = "https://maxmil45.github.io/StoneSoup/?producer=" + quote(url, safe="")
         self._loop = loop
         self._stopping = stopping
         self._ready.set()
@@ -578,6 +579,14 @@ class MonitorHandle:
             f'<iframe title="Stone Soup viewer" src="{link}" width="100%" height="540" '
             'allow="local-network-access; fullscreen"></iframe>'
         )
+
+
+def _viewer_url(url):
+    from .viewer import has_bundled_viewer
+
+    if has_bundled_viewer():
+        return "http://" + url.split("/")[2] + "/"
+    return "https://maxmil45.github.io/StoneSoup/?producer=" + quote(url, safe="")
 
 
 async def _run(
@@ -626,7 +635,13 @@ async def _run(
     loop = asyncio.get_running_loop()
     stopping = asyncio.Event()
     try:
-        server = await frame_server(feed, metadata=info, port=port, allow_origins=allow_origins)
+        server = await frame_server(
+            feed,
+            metadata=info,
+            port=port,
+            allow_origins=allow_origins,
+            viewer_mode="live" if compare is None else "compare",
+        )
     except OSError as exc:
         if exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) == 10048:
             raise OSError(f"Monitor port {port} is already in use. Choose another port.") from exc
@@ -635,6 +650,7 @@ async def _run(
         url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
         if compare is not None:
             url += "/compare"
+        print(f"Viewer {_viewer_url(url)}", flush=True)
         if handle is None:
             print(f"Streaming {name} at {url}", flush=True)
         else:
