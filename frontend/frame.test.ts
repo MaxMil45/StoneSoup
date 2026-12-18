@@ -1,0 +1,285 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { decode, eigen, factor, openSession, saveSession } from "./frame.ts";
+import { buffer, paired, row, ss01, ssp1, ssr1, ssr2, truthBytes, type Row } from "./testing.ts";
+
+const rows = (n: number, extra: Partial<Row> = {}): Row[] =>
+  Array.from({ length: n }, (_, i) => ({ id: i + 1, ...extra }));
+const sample = (name: string) => buffer(readFileSync(new URL(`../examples/${name}`, import.meta.url)));
+const invalid = (bytes: Uint8Array) => () => decode(buffer(bytes));
+
+describe("factor", () => {
+  it("returns the Cholesky factor of a 3x3 position covariance", () => {
+    // Covariance entries are [xx, xy, xz, yy, yz, zz].
+    expect(factor([4, 0, 0, 9, 0, 16])).toEqual([2, 0, 0, 3, 0, 4]);
+    const [x, y, z, u, v, w] = factor([4, 2, 1, 5, 1.5, 6]);
+    // Reassemble L Lᵀ.
+    expect(x * x).toBeCloseTo(4, 5);
+    expect(x * y).toBeCloseTo(2, 5);
+    expect(x * z).toBeCloseTo(1, 5);
+    expect(y * y + u * u).toBeCloseTo(5, 5);
+    expect(y * z + u * v).toBeCloseTo(1.5, 5);
+    expect(z * z + v * v + w * w).toBeCloseTo(6, 5);
+  });
+
+  it("rejects a covariance that is not positive definite", () => {
+    expect(() => factor([0, 0, 0, 1, 0, 1])).toThrow("Invalid SS01 state");
+    expect(() => factor([1, 0, 0, 0, 0, 1])).toThrow("Invalid SS01 state");
+    expect(() => factor([1, 2, 0, 1, 0, 1])).toThrow("Invalid SS01 state");
+  });
+});
+
+describe("eigen", () => {
+  it("returns the diagonal of a diagonal matrix", () => {
+    const values = eigen([1, 0, 0, 2, 0, 3]).sort((a, b) => a - b);
+    [1, 2, 3].forEach((v, i) => expect(values[i]).toBeCloseTo(v, 12));
+    expect(eigen([5, 0, 0, 5, 0, 5])).toEqual([5, 5, 5]);
+  });
+
+  it("finds the eigenvalues of a 2x2 block", () => {
+    // [[2, 1], [1, 2]] has eigenvalues 1 and 3. The z axis adds 5.
+    const values = eigen([2, 1, 0, 2, 0, 5]).sort((a, b) => a - b);
+    [1, 3, 5].forEach((v, i) => expect(values[i]).toBeCloseTo(v, 10));
+  });
+});
+
+describe("decode SS01", () => {
+  it("reads a single frame", () => {
+    const f = decode(buffer(ss01(7, 1.5, [
+      { id: 3, flags: 1, dof: 3, mean: [1, 2, 3, 4, 5, 6], sd: [2, 1, 3, 1, 4, 1], nis: 2, avg: 3, limit: 4 },
+      { id: 9 },
+    ])));
+    expect(f.seq).toBe(7);
+    expect(f.time).toBe(1.5);
+    expect(f.tracks).toBe(f.ekf);
+    expect(f.sigma).toBeUndefined();
+    expect(f.truth).toBeUndefined();
+    const [t] = f.tracks;
+    expect([t.id, t.type, t.flags, t.dof]).toEqual([3, 1, 1, 3]);
+    expect([...t.mean]).toEqual([1, 2, 3, 4, 5, 6]);
+    expect([t.nis, t.avg, t.limit]).toEqual([2, 3, 4]);
+    expect(t.cov).toEqual([4, 0, 0, 9, 0, 16]); // Rows and columns 0, 2 and 4.
+    expect(t.lower).toEqual([2, 0, 0, 3, 0, 4]);
+    expect(t.nees).toBeNaN();
+    expect(f.tracks[1].id).toBe(9);
+  });
+
+  it("reads an empty frame", () => {
+    const f = decode(buffer(ss01(0, 0, [])));
+    expect(f.tracks).toEqual([]);
+  });
+
+  it("reads a single frame with a truth suffix, leaving unmatched rows undefined", () => {
+    const n = 2;
+    const bytes = ss01(0, 0, [
+      { id: 1, mean: [1, 0, 2, 0, 3, 0], sd: [1, 1, 1, 1, 1, 1] },
+      { id: 2 },
+    ], [[0, 0, 0, 0, 0, 0], Array(6).fill(NaN)]);
+    expect(bytes.length).toBe(16 + 152 * n);
+    const f = decode(buffer(bytes));
+    expect(f.truth![1]).toBeUndefined();
+    expect([...f.truth![0]!]).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(f.tracks[0].nees).toBeCloseTo(14, 10); // 1² + 0² + 2² + 0² + 3² + 0², unit variances
+    expect(f.tracks[1].nees).toBeNaN();
+  });
+
+  it("computes NEES from the supplied truth", () => {
+    const f = decode(buffer(ss01(0, 0,
+      [{ id: 1, mean: [1, 2, 3, 4, 5, 6], sd: [1, 2, 3, 4, 5, 6] }],
+      [[0, 0, 0, 0, 0, 0]])));
+    expect(f.tracks[0].nees).toBeCloseTo(6, 10);
+  });
+
+  it("rejects truth rows that are only partly finite", () => {
+    expect(invalid(ss01(0, 0, [{ id: 1 }], [[0, 0, 0, NaN, 0, 0]]))).toThrow("Invalid ground truth");
+  });
+
+  it("reads a 25-track paired frame as 7,032 bytes", () => {
+    const truth = Array.from({ length: 25 }, (_, i) => [(i + 1) * 10, 1, (i + 1) * 20, 2, 300, 0]) // The default mean of row id i + 1;
+    const bytes = paired(4, 0.2, rows(25), truth);
+    expect(bytes.length).toBe(7032);
+    const ekf = decode(buffer(bytes));
+    expect(ekf.ekf).toHaveLength(25);
+    expect(ekf.sigma).toHaveLength(25);
+    expect(ekf.tracks).toBe(ekf.ekf);
+    expect(ekf.ekf.every((t) => t.type === 1) && ekf.sigma!.every((t) => t.type === 2)).toBe(true);
+    expect(ekf.truth).toHaveLength(25);
+    expect(ekf.tracks[0].nees).toBeCloseTo(0, 10);
+    const ukf = decode(buffer(bytes), true);
+    expect(ukf.tracks).toBe(ukf.sigma);
+    expect(ukf.sigma![3].nees).toBeCloseTo(0, 10);
+  });
+
+  it("rejects paired frames whose filters disagree", () => {
+    const truth = truthBytes([Array(6).fill(0), Array(6).fill(0)]);
+    const pair = (second: Uint8Array) => new Uint8Array([...ss01(0, 0, rows(2)), ...second, ...truth]);
+    expect(() => decode(buffer(pair(ss01(0, 0, rows(2, { type: 2 })))))).not.toThrow();
+    expect(invalid(pair(ss01(0, 0, rows(2, { type: 1 }))))).toThrow("Unmatched filter frames");
+    expect(invalid(pair(ss01(1, 0, rows(2, { type: 2 }))))).toThrow("Unmatched filter frames");
+    expect(invalid(pair(ss01(0, 0.5, rows(2, { type: 2 }))))).toThrow("Unmatched filter frames");
+    expect(invalid(pair(ss01(0, 0, [{ id: 1, type: 2 }, { id: 5, type: 2 }])))).toThrow("Unmatched filter frames");
+  });
+
+  it.each([
+    ["short header", new Uint8Array(8)],
+    ["wrong magic", (() => { const b = ss01(0, 0, rows(1)); b[0] = 88; return b; })()],
+    ["truncated rows", ss01(0, 0, rows(2)).subarray(0, 16 + 128 + 10)],
+    ["trailing bytes", new Uint8Array([...ss01(0, 0, rows(1)), 0])],
+  ])("rejects %s", (_, bytes) => expect(invalid(bytes)).toThrow());
+
+  it("rejects more than 1,024 tracks", () => {
+    const h = ss01(0, 0, []);
+    new DataView(h.buffer).setUint32(8, 1025, true);
+    expect(invalid(new Uint8Array([...h, ...new Uint8Array(128 * 1025)]))).toThrow("Invalid frame size");
+  });
+
+  it("rejects duplicate ids, non-finite values and non-positive-definite covariance", () => {
+    expect(invalid(ss01(0, 0, [{ id: 1 }, { id: 1 }]))).toThrow("Invalid SS01 state");
+    expect(invalid(ss01(0, 0, [{ id: 1, nis: NaN }]))).toThrow("Invalid SS01 state");
+    expect(invalid(ss01(0, 0, [{ id: 1, mean: [Infinity, 0, 0, 0, 0, 0] }]))).toThrow("Invalid SS01 state");
+    expect(invalid(ss01(Number.NaN, NaN, []))).toThrow("Invalid SS01 state");
+    expect(invalid(ss01(0, 0, [{ id: 1, sd: [1, 1, 0, 1, 1, 1] }]))).toThrow("Invalid SS01 state");
+    // Rows and columns 0, 2 and 4 feed the renderer, so all three must be positive.
+    expect(invalid(ss01(0, 0, [{ id: 1, sd: [1, 1, 1, 1, 0, 1] }]))).toThrow("Invalid SS01 state");
+  });
+});
+
+describe("decode SSP1", () => {
+  const a = ss01(5, 0.25, rows(3), [[0, 0, 0, 0, 0, 0], Array(6).fill(NaN), [1, 0, 1, 0, 1, 0]]);
+  const b = ss01(5, 0.25, [{ id: 7 }, { id: 8 }]);
+
+  it("reads trackers with different track counts", () => {
+    const f = decode(buffer(ssp1(a, b)));
+    expect(f.pair).toHaveLength(2);
+    expect(f.pair![0].tracks).toHaveLength(3);
+    expect(f.pair![1].tracks).toHaveLength(2);
+    expect(f.tracks).toBe(f.pair![0].tracks);
+    expect(f.truth![1]).toBeUndefined();
+    expect(f.pair![1].truth).toBeUndefined();
+    expect(f.seq).toBe(5);
+  });
+
+  it("selects tracker B with the second argument", () => {
+    const f = decode(buffer(ssp1(a, b)), true);
+    expect(f.tracks.map((t) => t.id)).toEqual([7, 8]);
+    expect(f.pair![0].tracks.map((t) => t.id)).toEqual([1, 2, 3]);
+  });
+
+  it("accepts empty trackers", () => {
+    const f = decode(buffer(ssp1(ss01(0, 0, []), ss01(0, 0, []))));
+    expect(f.pair!.map((p) => p.tracks.length)).toEqual([0, 0]);
+  });
+
+  it("rejects bad lengths and unmatched sequence or time", () => {
+    const bytes = ssp1(a, b);
+    expect(invalid(bytes.subarray(0, bytes.length - 1))).toThrow("Invalid SSP1 lengths");
+    expect(invalid(new Uint8Array([...bytes, 0]))).toThrow("Invalid SSP1 lengths");
+    expect(invalid(ssp1(a, ss01(6, 0.25, [])))).toThrow("Unmatched tracker frames");
+    expect(invalid(ssp1(a, ss01(5, 0.3, [])))).toThrow("Unmatched tracker frames");
+    expect(invalid(new TextEncoder().encode("SSP1"))).toThrow();
+  });
+
+  it("does not take a paired EKF/UKF frame inside SSP1", () => {
+    const inner = paired(0, 0, rows(1), [[0, 0, 0, 0, 0, 0]]);
+    expect(invalid(ssp1(inner, ss01(0, 0, [])))).toThrow("Invalid frame size");
+  });
+});
+
+describe("sessions", () => {
+  const frames = () => [
+    decode(buffer(ss01(0, 0, rows(2)))),
+    decode(buffer(paired(1, 0.05, rows(2), [Array(6).fill(0), Array(6).fill(0)]))),
+    decode(buffer(ssp1(ss01(2, 0.1, rows(1)), ss01(2, 0.1, rows(3))))),
+  ];
+
+  it("round trips frames and metadata through SSR2", async () => {
+    const input = frames();
+    const blob = saveSession(input, { scenario: "unit", filters: ["a", "b"] }, "file");
+    const { frames: out, metadata } = openSession(await blob.arrayBuffer());
+    expect(out).toHaveLength(3);
+    out.forEach((f, i) => expect(new Uint8Array(f.raw)).toEqual(new Uint8Array(input[i].raw)));
+    expect(out[2].pair).toBeDefined();
+    expect(metadata).toMatchObject({ scenario: "unit", filters: ["a", "b"], frame_count: 3, source: "file" });
+    expect(Number.isNaN(Date.parse(metadata.saved_at as string))).toBe(false);
+  });
+
+  it("opens SSR2 with the UKF selected", async () => {
+    const blob = saveSession(frames().slice(1, 2), {}, "live");
+    const { frames: out } = openSession(await blob.arrayBuffer(), true);
+    expect(out[0].tracks).toBe(out[0].sigma);
+  });
+
+  it("opens SSR1, which has no metadata", () => {
+    const { frames: out, metadata } = openSession(buffer(ssr1([ss01(0, 0, rows(1)), ss01(1, 0.05, rows(1))])));
+    expect(out.map((f) => f.seq)).toEqual([0, 1]);
+    expect(metadata).toEqual({});
+  });
+
+  it("rejects an empty or oversized save", () => {
+    expect(() => saveSession([], {}, "file")).toThrow("Invalid recording size");
+    expect(() => saveSession(frames(), { text: "x".repeat(65 * 1024) }, "file")).toThrow("Metadata exceeds 64 KiB");
+    const huge = { raw: new ArrayBuffer(33 * 1024 * 1024) } as unknown as ReturnType<typeof decode>;
+    expect(() => saveSession([huge], {}, "file")).toThrow("32 MiB");
+  });
+
+  it("rejects too many frames", () => {
+    const one = decode(buffer(ss01(0, 0, [])));
+    expect(() => saveSession(Array(1601).fill(one), {}, "file")).toThrow("Invalid recording size");
+    const messages = Array.from({ length: 1601 }, () => ss01(0, 0, []));
+    expect(() => openSession(buffer(ssr1(messages)))).toThrow("Invalid recording length");
+    expect(openSession(buffer(ssr1(messages.slice(0, 1600)))).frames).toHaveLength(1600);
+  });
+
+  it("rejects malformed recordings", () => {
+    const good = ssr1([ss01(0, 0, rows(1))]);
+    expect(() => openSession(new ArrayBuffer(4))).toThrow("Invalid recording size");
+    expect(() => openSession(buffer(new Uint8Array([...new TextEncoder().encode("XXXX"), 0, 0, 0, 0, 0])))).toThrow("Invalid recording");
+    expect(() => openSession(buffer(good.subarray(0, good.length - 5)))).toThrow("Invalid recording length");
+    expect(() => openSession(buffer(new Uint8Array([...good, 1, 0])))).toThrow("Missing frame length");
+    expect(() => openSession(new ArrayBuffer(32 * 1024 * 1024 + 1))).toThrow("Invalid recording size");
+  });
+
+  it("rejects bad SSR2 metadata", () => {
+    const json = (text: string) => {
+      const body = new TextEncoder().encode(text);
+      const head = new Uint8Array(8);
+      head.set(new TextEncoder().encode("SSR2"));
+      new DataView(head.buffer).setUint32(4, body.length, true);
+      return buffer(new Uint8Array([...head, ...body, ...new Uint8Array(4)]));
+    };
+    expect(() => openSession(json("[]"))).toThrow("Invalid metadata");
+    expect(() => openSession(json("null"))).toThrow("Invalid metadata");
+    expect(() => openSession(buffer(ssr2({}, []).subarray(0, 10)))).toThrow();
+  });
+});
+
+describe("bundled sample recordings", () => {
+  it("opens turn.ssr as 500 paired EKF/UKF frames with truth", () => {
+    const { frames, metadata } = openSession(sample("turn.ssr"));
+    expect(metadata).toEqual({}); // SSR1
+    expect(frames).toHaveLength(500);
+    expect(frames.every((f) => f.tracks.length === 25 && f.sigma?.length === 25)).toBe(true);
+    expect(frames[0].truth).toHaveLength(25);
+    expect(frames.map((f) => f.seq)).toEqual(frames.map((_, i) => i));
+  });
+
+  it("opens radar.ssr as 800 frames with scenario metadata", () => {
+    const { frames, metadata } = openSession(sample("radar.ssr"));
+    expect(frames).toHaveLength(800);
+    expect(metadata).toMatchObject({ scenario: "radar", frame_count: 800 });
+    expect(frames[799].time).toBeCloseTo(39.95, 2);
+    expect(frames[100].tracks.every((t) => Number.isFinite(t.nees))).toBe(true);
+    expect(frames[100].sigma![0].type).toBe(2);
+  });
+
+  it("opens compare.ssr as 240 SSP1 frames from two independent trackers", () => {
+    const { frames, metadata } = openSession(sample("compare.ssr"));
+    expect(frames).toHaveLength(240);
+    expect(metadata).toMatchObject({
+      comparison: "trackers", filters: ["Nominal", "High Q"], frame_count: 240, seed: 42,
+    });
+    expect(frames.every((f) => f.pair?.length === 2)).toBe(true);
+    const ukf = openSession(sample("compare.ssr"), true).frames;
+    expect(ukf[120].tracks).toBe(ukf[120].pair![1].tracks);
+  });
+});
