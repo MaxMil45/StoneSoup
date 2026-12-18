@@ -24,6 +24,12 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - **Performance:** each covariance is factored once when a frame is decoded instead of in every shader invocation, the viewer reuses its buffers and rebuilds the scene only when something changes, and the demo producer caches fixed matrices. The 25-track live tick with both filters went from about 22.4 ms to 13.6 ms (linear) and from about 47.6 ms to 37.3 ms (radar) on the author's machine. Wire bytes, recordings and CSV output are unchanged.
 - The hosted viewer is deployed to GitHub Pages from a separate build job.
 
+### Development
+
+- Backend checks run under pytest (`pip install -e ".[test]"`, then `pytest`), with new unit tests for `monitor()`. `backend/check.py` is gone.
+- The viewer has vitest unit tests (`npm test` in `frontend`), and CI runs the Chrome smoke test.
+- `frontend/main.ts` is split into modules with no behaviour change.
+
 ### Wire formats
 
 - SS01, SSR1 and SSR2 are unchanged apart from the coasting flag (bit 1) and optional `labels`, `compare_labels` and `attribution` metadata. Existing recordings still open.
