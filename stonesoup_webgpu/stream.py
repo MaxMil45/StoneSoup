@@ -1,7 +1,9 @@
 """SS01 encoding and WebSocket transport."""
 import asyncio
+import ipaddress
 import json
 import re
+import socket
 import struct
 from collections import deque
 from functools import lru_cache
@@ -110,6 +112,49 @@ LOOPBACK = re.compile(r"https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5
 HOSTED_VIEWERS = ("https://maxmil45.github.io",)
 
 
+def _loopback_address(text):
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return (getattr(address, "ipv4_mapped", None) or address).is_loopback
+
+
+def is_loopback_host(host):
+    """True only for a bind address that cannot be reached from another machine.
+
+    Accepts literal 127.0.0.0/8 and ::1 addresses (and ::ffff:127.0.0.0/104), and the name
+    localhost when every address it resolves to is loopback. Everything else is refused,
+    including "", "0.0.0.0", "::", other host names (whatever they resolve to) and any
+    IPv6 address in brackets.
+    """
+    if not isinstance(host, str) or not host:
+        return False
+    if _loopback_address(host.split("%", 1)[0]):
+        return True
+    if host.lower().rstrip(".") != "localhost":
+        return False
+    try:
+        found = {item[4][0] for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
+    except OSError:
+        return False
+    return bool(found) and all(_loopback_address(item.split("%", 1)[0]) for item in found)
+
+
+def _require_loopback(host):
+    if not is_loopback_host(host):
+        raise ValueError(
+            f"Refusing to bind {host!r}: the frame server only listens on loopback "
+            "(127.0.0.0/8, ::1 or localhost). To view a remote producer, keep it on 127.0.0.1 "
+            "and forward the port, for example ssh -L 8765:127.0.0.1:8765 user@remote.")
+
+
+def _loopback_request_host(value):
+    """Host header check: a browser reaching the server by a loopback name or address."""
+    name = value.rpartition("]")[0][1:] if value.startswith("[") else value.partition(":")[0]
+    return name.lower().rstrip(".") == "localhost" or _loopback_address(name)
+
+
 class SharedFeed:
     """Keep a snapshot for late joiners and drop old packets for slow clients."""
 
@@ -141,6 +186,8 @@ class SharedFeed:
 
 
 def frame_server(factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=()):
+    _require_loopback(host)
+
     async def client(socket):
         try:
             compare = socket.request.path.partition("?")[0] == "/compare"
@@ -158,7 +205,10 @@ def frame_server(factory, *, metadata, host="127.0.0.1", port=8765, allow_origin
     def process_request(connection, request):
         origins = request.headers.get_all("Origin")
         origin = origins[0] if origins else None
-        if len(origins) > 1 or (
+        hosts = request.headers.get_all("Host")
+        # A page on a rebound DNS name reaches this socket with a foreign Host and, for
+        # same-origin GETs, no Origin at all.
+        if len(hosts) > 1 or any(not _loopback_request_host(item) for item in hosts) or len(origins) > 1 or (
             origin is not None
             and not LOOPBACK.fullmatch(origin)
             and origin not in allow_origins
@@ -180,6 +230,7 @@ def frame_server(factory, *, metadata, host="127.0.0.1", port=8765, allow_origin
 
 async def serve_frames(factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=()):
     """Call factory(compare) for a fresh sync or async packet iterable per client."""
+    _require_loopback(host)
     async with frame_server(factory, metadata=metadata, host=host, port=port,
                             allow_origins=allow_origins) as server:
         print(f"Streaming ws://{host}:{port}", flush=True)
