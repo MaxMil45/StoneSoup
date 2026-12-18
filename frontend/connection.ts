@@ -1,4 +1,4 @@
-import { el, slider } from "./dom.ts";
+import { el, slider, viewerMode } from "./dom.ts";
 import { decode } from "./frame.ts";
 import { type Frame } from "./history.ts";
 import { mergeLabels, showSource } from "./metadata.ts";
@@ -10,9 +10,8 @@ const decodeTracker = new LiveDecodeTracker();
 export function connect() {
   let ws: WebSocket;
   try {
-    const mode = document.querySelector<HTMLMetaElement>('meta[name="viewer-mode"]')?.content;
     const url = new URL(new URLSearchParams(location.search).get("producer")
-      ?? (mode ? "ws://" + location.host + (mode === "compare" ? "/compare" : "/") : "ws://127.0.0.1:8765/compare"));
+      ?? (viewerMode ? "ws://" + location.host + (viewerMode === "compare" ? "/compare" : "/") : "ws://127.0.0.1:8765/compare"));
     if (!["ws:", "wss:"].includes(url.protocol)) throw Error();
     ws = new WebSocket(url);
   } catch {
