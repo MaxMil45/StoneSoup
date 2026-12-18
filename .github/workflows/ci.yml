@@ -46,9 +46,46 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
+      - run: npm run budget
+        working-directory: frontend
       - run: npm run test:coverage
         working-directory: frontend
       - run: pytest --cov=stonesoup_webgpu --cov-report=term-missing
+
+  # Minimum and latest supported Python and Stone Soup on Linux, plus representative
+  # Windows and macOS runs (verify already covers Linux + Python 3.11 + latest Stone Soup).
+  compat:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python-version: '3.11'
+            stonesoup: 'stonesoup==1.9'
+          - os: ubuntu-latest
+            python-version: '3.13'
+            stonesoup: 'stonesoup==1.9'
+          - os: ubuntu-latest
+            python-version: '3.13'
+            stonesoup: 'stonesoup>=1.9,<2'
+          - os: windows-latest
+            python-version: '3.13'
+            stonesoup: 'stonesoup>=1.9,<2'
+          - os: macos-latest
+            python-version: '3.13'
+            stonesoup: 'stonesoup>=1.9,<2'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -e ".[test]" "${{ matrix.stonesoup }}"
+      - name: Print tested versions
+        run: python -c "import sys, importlib.metadata as m; print('Python', sys.version.split()[0], 'stonesoup', m.version('stonesoup'))"
+      - run: pytest
 
   smoke:
     runs-on: ubuntu-latest
@@ -67,6 +104,16 @@ jobs:
       - run: python -m pip install -e .
       - run: npm ci
         working-directory: frontend
+      - run: npx playwright-core install --only-shell chromium
+        working-directory: frontend
+      - run: npm run build && npm run visual && npm run offline
+        working-directory: frontend
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visual-comparison
+          path: frontend/visual-results/
+          if-no-files-found: ignore
       # Drives the installed Google Chrome with SwiftShader. Needs port 8765 free.
       - run: npm run smoke
         working-directory: frontend
@@ -86,20 +133,44 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: python scripts/stage_viewer.py
       - run: python -m pip install build
       - run: python -m build
+      - name: Report distribution sizes
+        run: ls -lh dist/
       # The wheel and the sdist each get a fresh venv outside the checkout, so the
-      # source tree cannot satisfy the import. The installed version must equal pyproject's.
-      - name: Install and import the wheel and the sdist
+      # source tree cannot satisfy the import. The sdist is rebuilt into a wheel
+      # with Node removed from PATH to prove source builds need no Node.
+      - name: Install wheel and rebuild from sdist without Node
         run: |
           expected=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
-          check='import sys, importlib.metadata as m, stonesoup_webgpu; from stonesoup_webgpu import monitor, StoneSoupWebGPUStream; assert "site-packages" in stonesoup_webgpu.__file__, stonesoup_webgpu.__file__; assert m.version("stonesoup-webgpu") == sys.argv[1], (m.version("stonesoup-webgpu"), sys.argv[1]); print("import ok", m.version("stonesoup-webgpu"))'
-          for kind in wheel sdist; do
-            case $kind in
-              wheel) file=$(ls "$PWD"/dist/*.whl) ;;
-              sdist) file=$(ls "$PWD"/dist/*.tar.gz) ;;
-            esac
-            python -m venv "$RUNNER_TEMP/$kind"
-            "$RUNNER_TEMP/$kind/bin/pip" install "$file"
-            (cd "$RUNNER_TEMP" && "$RUNNER_TEMP/$kind/bin/python" -I -c "$check" "$expected")
-          done
+          check='import sys, importlib.metadata as m, stonesoup_webgpu; from stonesoup_webgpu import monitor, StoneSoupWebGPUStream, viewer_dir; assert "site-packages" in stonesoup_webgpu.__file__, stonesoup_webgpu.__file__; assert m.version("stonesoup-webgpu") == sys.argv[1], (m.version("stonesoup-webgpu"), sys.argv[1]); v = viewer_dir(); assert (v / "index.html").is_file(); assert list((v / "assets").glob("*.js")); assert list((v / "assets").glob("*.css")); assert not list(v.rglob("*.ssr")); print("import + bundled viewer ok", m.version("stonesoup-webgpu"), v)'
+          whl=$(ls "$PWD"/dist/*.whl)
+          sdist=$(ls "$PWD"/dist/*.tar.gz)
+
+          python -m venv "$RUNNER_TEMP/wheel"
+          "$RUNNER_TEMP/wheel/bin/pip" install "$whl"
+          (cd "$RUNNER_TEMP" && "$RUNNER_TEMP/wheel/bin/python" -I -c "$check" "$expected")
+
+          node frontend/wheel.mjs "$RUNNER_TEMP/wheel/bin"
+          "$RUNNER_TEMP/wheel/bin/pip" install "$whl[notebook]"
+          (cd "$RUNNER_TEMP" && wheel/bin/python -I -c 'from stonesoup_webgpu import show; from pathlib import Path; import sys; p = Path(sys.argv[1]); a, b = show(p), show(p); assert a.model_id != b.model_id and a.recording == p.read_bytes() and a.viewer != b.viewer' "$GITHUB_WORKSPACE/examples/compare.ssr")
+
+          # Build and install a wheel from the sdist with Node stripped from PATH.
+          nonode_path=$(python -c 'import os, shutil; parts = os.environ["PATH"].split(os.pathsep); print(os.pathsep.join(p for p in parts if not (p and os.path.exists(os.path.join(p, "node")))))')
+          export PATH="$nonode_path"
+          if command -v node >/dev/null 2>&1; then
+            echo "node is still on PATH: $(command -v node)"
+            exit 1
+          fi
+          python -m venv "$RUNNER_TEMP/sdist"
+          "$RUNNER_TEMP/sdist/bin/pip" wheel --no-deps --wheel-dir "$RUNNER_TEMP/rebuilt" "$sdist"
+          "$RUNNER_TEMP/sdist/bin/pip" install "$RUNNER_TEMP"/rebuilt/*.whl
+          (cd "$RUNNER_TEMP" && "$RUNNER_TEMP/sdist/bin/python" -I -c "$check" "$expected")
