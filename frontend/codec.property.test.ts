@@ -86,11 +86,18 @@ describe("codec property tests", () => {
           expect(f.sigma).toBeUndefined();
           expect(f.truth).toBeUndefined();
           expect(f.tracks).toHaveLength(1);
+        } else if (cut === bare.byteLength + 24) {
+          // Truncating a 1-track paired frame to S + 24 hits the documented legacy length
+          // ambiguity: the first 24 bytes of the UKF frame parse as a 1-row truth suffix.
+          const f = decode(sliced);
+          expect(f.sigma).toBeUndefined();
+          expect(f.truth).toHaveLength(1);
+          expect(f.scene).toBeUndefined();
         } else {
           expect(() => decode(sliced)).toThrow(Error);
         }
       }),
-      { numRuns: 120 },
+      { numRuns: 320 },
     );
 
     fc.assert(
