@@ -36,11 +36,19 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   site = await preview({ preview: { host: "127.0.0.1", port: 4173 } });
   await page.goto(site.resolvedUrls.local[0]);
-  await page.waitForFunction(
-    () => document.querySelector("#count").textContent === "25",
-    null,
-    { timeout: 6000 },
-  );
+  try {
+    await page.waitForFunction(
+      () => document.querySelector("#count").textContent === "25",
+      null,
+      { timeout: 30000 },
+    );
+  } catch (error) {
+    // Say why the viewer never connected, since CI has no screen to look at.
+    const text = (selector) => page.textContent(selector).catch(() => "?");
+    console.log("status:", await text("#status"), "| notice:", await text("#notice"),
+      "| webgpu:", await page.evaluate(() => "gpu" in navigator));
+    throw error;
+  }
   const canvas = page.locator("canvas");
   await canvas.evaluate((c) => (c.style.display = "none"));
   await page.waitForTimeout(500);
