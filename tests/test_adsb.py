@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from examples.adsb_live import scans
 from stonesoup_webgpu.monitor import _frames
 from stream import unpack_frame
@@ -25,3 +27,20 @@ def test_adsb_scans_labels_and_coasting():
     assert coast[2] == 2 and coast[-3:] == first[-3:]
     assert not update[2] & 2 and update[-1] < first[-1]
     assert [n for _, n, _ in _frames(scans(polls, (51, 0)), coast=False)] == [2, 0, 1]
+
+
+def test_aircraft_without_altitude_use_two_dof_and_mixed_anis():
+    full = {"hex": "abc001", "flight": "FULL", "lat": 51.01, "lon": 0, "alt_geom": 1000}
+    flat = {"hex": "abc002", "flight": "FLAT", "lat": 51.0, "lon": 0}
+    polls = [{"now": 100000 + 5000*i, "ac": [dict(full, lat=51.01 + .001*i), dict(flat, lat=51 + .001*i)]}
+             for i in range(3)]
+    # The second aircraft reports altitude from the third poll on: 2 DOF, 2 DOF, then 3.
+    polls[2]["ac"][1]["alt_baro"] = 3000
+    info = {}
+    rows = [unpack_frame(p)[2] for p, _, _ in _frames(scans(polls, (51, 0)), metadata=info)]
+    by_name = lambda group, name: next(r for r in group if info["labels"][str(r[0])] == name)
+    assert [by_name(g, "FULL")[3] for g in rows] == [3, 3, 3]
+    assert [by_name(g, "FLAT")[3] for g in rows] == [2, 2, 3]
+    bounds = [by_name(g, "FLAT")[-1] for g in rows]
+    from scipy.stats import chi2
+    assert bounds == [pytest.approx(chi2.ppf(.95, d) / n, rel=1e-5) for n, d in [(1, 2), (2, 4), (3, 7)]]

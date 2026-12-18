@@ -68,7 +68,9 @@ def scans(polls, origin, interval=5, ground=False):
                 if not ground:
                     continue
                 alt = 0
-            fix = a.get("lat"), a.get("lon"), alt
+            # Aircraft with no usable altitude are tracked on position alone (2 DOF).
+            has_alt = isinstance(alt, (float, int)) and math.isfinite(alt)
+            fix = a.get("lat"), a.get("lon")
             if not key or key in fresh or not all(isinstance(x, (float, int)) and math.isfinite(x) for x in fix):
                 continue
             age = a.get("seen_pos") or 0
@@ -77,7 +79,7 @@ def scans(polls, origin, interval=5, ground=False):
             measured = stamp - timedelta(seconds=age)
             if previous_scan is not None and measured <= previous_scan:
                 continue
-            pos = enu(origin, *fix[:2], alt*.3048)
+            pos = enu(origin, *fix, alt*.3048 if has_alt else 0)
             if key in active:
                 track, last = active[key]
                 if (measured-last).total_seconds() <= .1:
@@ -99,12 +101,12 @@ def scans(polls, origin, interval=5, ground=False):
             # jitter along the flight direction and 25-100 ft altitude steps.
             radius = {5: 926, 6: 556, 7: 185, 8: 92.6, 9: 30, 10: 10, 11: 3}
             sigma = max(10, radius.get(a.get("nac_p"), 75)/2.45)
-            noise = np.diag([sigma**2, sigma**2, 12.**2])
+            noise = np.diag([sigma**2, sigma**2, 12.**2][:3 if has_alt else 2])
             jitter = .15 * np.asarray(prior.state_vector).ravel()[[1, 3]]
             noise[:2, :2] += np.outer(jitter, jitter)
-            model = LinearGaussian(6, [0, 2, 4], noise)
+            model = LinearGaussian(6, [0, 2, 4][:3 if has_alt else 2], noise)
             name = (a.get("flight") or "").strip() or a.get("r") or key
-            measurement = Detection(pos[:, None], timestamp=measured, measurement_model=model,
+            measurement = Detection(pos[:3 if has_alt else 2, None], timestamp=measured, measurement_model=model,
                                     metadata={"callsign": name})
             prediction = predictor.predict(prior, timestamp=measured)
             track.append(updater.update(SingleHypothesis(prediction, measurement)))

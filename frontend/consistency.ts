@@ -53,3 +53,15 @@ export function interval(n: number) {
     intervals.set(n, [0.025, 0.975].map((p) => chiSquare(p, 6 * n) / n));
   return intervals.get(n)!;
 }
+
+// One-sided 95% bound for a single NIS with this row's measurement DOF. NaN when the DOF is
+// outside what chiSquare supports, which the inspector shows as a dash.
+const nisBounds = new Map<number, number>();
+export function nisBound(dof: number) {
+  let bound = nisBounds.get(dof);
+  if (bound === undefined) {
+    try { bound = chiSquare(0.95, dof); } catch { bound = NaN; }
+    nisBounds.set(dof, bound);
+  }
+  return bound;
+}

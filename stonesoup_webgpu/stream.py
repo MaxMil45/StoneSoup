@@ -4,6 +4,7 @@ import json
 import re
 import struct
 from collections import deque
+from functools import lru_cache
 
 import numpy as np
 from scipy.stats import chi2
@@ -22,17 +23,31 @@ def unpack_frame(buf):
     return seq, seconds, list(ROW.iter_unpack(buf[HEADER.size:]))
 
 
+@lru_cache(maxsize=4096)
+def _bound(total_dof, count):
+    # Sum of `count` independent NIS values with `total_dof` degrees of freedom in all
+    # is chi-square(total_dof), so the average has a one-sided 95% bound of that over count.
+    return float(chi2.ppf(.95, total_dof) / count)
+
+
 class StoneSoupWebGPUStream:
-    """Call plot_tracks with {id: GaussianState or Track} and fresh NIS scores."""
+    """Call plot_tracks with {id: GaussianState or Track} and fresh NIS scores.
+
+    dof is the default measurement DOF of a row. plot_tracks(dofs={id: dof}) overrides it per
+    track and update. A window can mix DOFs: its ANIS is sum(NIS)/n against
+    chi-square(sum of the DOFs, 0.95)/n.
+    """
 
     def __init__(self, window=10, dof=3):
         self.window = window
         self.dof = dof
-        self.bounds = [0.] + [chi2.ppf(.95, n*dof)/n for n in range(1, window+1)]
         self.history = {}
         self.seq = 0
 
-    def plot_tracks(self, tracks, nis, seconds, filter_type=1, *, coasting=(), unscored=()):
+    def plot_tracks(self, tracks, nis, seconds, filter_type=1, *, coasting=(), unscored=(), dofs=None):
+        # dofs maps a track to its measurement DOF for this scan. A coasting track repeats
+        # the DOF of its last update.
+        dofs = dofs or {}
         # Rows in unscored carry no NIS: flag bit 2 is set and the three scores are NaN.
         for key in tracks:
             if key not in unscored and key not in (self.history if key in coasting else nis):
@@ -44,9 +59,11 @@ class StoneSoupWebGPUStream:
         # Keep struct range checks for integer fields and write floats in place.
         rows = np.frombuffer(buf, dtype="<f4", offset=HEADER.size).reshape(-1, 32)
         for i, (key, state) in enumerate(tracks.items()):
+            history = self.history.get(key)
+            dof = dofs.get(key, history[-1][1] if key in coasting and history else self.dof)
             if key in unscored:
                 struct.pack_into("<IBBH", buf, HEADER.size+i*ROW.size, key, filter_type,
-                                 6 if key in coasting else 4, self.dof)
+                                 6 if key in coasting else 4, dof)
                 rows[i, 2:8] = np.asarray(state.state_vector).reshape(6)
                 rows[i, 8:29] = np.asarray(state.covar)[UPPER]
                 rows[i, 29:] = np.nan
@@ -55,14 +72,14 @@ class StoneSoupWebGPUStream:
             if scores is None:
                 scores = self.history[key] = deque(maxlen=self.window)
             if key not in coasting:
-                scores.append(float(nis[key]))
-            avg = sum(scores)/len(scores)
-            limit = self.bounds[len(scores)]
+                scores.append((float(nis[key]), dof))
+            avg = sum(score for score, _ in scores)/len(scores)
+            limit = _bound(sum(d for _, d in scores), len(scores))
             struct.pack_into("<IBBH", buf, HEADER.size+i*ROW.size, key, filter_type,
-                             2 if key in coasting else int(avg > limit), self.dof)
+                             2 if key in coasting else int(avg > limit), dof)
             rows[i, 2:8] = np.asarray(state.state_vector).reshape(6)
             rows[i, 8:29] = np.asarray(state.covar)[UPPER]
-            rows[i, 29:] = scores[-1], avg, limit
+            rows[i, 29:] = scores[-1][0], avg, limit
         self.seq += 1
         return bytes(buf)
 
