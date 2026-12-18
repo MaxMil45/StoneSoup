@@ -20,7 +20,7 @@ Open the [hosted viewer](https://maxmil45.github.io/StoneSoup/) and choose **Sam
 
 The inspector compares instantaneous Euclidean position errors in metres. Click **EKF** or **UKF** to switch all estimates, covariance shells, alerts, history and CSV output. Both filters receive the same observations and prior. The constant-velocity and Cartesian measurement models are linear, so the extended and unscented filters agree within floating-point precision. The unmodeled turn affects both. At 19.15 s the position error is about 355.47 m.
 
-**Save session** captures the whole buffered review window including both filters and truth when available. Opening a file pauses at its first frame. Play runs at 20 Hz and stops at the end. Live data continues buffering separately. **Live** switches back when connected. Files stay local. The viewer accepts up to 1,600 frames and 32 MiB.
+**Save session** captures the whole buffered review window including both filters and truth when available. Opening a file pauses at its first frame. Play runs at 20 Hz and stops at the end. Live data continues buffering separately. **Live** switches back when connected. Files stay local. The viewer accepts up to 1,600 frames and 32 MiB, whichever comes first (255 frames at 1,024 tracks), and rejects a larger file whole.
 
 ## Run locally
 
