@@ -183,6 +183,23 @@ em,
   pointer-events: auto;
   margin-left: 8px;
 }
+#fallbackInfo:not([hidden]) {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  padding: 6px 12px;
+  border: 1px solid var(--btn-border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--fg-strong);
+  font-size: 11px;
+  letter-spacing: 0.3px;
+  z-index: 10;
+  pointer-events: none;
+  text-align: center;
+}
 aside {
   grid-row: 2/4;
   grid-column: 2;

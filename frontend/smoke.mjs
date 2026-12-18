@@ -274,13 +274,119 @@ try {
   );
   assert.deepEqual(errors, []);
   assert.ok(await page.isVisible("#notice"));
-  // The sorted fallback, last: CI's software GPU stalls on a second WebGPU page, so reuse this one.
+  // The sorted fallback, last for WebGPU: CI's software GPU stalls on a second WebGPU page, so reuse this one.
   await page.goto(site.resolvedUrls.local[0] + "?oit=0&producer=ws://127.0.0.1:65530");
   await page.waitForFunction(() => document.querySelector("#notice").textContent.includes("No producer"),
     null, { timeout: 60000 });
   await page.setInputFiles("#file", overlap);
   await page.waitForFunction(() => document.querySelector("#count").textContent === "2");
   assert.ok(painted(await centre()), "sorted fallback drew nothing");
+
+  // Canvas 2D fallback checks: forced ?renderer=2d, missing adapter, rejected device, and device loss.
+  // Build a rotated-ellipse SSR2 fixture (east/north cross-covariance xy = 60, xx = 100, yy = 64).
+  const rotRow = Buffer.alloc(128);
+  rotRow.writeUInt32LE(1, 0);
+  rotRow[4] = 1; rotRow[5] = 0; rotRow.writeUInt16LE(3, 6);
+  const rotUpper = [100, 0, 60, 0, 0, 0, 1, 0, 0, 0, 0, 64, 0, 0, 0, 1, 0, 0, 25, 0, 1];
+  rotUpper.forEach((v, idx) => rotRow.writeFloatLE(v, 32 + idx * 4));
+  rotRow.writeFloatLE(2.5, 116); rotRow.writeFloatLE(2.5, 120); rotRow.writeFloatLE(7.8147, 124);
+  const rotHead = Buffer.alloc(20);
+  rotHead.writeUInt32LE(16 + 128 + 24, 0);
+  rotHead.write("SS01", 4);
+  rotHead.writeUInt32LE(1, 12);
+  const rotTruth = Buffer.alloc(24);
+  rotTruth.writeFloatLE(10, 0);
+  const rotMeta = Buffer.from(JSON.stringify({ scenario: "rotated-2d" }));
+  const rotFileHead = Buffer.alloc(8);
+  rotFileHead.write("SSR2"); rotFileHead.writeUInt32LE(rotMeta.length, 4);
+  const rotatedFixture = { name: "rotated.ssr", mimeType: "application/octet-stream",
+    buffer: Buffer.concat([rotFileHead, rotMeta, rotHead, rotRow, rotTruth]) };
+
+  // Record WebGPU NEES & CSV on the rotated-ellipse fixture first.
+  await page.setInputFiles("#file", rotatedFixture);
+  await page.waitForFunction(() => document.querySelector("#scenario").textContent.includes("rotated-2d")
+    && document.querySelector("#nees").textContent.includes("NEES "));
+  const webgpuNees = await page.textContent("#nees");
+  const webgpuMetrics = await page.textContent("#metrics");
+  const dlGpu = page.waitForEvent("download");
+  await page.click("#export");
+  const csvGpu = readFileSync(await (await dlGpu).path(), "utf8");
+
+  // 1. Forced Canvas 2D (?renderer=2d): agrees on rotated ellipse, ID, scores and CSV.
+  await page.goto(site.resolvedUrls.local[0] + "?renderer=2d&producer=ws://127.0.0.1:65530");
+  await page.waitForFunction(() => document.querySelector("#rendererBadge").textContent === "2D");
+  await page.setInputFiles("#file", rotatedFixture);
+  await page.waitForFunction(() => document.querySelector("#scenario").textContent.includes("rotated-2d")
+    && document.querySelector("#nees").textContent.includes("NEES "));
+  assert.equal(await page.textContent("#nees"), webgpuNees);
+  assert.equal(await page.textContent("#metrics"), webgpuMetrics);
+  const dl2d = page.waitForEvent("download");
+  await page.click("#export");
+  const csv2d = readFileSync(await (await dl2d).path(), "utf8");
+  assert.equal(csv2d, csvGpu);
+  assert.ok(painted(await centre()), "Canvas 2D drew nothing for rotated ellipse");
+
+  // 2. Missing WebGPU adapter falls back automatically to Canvas 2D.
+  const ctxMissing = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+  const pMissing = await ctxMissing.newPage();
+  await pMissing.addInitScript(() => {
+    Object.defineProperty(navigator, "gpu", {
+      value: { requestAdapter: async () => null },
+      configurable: true,
+    });
+  });
+  await pMissing.goto(site.resolvedUrls.local[0] + "?producer=ws://127.0.0.1:65530");
+  await pMissing.waitForFunction(() => document.querySelector("#rendererBadge").textContent === "2D FALLBACK");
+  assert.match(await pMissing.textContent("#fallbackInfo"), /WebGPU.*Chrome/);
+  await pMissing.setInputFiles("#file", rotatedFixture);
+  await pMissing.waitForFunction(() => document.querySelector("#count").textContent === "1");
+  assert.ok(painted(await centre(pMissing)), "missing-adapter fallback drew nothing");
+  await ctxMissing.close();
+
+  // 3. Rejected WebGPU device falls back automatically to Canvas 2D.
+  const ctxRejected = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+  const pRejected = await ctxRejected.newPage();
+  await pRejected.addInitScript(() => {
+    Object.defineProperty(navigator, "gpu", {
+      value: {
+        requestAdapter: async () => ({
+          requestDevice: async () => {
+            throw Error("mock device rejected");
+          },
+        }),
+      },
+      configurable: true,
+    });
+  });
+  await pRejected.goto(site.resolvedUrls.local[0] + "?producer=ws://127.0.0.1:65530");
+  await pRejected.waitForFunction(() => document.querySelector("#rendererBadge").textContent === "2D FALLBACK");
+  assert.match(await pRejected.textContent("#fallbackInfo"), /mock device rejected/);
+  await pRejected.setInputFiles("#file", rotatedFixture);
+  await pRejected.waitForFunction(() => document.querySelector("#count").textContent === "1");
+  assert.ok(painted(await centre(pRejected)), "rejected-device fallback drew nothing");
+  await ctxRejected.close();
+
+  // 4. WebGPU device loss switches live to Canvas 2D and preserves the selected track ID.
+  await page.addInitScript(() => {
+    if (typeof GPUAdapter !== "undefined") {
+      const orig = GPUAdapter.prototype.requestDevice;
+      GPUAdapter.prototype.requestDevice = async function (...args) {
+        const dev = await orig.apply(this, args);
+        window.__lastGpuDevice = dev;
+        return dev;
+      };
+    }
+  });
+  await page.goto(site.resolvedUrls.local[0] + "?producer=ws://127.0.0.1:65530");
+  await page.waitForFunction(() => document.querySelector("#rendererBadge").textContent === "WEBGPU");
+  await page.setInputFiles("#file", overlap);
+  await page.waitForFunction(() => document.querySelector("#count").textContent === "2");
+  await page.selectOption("#pick", "2");
+  assert.equal(await page.locator("#pick").inputValue(), "2");
+  await page.evaluate(() => window.__lastGpuDevice.destroy());
+  await page.waitForFunction(() => document.querySelector("#rendererBadge").textContent === "2D FALLBACK");
+  assert.equal(await page.locator("#pick").inputValue(), "2");
+  assert.ok(painted(await centre()), "device-loss fallback drew nothing");
   assert.deepEqual(errors, []);
 } catch (error) {
   // Say what the viewer showed, since CI has no screen to look at.

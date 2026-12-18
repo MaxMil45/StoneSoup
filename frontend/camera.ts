@@ -1,5 +1,5 @@
 import { KEYBOARD_SHORTCUTS } from "./a11y.ts";
-import { button, canvas, el } from "./dom.ts";
+import { button, canvas, el, onCanvasChange } from "./dom.ts";
 import { eigen } from "./frame.ts";
 import type { Frame } from "./history.ts";
 import { isDemo } from "./metadata.ts";
@@ -181,44 +181,48 @@ export function initCamera() {
       button("truth").click();
     }
   });
-  canvas.oncontextmenu = (e) => e.preventDefault();
-  canvas.onpointerdown = (e) => {
-    canvas.setPointerCapture(e.pointerId);
-    last = [e.clientX, e.clientY];
-    move = 0;
-  };
-  canvas.onpointermove = (e) => {
-    if (!canvas.hasPointerCapture(e.pointerId)) return;
-    const dx = e.clientX - last[0],
-      dy = e.clientY - last[1];
-    last = [e.clientX, e.clientY];
-    if (dx || dy) state.autoFit = false;
-    move += Math.hypot(dx, dy);
-    if (e.shiftKey || e.buttons !== 1) {
-      follow(false);
-      cam.target = cam.target.map(
-        (v, i) =>
-          v + ((dy * cam.up[i] - dx * cam.right[i]) * cam.range) / canvas.clientHeight,
-      );
-    } else {
-      cam.yaw -= dx * 0.006;
-      cam.pitch = Math.max(0.06, Math.min(1.56, cam.pitch + dy * 0.006));
-    }
-  };
-  canvas.onpointerup = (e) => {
-    if (move > 5) return;
-    let best = 36;
-    for (let i = 0; i < picks.size; i += 3) {
-      const d = Math.hypot(e.offsetX - picks.points[i], e.offsetY - picks.points[i + 1]);
-      if (d < best) {
-        best = d;
-        state.selected = picks.points[i + 2];
+  function bindCanvas(target: HTMLCanvasElement) {
+    target.oncontextmenu = (e) => e.preventDefault();
+    target.onpointerdown = (e) => {
+      target.setPointerCapture(e.pointerId);
+      last = [e.clientX, e.clientY];
+      move = 0;
+    };
+    target.onpointermove = (e) => {
+      if (!target.hasPointerCapture(e.pointerId)) return;
+      const dx = e.clientX - last[0],
+        dy = e.clientY - last[1];
+      last = [e.clientX, e.clientY];
+      if (dx || dy) state.autoFit = false;
+      move += Math.hypot(dx, dy);
+      if (e.shiftKey || e.buttons !== 1) {
+        follow(false);
+        cam.target = cam.target.map(
+          (v, i) =>
+            v + ((dy * cam.up[i] - dx * cam.right[i]) * cam.range) / target.clientHeight,
+        );
+      } else {
+        cam.yaw -= dx * 0.006;
+        cam.pitch = Math.max(0.06, Math.min(1.56, cam.pitch + dy * 0.006));
       }
-    }
-  };
-  canvas.onwheel = (e) => {
-    e.preventDefault();
-    state.autoFit = false;
-    cam.range = Math.min(18000 * cam.baseScale, Math.max(140 * cam.baseScale, cam.range * Math.exp(0.001 * e.deltaY)));
-  };
+    };
+    target.onpointerup = (e) => {
+      if (move > 5) return;
+      let best = 36;
+      for (let i = 0; i < picks.size; i += 3) {
+        const d = Math.hypot(e.offsetX - picks.points[i], e.offsetY - picks.points[i + 1]);
+        if (d < best) {
+          best = d;
+          state.selected = picks.points[i + 2];
+        }
+      }
+    };
+    target.onwheel = (e) => {
+      e.preventDefault();
+      state.autoFit = false;
+      cam.range = Math.min(18000 * cam.baseScale, Math.max(140 * cam.baseScale, cam.range * Math.exp(0.001 * e.deltaY)));
+    };
+  }
+  bindCanvas(canvas);
+  onCanvasChange(bindCanvas);
 }

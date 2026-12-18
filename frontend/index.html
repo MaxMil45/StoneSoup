@@ -21,7 +21,7 @@
         <path d="M2 13 18 4 34 13 18 22Z M2 19 18 28 34 19 M2 25 18 34 34 25" />
         <circle cx="18" cy="13" r="2" fill="currentColor" />
       </svg>
-      <h1>Stone Soup</h1><small>WEBGPU</small
+      <h1>Stone Soup</h1><small id="rendererBadge">WEBGPU</small
       ><small id="scenario">UNKNOWN SOURCE</small><small id="ended" role="status"></small><span class="spacer"></span>
       <select id="samples" aria-label="Open a sample recording">
         <option value="">Samples</option>
@@ -43,6 +43,7 @@
         LOCAL ENU &nbsp; / &nbsp; <span id="extent">5 × 5 KM</span><br /><i></i> 1σ &nbsp; ◎ 2σ &nbsp;
         <em>◌</em> ANIS ALERT
       </div>
+      <div id="fallbackInfo" role="status" hidden></div>
       <div id="notice">Waiting for telemetry…</div>
       <div class="tools">
         <button id="labels" aria-pressed="false">Labels</button>

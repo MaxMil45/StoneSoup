@@ -6,13 +6,25 @@ A live, GPU-rendered consistency monitor for [Stone Soup](https://github.com/dst
 
 ![Radar sample at 19.15 s: 25 tracks drawn as covariance volumes over the 5 km grid, with T-01 selected after its unmodelled turn, its truth trail, and EKF versus UKF NEES in the inspector](https://raw.githubusercontent.com/MaxMil45/StoneSoup/main/docs/hero.png)
 
-**Open the viewer:** https://maxmil45.github.io/StoneSoup/ (Chrome or Edge with WebGPU). Pick a recording from **Samples** or drop an `.ssr` file onto the page. Nothing is uploaded.
+**Open the viewer:** https://maxmil45.github.io/StoneSoup/ (3D WebGPU in Chrome or Edge; automatic top-down Canvas 2D fallback elsewhere, or force 2D with `?renderer=2d`). Pick a recording from **Samples** or drop an `.ssr` file onto the page. Nothing is uploaded.
 
 **Share a session as a link:** put the `.ssr` anywhere served over HTTPS with CORS, such as a file in a GitHub repo, and add it as `?recording=`. For example, this link opens the radar sample: [maxmil45.github.io/StoneSoup/?recording=…radar.ssr](https://maxmil45.github.io/StoneSoup/?recording=https%3A%2F%2Fraw.githubusercontent.com%2FMaxMil45%2FStoneSoup%2Fmain%2Fexamples%2Fradar.ssr). The recording is fetched by the viewer's browser and nothing is uploaded.
 
 **Monitor your tracker:** install with `pip install git+https://github.com/MaxMil45/StoneSoup` (`pip install stonesoup-webgpu` works once 0.2.0 is on PyPI), then `monitor(tracker)`. See [Monitor your own Stone Soup tracker](#monitor-your-own-stone-soup-tracker).
 
-The bundled demo renders a deterministic 40-second Stone Soup simulation on a loop or opens a local recording. Each WebSocket client starts at zero with its own playback clock. The default demo computes the 800 paired frames once on demand in a worker thread and shares the cached packets across clients and loops. The UI uses WebGPU only.
+The bundled demo renders a deterministic 40-second Stone Soup simulation on a loop or opens a local recording. Each WebSocket client starts at zero with its own playback clock. The default demo computes the 800 paired frames once on demand in a worker thread and shares the cached packets across clients and loops. The viewer uses WebGPU for 3D volumes and falls back automatically to a top-down Canvas 2D view (with 2-sigma rotated east/north ellipses, truth, labels, timeline, inspector and plots) when WebGPU is unavailable or lost (`?renderer=2d` forces Canvas 2D).
+
+### Browser support
+
+| Browser | OS | Device | Date checked | Rendering path |
+|---|---|---|---|---|
+| Google Chrome | Windows 11 | Desktop (x86_64) | 2026-12-18 | WebGPU (3D) and Canvas 2D (`?renderer=2d`, fallback) |
+| Google Chrome | Ubuntu Linux (CI) | Virtual runner (SwiftShader) | 2026-12-18 | WebGPU (SwiftShader Vulkan) and Canvas 2D fallback |
+| Microsoft Edge | Windows / macOS | Desktop | Untested | Untested (WebGPU expected; Canvas 2D fallback available) |
+| Firefox | Windows / macOS / Linux | Desktop | Untested | Untested (Canvas 2D fallback available) |
+| Safari | macOS | Desktop | Untested | Untested (Canvas 2D fallback available) |
+| Chrome | Android | Mobile | Untested | Untested (Canvas 2D fallback available) |
+| Safari | iOS | Mobile | Untested | Untested (Canvas 2D fallback available) |
 
 ## Inspect the example without Python
 

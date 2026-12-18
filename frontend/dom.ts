@@ -2,9 +2,27 @@ import { state } from "./state.ts";
 
 export const el = (id: string) => document.getElementById(id)!;
 export const button = (id: string) => el(id) as HTMLButtonElement;
-export const canvas = document.querySelector("canvas")!;
+export let canvas = document.querySelector("canvas")!;
 export const pick = el("pick") as HTMLSelectElement;
 export const slider = document.querySelector<HTMLInputElement>("input[type=range]")!;
+
+const canvasListeners: ((next: HTMLCanvasElement) => void)[] = [];
+
+export function onCanvasChange(listener: (next: HTMLCanvasElement) => void) {
+  canvasListeners.push(listener);
+}
+
+/**
+ * Replace the active <canvas> element so a new rendering context (e.g. Canvas 2D after
+ * WebGPU device loss) can be acquired on a clean element.
+ */
+export function replaceCanvas() {
+  const fresh = document.createElement("canvas");
+  canvas.replaceWith(fresh);
+  canvas = fresh;
+  for (const listener of canvasListeners) listener(fresh);
+  return fresh;
+}
 
 export function showFailure(reason: string) {
   state.renderFailed = true;

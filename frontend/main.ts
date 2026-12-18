@@ -1,45 +1,97 @@
 import { cam, fit, initCamera, reset } from "./camera.ts";
+import { createCanvas2DRenderer } from "./canvas2d.ts";
 import { connect } from "./connection.ts";
-import { ViewerController } from "./controller.ts";
-import { button, el, showFailure } from "./dom.ts";
+import { ViewerController, type ViewerRenderer } from "./controller.ts";
+import { button, el, replaceCanvas, showFailure } from "./dom.ts";
 import { initInspector, inspect } from "./inspector.ts";
 import { isDemo, nameOf } from "./metadata.ts";
 import { initPlayback, playback } from "./playback.ts";
 import { createWebGPURenderer } from "./renderer.ts";
 import { initSession } from "./session.ts";
+import { state } from "./state.ts";
 
 initCamera();
 initInspector();
 initPlayback();
 initSession();
-createWebGPURenderer()
-  .then((renderer) =>
-    new ViewerController(renderer, {
-      connect,
-      inspect,
-      playback,
-      fit,
-      reset,
-      isDemo,
-      baseScale: () => cam.baseScale,
-      nameOf,
-      setText: (id, value) => {
-        el(id).textContent = value;
-      },
-      setHtml: (id, value) => {
-        el(id).innerHTML = value;
-      },
-      setDisabled: (id, disabled) => {
-        button(id).disabled = disabled;
-      },
-      showFailure,
-      schedule: (cb) => requestAnimationFrame(cb),
-      now: () => performance.now(),
-      setTimeout: (fn, ms) => window.setTimeout(fn, ms),
-      clearTimeout: (handle) => window.clearTimeout(handle),
-    }).start(),
-  )
-  .catch((e) => {
-    showFailure(e.message);
-    console.error(e);
+
+function showFallbackBanner(badge: string, reason: string) {
+  el("rendererBadge").textContent = badge;
+  const info = el("fallbackInfo");
+  info.textContent = reason;
+  info.hidden = false;
+}
+
+async function boot() {
+  const forced2d = new URLSearchParams(location.search).get("renderer") === "2d";
+  const active: { controller?: ViewerController } = {};
+
+  const switchToCanvas = (reason: string, badge = "2D FALLBACK") => {
+    try {
+      replaceCanvas();
+      const fallback = createCanvas2DRenderer();
+      state.renderFailed = false;
+      if (state.recorded || state.connected) el("notice").hidden = true;
+      showFallbackBanner(badge, reason);
+      active.controller?.setRenderer(fallback);
+      return fallback;
+    } catch (error) {
+      showFailure(error instanceof Error ? error.message : String(error));
+      throw error;
+    }
+  };
+
+  let renderer: ViewerRenderer;
+  if (forced2d) {
+    renderer = createCanvas2DRenderer();
+    showFallbackBanner(
+      "2D",
+      "Top-down Canvas 2D mode (?renderer=2d) · Remove ?renderer=2d for 3D WebGPU in Chrome or Edge",
+    );
+  } else {
+    try {
+      renderer = await createWebGPURenderer((lostReason) => {
+        switchToCanvas(
+          `${lostReason} · Switched to top-down Canvas 2D fallback (WebGPU works in Chrome and Edge)`,
+        );
+      });
+      el("rendererBadge").textContent = "WEBGPU";
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      renderer = switchToCanvas(
+        `${detail} · Showing top-down Canvas 2D fallback (3D WebGPU works in Chrome and Edge)`,
+      );
+    }
+  }
+
+  active.controller = new ViewerController(renderer, {
+    connect,
+    inspect,
+    playback,
+    fit,
+    reset,
+    isDemo,
+    baseScale: () => cam.baseScale,
+    nameOf,
+    setText: (id, value) => {
+      el(id).textContent = value;
+    },
+    setHtml: (id, value) => {
+      el(id).innerHTML = value;
+    },
+    setDisabled: (id, disabled) => {
+      button(id).disabled = disabled;
+    },
+    showFailure,
+    schedule: (cb) => requestAnimationFrame(cb),
+    now: () => performance.now(),
+    setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+    clearTimeout: (handle) => window.clearTimeout(handle),
   });
+  active.controller.start();
+}
+
+boot().catch((e) => {
+  showFailure(e instanceof Error ? e.message : String(e));
+  console.error(e);
+});
