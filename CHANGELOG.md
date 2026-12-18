@@ -44,9 +44,9 @@ Nothing yet.
 
 - SSP1 (two independent trackers) is new.
 - SS01 flags bit 1 marks a coasting row and bit 2 marks a row without a NIS. A row that never sets either bit is encoded as before.
-- Flag bit 2 rows carry NaN in the current NIS, average NIS and bound fields. Viewers older than 0.2.0 ignore the bit but reject the NaN scores and drop the frame, so use matching versions. Only particle tracks without a usable predicted measurement produce such rows.
-- A single SS01 frame with ground truth now ends with a 24-byte SM01 scene-metrics trailer by default. Viewers older than 0.2.0 reject it as an invalid size. Pass `scene_metrics=False` to send frames without the trailer. That does not remove NaN scores, so rows with flag bit 2 still need a 0.2.0 viewer.
-- SSR1 and SSR2 keep their layouts, with optional `labels`, `compare_labels`, `attribution` and `origin` metadata, and existing recordings still open.
+- Flag bit 2 rows carry NaN in the current NIS, average NIS and bound fields. Viewers older than 0.2.0 ignore the bit but reject the NaN scores and drop the frame, so use matching versions. In `monitor()`, only particle tracks without a usable predicted measurement produce such rows; `StoneSoupWebGPUStream.plot_tracks(unscored=...)` can mark any row.
+- A single SS01 frame with ground truth now ends with a 24-byte SM01 scene-metrics trailer by default. Viewers older than 0.2.0 reject it as an invalid size. Pass `scene_metrics=False` to send frames without the trailer. That removes only the trailer: rows with flag bit 2 (NaN scores), empty scans and SSP1 frames still need a 0.2.0 viewer.
+- SSR1 and SSR2 keep their layouts. SSR2 metadata gains optional `labels`, `compare_labels`, `attribution` and `origin` metadata, and existing recordings still open.
 
 ## [0.1.0] - 2026-12-16
 
