@@ -1,0 +1,135 @@
+import { button, canvas, el } from "./dom.ts";
+import { eigen } from "./frame.ts";
+import type { Frame } from "./history.ts";
+import { isDemo } from "./metadata.ts";
+import { history, state } from "./state.ts";
+
+// Orbit camera. The renderer reads it and writes right and up each frame.
+export const cam = {
+  yaw: 0,
+  pitch: 0,
+  range: 0,
+  target: [0, 0, 0],
+  right: [] as number[],
+  up: [] as number[],
+  baseScale: 1,
+  origin: [0, 0, 0],
+};
+// Screen positions (x, y, id) of the drawn tracks. The scene writes them and clicks read them.
+export const picks = { points: new Float64Array(3 * 1024), size: 0 };
+let last = [0, 0],
+  move = 0;
+
+export function follow(on: boolean) {
+  state.following = on;
+  button("follow").ariaPressed = String(on);
+  if (on) cam.range = 1550 * cam.baseScale;
+}
+
+export function fit(frame: Frame) {
+  follow(false);
+  const positions = frame.tracks.map(t => pos(t.mean));
+  if (state.showTruth && frame.truth)
+    for (const row of frame.truth) if (row) positions.push(pos(row));
+  if (!positions.length) return reset();
+  cam.target = [0, 1, 2].map(i => {
+    const axis = positions.map(p => p[i]);
+    return (Math.min(...axis) + Math.max(...axis)) / 2;
+  });
+  // A single estimate still needs room for its covariance shell.
+  const minimum = frame.tracks.length === 1 ? 3 * Math.sqrt(eigen(frame.tracks[0].cov)[0]) : 0;
+  const radius = Math.max(2, minimum, ...positions.map(p =>
+    Math.hypot(...p.map((v, i) => v - cam.target[i]))));
+  cam.range = radius * 2.8;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (w && h && !isDemo()) {
+    // Solve perspective projection for distance, leaving 10% at each edge.
+    const focal = Math.min(w, h) * 1.03;
+    const { horizontal, vertical, forward } = cameraAxes();
+    cam.range = Math.max(2.8 * minimum, 5.6, radius * 1.35);
+    for (const point of positions) {
+      const delta = point.map((x, i) => x - cam.target[i]);
+      const span = Math.max(Math.abs(dot(delta, horizontal)) / w,
+        Math.abs(dot(delta, vertical)) / h);
+      cam.range = Math.max(cam.range, focal * span / 0.4 - dot(delta, forward));
+    }
+  }
+  cam.baseScale = cam.range / 6550;
+  cam.origin = [cam.target[0], cam.target[1], 0];
+}
+export function cameraAxes() {
+  const c = Math.cos(cam.yaw), s = Math.sin(cam.yaw), a = Math.cos(cam.pitch), b = Math.sin(cam.pitch);
+  return { horizontal: [c, s, 0], vertical: [-s * b, c * b, a], forward: [-s * a, c * a, -b] };
+}
+export function reset() {
+  follow(false);
+  cam.yaw = 0.27;
+  cam.pitch = 0.74;
+  cam.baseScale = 1;
+  cam.origin = [0, 0, 0];
+  cam.range = 6550;
+  cam.target = [0, 0, -420];
+}
+reset();
+export const dot = (a: number[], b: number[]) =>
+  a.reduce((s, v, i) => s + v * b[i], 0);
+export const pos = (m: ArrayLike<number>) => [m[0], m[2], m[4]];
+
+// Wire the camera buttons and canvas gestures.
+export function initCamera() {
+  button("truth").onclick = () => {
+    state.showTruth = !state.showTruth;
+    button("truth").ariaPressed = String(state.showTruth);
+  };
+  button("follow").onclick = () => { state.autoFit = false; follow(!state.following); };
+  button("trail").onclick = () => {
+    state.trails = !state.trails;
+    button("trail").ariaPressed = String(state.trails);
+  };
+  el("reset").onclick = () => { state.autoFit = false; reset(); };
+  el("fit").onclick = () => {
+    state.autoFit = false;
+    const frame = history.frames[history.cursor];
+    if (frame) fit(frame);
+  };
+  canvas.oncontextmenu = (e) => e.preventDefault();
+  canvas.onpointerdown = (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    last = [e.clientX, e.clientY];
+    move = 0;
+  };
+  canvas.onpointermove = (e) => {
+    if (!canvas.hasPointerCapture(e.pointerId)) return;
+    const dx = e.clientX - last[0],
+      dy = e.clientY - last[1];
+    last = [e.clientX, e.clientY];
+    if (dx || dy) state.autoFit = false;
+    move += Math.hypot(dx, dy);
+    if (e.shiftKey || e.buttons !== 1) {
+      follow(false);
+      cam.target = cam.target.map(
+        (v, i) =>
+          v + ((dy * cam.up[i] - dx * cam.right[i]) * cam.range) / canvas.clientHeight,
+      );
+    } else {
+      cam.yaw -= dx * 0.006;
+      cam.pitch = Math.max(0.06, Math.min(1.56, cam.pitch + dy * 0.006));
+    }
+  };
+  canvas.onpointerup = (e) => {
+    if (move > 5) return;
+    let best = 36;
+    for (let i = 0; i < picks.size; i += 3) {
+      const d = Math.hypot(e.offsetX - picks.points[i], e.offsetY - picks.points[i + 1]);
+      if (d < best) {
+        best = d;
+        state.selected = picks.points[i + 2];
+      }
+    }
+  };
+  canvas.onwheel = (e) => {
+    e.preventDefault();
+    state.autoFit = false;
+    cam.range = Math.min(18000 * cam.baseScale, Math.max(140 * cam.baseScale, cam.range * Math.exp(0.001 * e.deltaY)));
+  };
+}

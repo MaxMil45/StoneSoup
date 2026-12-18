@@ -1,0 +1,46 @@
+import { button, el, slider } from "./dom.ts";
+import { showSource } from "./metadata.ts";
+import { history, state } from "./state.ts";
+
+export function seek(index: number) {
+  history.seek(index);
+  playback(false);
+}
+
+export function playback(on: boolean) {
+  history.playing = on;
+  el("pause").textContent = on ? "Ⅱ" : "▶";
+  el("pause").ariaLabel = on ? "Pause" : "Replay";
+}
+
+export function initPlayback() {
+  button("previous").onclick = () =>
+    seek(state.peaks.filter((p) => p < history.cursor).at(-1) ?? history.cursor);
+  button("next").onclick = () =>
+    seek(state.peaks.find((p) => p > history.cursor) ?? history.cursor);
+  document.addEventListener("keydown", (e) => {
+    if (
+      e.target instanceof HTMLSelectElement ||
+      e.target instanceof HTMLInputElement
+    )
+      return;
+    if (e.code === "Space" && !(e.target instanceof HTMLButtonElement)) {
+      e.preventDefault();
+      playback(!history.playing);
+    }
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      seek(history.cursor + (e.key === "ArrowRight" ? 1 : -1));
+    }
+  });
+  el("pause").onclick = () => playback(!history.playing);
+  slider.oninput = () => seek(+slider.value);
+  el("live").onclick = () => {
+    if (state.recorded) state.autoFit = true;
+    state.recorded = false;
+    history.resumeLive();
+    showSource();
+    slider.max = String(Math.max(0, history.frames.length - 1));
+    playback(true);
+  };
+}
