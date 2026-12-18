@@ -106,7 +106,7 @@ jobs:
         working-directory: frontend
       - run: npx playwright-core install --only-shell chromium
         working-directory: frontend
-      - run: npm run build && npm run visual
+      - run: npm run build && npm run visual && npm run offline
         working-directory: frontend
       - uses: actions/upload-artifact@v4
         if: always()
