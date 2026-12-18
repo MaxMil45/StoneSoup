@@ -3,6 +3,8 @@ import { band, ensemble, nisBound } from "./consistency.ts";
 import { lostFramesBefore } from "./controller.ts";
 import { pos } from "./camera.ts";
 import { button, el, pick, slider } from "./dom.ts";
+import { lanes,destination } from "./lifecycle.ts";
+import { seek } from "./playback.ts";
 import { report } from "./report.ts";
 import { eigen } from "./frame.ts";
 import { type Frame, csv } from "./history.ts";
@@ -72,7 +74,46 @@ function trackerSummary(pair: NonNullable<Frame["pair"]>) {
 }
 
 let pickerIds: number[] = [];
+function updateLanes() {
+  const frames = history.frames;
+  const {spans,peaks,stops,switches} = lanes(frames,state.selected);
+  const scale = 100/frames.length;
+  const mark = (start:number,width:number,kind:string) =>
+    `<span class="${kind}" style="left:${start*scale}%;width:${width*scale}%"></span>`;
+  function bind(id:string, indices:number[], markup:string){
+    const lane=button(id);
+    lane.disabled=!indices.length;
+    if(lane.dataset.layout!==markup){lane.dataset.layout=markup;lane.innerHTML=markup;}
+    function go(index:number|undefined){
+      if(index===undefined)return;
+      seek(index);
+      if(id==="switches")state.sceneSeek=frames[index];
+    }
+    lane.onkeydown=e=>{
+      if(["ArrowLeft","ArrowRight","Home","End"].includes(e.key)){
+        e.preventDefault();
+        e.stopPropagation();
+        go(destination(indices,history.cursor,e.key));
+      }
+    };
+    lane.onclick=e=>{
+      if(!e.detail){go(destination(indices,history.cursor,"next"));return}
+      const rect=lane.getBoundingClientRect();
+      const pos=(e.clientX-rect.left)/rect.width*frames.length;
+      if(id==="lifetime"){
+        const span=spans.find(s=>s.start<=pos&&pos<s.end);
+        if(span&&!peaks.includes(Math.floor(pos))){go(Math.floor(pos));return}
+      }
+      go(indices.reduce((a,b)=>Math.abs(b-pos)<Math.abs(a-pos)?b:a));
+    };
+  }
+  bind("lifetime",stops,spans.map(s=>mark(s.start,s.end-s.start,s.coast?"coast":"active")).join("")+
+    peaks.map(i=>mark(i,0,"peak")).join(""));
+  bind("switches",switches,switches.map(i=>mark(i,0,"switch")).join(""));
+}
+
 export function inspect(frame: Frame) {
+  updateLanes();
   const { cursor } = history;
   const tracks = frame.tracks;
   if (
@@ -87,11 +128,12 @@ export function inspect(frame: Frame) {
   el("count").textContent = String(tracks.length);
   slider.value = String(cursor);
   el("time").textContent = frame.time.toFixed(2) + " s";
-  const t = tracks.find((t) => t.id === state.selected) ?? tracks[0];
-  pick.disabled = button("export").disabled = !t;
+  const t = tracks.find((t) => t.id === state.selected);
+  pick.disabled = !tracks.length;
+  button("export").disabled = !t;
   for (const section of document.querySelectorAll<HTMLElement>("aside section ~ section"))
     section.hidden = !t;
-  const i = tracks.indexOf(t),
+  const i = t ? tracks.indexOf(t) : -1,
     actual = frame.truth?.[i];
   const matched = frame.truth?.filter(Boolean).length ?? 0;
   el("compare").hidden = !frame.pair && !matched && !frame.scene;
@@ -116,7 +158,8 @@ export function inspect(frame: Frame) {
   button("save").disabled = false;
   button("report").disabled = false;
   if (!t) {
-    el("state").textContent = "No tracks";
+    pick.selectedIndex = -1;
+    el("state").textContent = tracks.length ? "Selected track absent" : "No tracks";
     el("motion").textContent = "";
     renderTrackTable(frame);
     return;

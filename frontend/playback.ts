@@ -4,6 +4,7 @@ import { cancelPendingLoad } from "./session.ts";
 import { history, state } from "./state.ts";
 
 export function seek(index: number) {
+  state.sceneSeek = undefined;
   history.seek(index);
   playback(false);
 }

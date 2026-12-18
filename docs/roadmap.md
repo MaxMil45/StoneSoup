@@ -4,7 +4,7 @@ Written 2026-12-18 against `main` at `bf1b0a0` (v0.1.0 is the only release, so e
 
 Do the tasks in order, one branch and one PR each, the same way PRs #1 to #15 were done.
 
-**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6, 7 and 8 are done (PRs #21, #22 and #23). Task 9 is done (PR #24) with the design recorded below. Task 10 is done (PRs #25, #26 and #27), and PRs #21 to #27 are merged. Phases 4 to 7 (tasks 11 onward) were drafted on 2026-12-18 and revised after an independent review by GPT-6.3 Astra, which rated the first draft 6.5/10. The revision was then re-checked (8.5/10) and corrected. Task 11 is done as a PR. Publishing 0.2.0 is tracked as task 11b: the PyPI publisher and GitHub environment are set up, and the changelog date, tag, verification and README install line remain. Task 12 is done (branch `contributor-guide`). Task 13 is done (branch `remote-access`). Task 14 is done (branch `numeric-contract`). Task 15 is done (branch `truth-time`). Task 16 is done (branch `quality-gates`). Task 17 is done (branch `compat-matrix`). Task 18 is done (branch `format-extensions`). Task 19 is done (branch `codec-properties`). Task 20 is done (branch `recording-input`). Task 21 is done (branch `browser-reach`). Task 22 is done (branch `recording-clock`). Task 23 is done (branch `a11y`). Task 24 is done (branch `canvas-fallback`). Task 25 is done (branch `mobile-pwa`). Task 26 is done (branch `accessible-tracks`). Task 27 is done (branch `bundled-viewer`). Task 28 is done (branch `local-viewer-cli`). Task 29 is done (branch `viewer-csp-tunnel`). Task 30 is done (branch `regressions`). Task 31 is done (branch `bundle-decode-budget`). Task 32 is done (branch `offline-shell`). Task 33 is done (branch `notebook-widget`). Task 34 is done. Task 35 is done. Task 36 is done. Task 37 is done. Task 38 is done. Task 39 is done. Task 40 is done. Task 41 is done. Task 42 is done. Task 43 is next.
+**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6, 7 and 8 are done (PRs #21, #22 and #23). Task 9 is done (PR #24) with the design recorded below. Task 10 is done (PRs #25, #26 and #27), and PRs #21 to #27 are merged. Phases 4 to 7 (tasks 11 onward) were drafted on 2026-12-18 and revised after an independent review by GPT-6.3 Astra, which rated the first draft 6.5/10. The revision was then re-checked (8.5/10) and corrected. Task 11 is done as a PR. Publishing 0.2.0 is tracked as task 11b: the PyPI publisher and GitHub environment are set up, and the changelog date, tag, verification and README install line remain. Task 12 is done (branch `contributor-guide`). Task 13 is done (branch `remote-access`). Task 14 is done (branch `numeric-contract`). Task 15 is done (branch `truth-time`). Task 16 is done (branch `quality-gates`). Task 17 is done (branch `compat-matrix`). Task 18 is done (branch `format-extensions`). Task 19 is done (branch `codec-properties`). Task 20 is done (branch `recording-input`). Task 21 is done (branch `browser-reach`). Task 22 is done (branch `recording-clock`). Task 23 is done (branch `a11y`). Task 24 is done (branch `canvas-fallback`). Task 25 is done (branch `mobile-pwa`). Task 26 is done (branch `accessible-tracks`). Task 27 is done (branch `bundled-viewer`). Task 28 is done (branch `local-viewer-cli`). Task 29 is done (branch `viewer-csp-tunnel`). Task 30 is done (branch `regressions`). Task 31 is done (branch `bundle-decode-budget`). Task 32 is done (branch `offline-shell`). Task 33 is done (branch `notebook-widget`). Task 34 is done. Task 35 is done. Task 36 is done. Task 37 is done. Task 38 is done. Task 39 is done. Task 40 is done. Task 41 is done. Task 42 is done. Task 43 is done. Tasks 1-33 are merged. Tasks 34-43 are in PRs #53-62. Task 44 is next. Seven tasks remain including 11b.
 
 ## Rules for every task
 
@@ -344,7 +344,7 @@ Today `monitor()` users need the hosted viewer (internet) or Node to build `fron
 
 **Done when:** the built wheel contains the viewer assets, a rebuild from the sdist works without Node, and the wheel size is stated.
 
-### 28. Serve the viewer and view files from a CLI (`local-viewer-cli`)
+### 28. (Done) Serve the viewer and view files from a CLI (`local-viewer-cli`)
 
 - Serve the packaged assets over HTTP from `monitor()` on its port, with the same loopback and origin rules, and print the local URL. Serve only packaged assets and the explicitly selected file.
 - Distinguish an HTTP GET from a WebSocket upgrade at `/`, use the actual bound port, and suppress the default live retries in file mode.
@@ -352,7 +352,7 @@ Today `monitor()` users need the hosted viewer (internet) or Node to build `fron
 
 **Done when:** a clean, offline install of the wheel opens a file from outside the checkout, runs the radar demo and connects to a non-default monitor port without external requests.
 
-### 29. Document forwarding and test the CSP (`viewer-csp-tunnel`)
+### 29. (Done) Document forwarding and test the CSP (`viewer-csp-tunnel`)
 
 Follows task 13. The token mode was dropped there, so this documents the supported way to view a remote tracker.
 
@@ -361,7 +361,7 @@ Follows task 13. The token mode was dropped there, so this documents the support
 
 **Done when:** forwarded live and metadata requests work and the CSP tests pass for all four cases.
 
-### 30. Make the visual check stable (`regressions`)
+### 30. (Done) Make the visual check stable (`regressions`)
 
 The first draft proposed a pixel comparison of the smoke screenshot. `frontend/smoke.mjs` captures a paused live stream with a changing buffer and a P95 readout, so that comparison is unstable as it stands.
 
@@ -370,14 +370,14 @@ The first draft proposed a pixel comparison of the smoke screenshot. `frontend/s
 
 **Done when:** ten repeat captures pass, and removing a known contour makes the check fail.
 
-### 31. Budget bundle size and decode speed (`bundle-decode-budget`)
+### 31. (Done) Budget bundle size and decode speed (`bundle-decode-budget`)
 
 - Budget gzip JS and CSS separately from the recordings, and require a reviewed baseline change above 10%.
 - Add a decode benchmark under Node in CI and report the median decode throughput with the runtime and the fixture named. GPU timings stay local because SwiftShader is too noisy to gate on.
 
 **Done when:** a change above the budget fails CI until the baseline is reviewed, and the benchmark reports a median with its runtime and fixture.
 
-### 32. Installation and offline shell (`offline-shell`)
+### 32. (Done) Installation and offline shell (`offline-shell`)
 
 - Make the hosted viewer an installable PWA. Scope the service worker to the Pages project path, and exclude producer data, private files and shared URLs from the cache.
 - Test an update while an old tab is open.
@@ -385,7 +385,7 @@ The first draft proposed a pixel comparison of the smoke screenshot. `frontend/s
 
 **Done when:** a cold offline reload opens a local file after one successful online install. Offline samples are promised only if they are actually cached.
 
-### 33. Notebook recording widget (`notebook-widget`)
+### 33. (Done) Notebook recording widget (`notebook-widget`)
 
 `MonitorHandle` in `stonesoup_webgpu/monitor.py` already embeds a hosted iframe, and its URL is tested in `tests/test_monitor.py`. Inline display exists, but not for recordings or without a reachable port.
 
@@ -477,7 +477,7 @@ Tasks 43 and 44 do not depend on it and may land before it. This is the only tas
 
 Goal: show what the tracker saw and where, and let other frameworks produce data. Everything here is optional and independent of the earlier phases except where a task says it needs task 40.
 
-### 43. Track lifecycle and scene events (`lifecycle`)
+### 43. (Done) Track lifecycle and scene events (`lifecycle`)
 
 `frontend/history.ts` already supports peaks. SM01 carries only an ID-switch count, so a switch can be shown but not attributed to a track.
 

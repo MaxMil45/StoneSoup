@@ -203,7 +203,7 @@ export class ViewerController {
 
     this.hooks.setDisabled("live", !this.history.live.length);
 
-    if (frame && !frame.tracks.some((t) => t.id === this.state.selected)) {
+    if (frame && frame !== this.state.sceneSeek && !frame.tracks.some((t) => t.id === this.state.selected)) {
       if (
         !this.state.recorded &&
         this.history.atLive &&
