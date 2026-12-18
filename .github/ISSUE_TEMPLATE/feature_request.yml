@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest a change or an addition
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Don't paste sensitive labels, locations or recordings. Describe the data in general terms or use a bundled sample.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+      description: Say what you expect to happen, and whether it would change a wire format (SS01, SSP1, SSR1 or SSR2).
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Minimal example
+      description: Code or steps that show where it is missing today. Use a bundled sample if the request concerns the viewer.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: stonesoup-webgpu version or commit, and the browser if it concerns the viewer.

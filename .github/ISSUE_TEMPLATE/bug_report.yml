@@ -1,0 +1,42 @@
+name: Bug report
+description: Something is wrong in the producer, the monitor or the viewer
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please don't paste sensitive labels, locations or recordings. If your data is private, reproduce the problem with a bundled sample or `examples/producer.py` instead, or replace labels with track numbers and leave out `origin`.
+  - type: input
+    id: version
+    attributes:
+      label: stonesoup-webgpu version
+      description: Output of `pip show stonesoup-webgpu`, or the commit of your checkout, or "hosted viewer".
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Python, Stone Soup, OS
+      description: For example Python 3.11.9, Stone Soup 1.9, Windows 11.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: The smallest code or the steps that show the problem. Use a bundled sample if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: Include the full traceback or the viewer notice text.
+    validations:
+      required: true
