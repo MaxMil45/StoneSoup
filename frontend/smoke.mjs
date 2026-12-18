@@ -86,6 +86,21 @@ try {
   // Keyboard & accessibility pass on the populated alert view.
   assert.match(await page.textContent("#plotSummary"), /above bound — alert/);
   assert.match(await page.textContent("#metrics"), /⚠/);
+  // Sortable track table checks (review mode): scoped meanState, sorting, keyboard selection, no aria-live.
+  assert.equal(await page.locator("#meanState tbody tr").count(), 3);
+  assert.equal(await page.locator("#trackTableBody tr").count(), 25);
+  assert.equal(await page.getAttribute("#trackTable", "aria-live"), null);
+  assert.equal(await page.getAttribute("#trackTableBody", "aria-live"), null);
+  await page.click("#trackTable thead button[data-sort='anis']");
+  assert.equal(await page.locator("#trackTable thead th:nth-child(4)").getAttribute("aria-sort"), "descending");
+  const topAnisId = await page.locator("#trackTableBody tr").first().getAttribute("data-track-id");
+  const topAnisBtn = page.locator(`#trackTableBody tr[data-track-id='${topAnisId}'] .track-select`);
+  await topAnisBtn.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator("#pick").inputValue(), topAnisId);
+  assert.equal(await topAnisBtn.getAttribute("aria-pressed"), "true");
+  await page.click("#trackTable thead button[data-sort='id']");
+  await page.selectOption("#pick", "1");
   await page.keyboard.press("?");
   assert.equal(await page.isVisible("#shortcuts"), true);
   await page.keyboard.press("Escape");
@@ -139,6 +154,19 @@ try {
   await page.waitForFunction(() =>
     document.querySelector("#status").textContent.includes("LIVE"),
   );
+  // Live mode track table focus survival across live NIS sorting updates.
+  await page.click("#trackTable thead button[data-sort='nis']");
+  assert.equal(await page.locator("#trackTable thead th:nth-child(3)").getAttribute("aria-sort"), "descending");
+  const liveFocusId = await page.locator("#trackTableBody tr").nth(3).getAttribute("data-track-id");
+  await page.locator(`#trackTableBody tr[data-track-id='${liveFocusId}'] .track-select`).focus();
+  const tLive1 = await page.textContent("#time");
+  await page.waitForFunction((prev) => document.querySelector("#time").textContent !== prev, tLive1);
+  const tLive2 = await page.textContent("#time");
+  await page.waitForFunction((prev) => document.querySelector("#time").textContent !== prev, tLive2);
+  const stillFocusedId = await page.evaluate(() =>
+    document.activeElement?.closest("#trackTableBody tr")?.getAttribute("data-track-id") ?? null,
+  );
+  assert.equal(stillFocusedId, liveFocusId, "focus did not survive live sorting in track table");
   assert.deepEqual(errors, []);
   await page.selectOption("#samples", "radar.ssr");
   await page.waitForFunction(() => document.querySelector("#scenario").textContent.includes("RADAR"));

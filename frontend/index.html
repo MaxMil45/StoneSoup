@@ -93,7 +93,7 @@
       </section>
       <section>
         MEAN STATE
-        <table aria-label="Mean state in ENU coordinates">
+        <table id="meanState" aria-label="Mean state in ENU coordinates">
           <thead>
             <tr>
               <th scope="col">Axis</th>
@@ -120,6 +120,24 @@
         <svg id="plot" viewBox="0 0 220 68" role="img" aria-labelledby="plotKey" aria-describedby="plotSummary"></svg>
         <div class="key" id="plotKey">ANIS</div>
         <div class="key" id="plotSummary"></div>
+      </section>
+      <section id="trackTableSection">
+        TRACKS
+        <div class="track-table-wrap">
+          <table id="trackTable" aria-label="Tracked targets">
+            <thead>
+              <tr>
+                <th scope="col" aria-sort="ascending"><button type="button" data-sort="id">ID</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="label">Label</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="nis">NIS</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="anis">ANIS</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="nees">NEES</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="alert">State</button></th>
+              </tr>
+            </thead>
+            <tbody id="trackTableBody"></tbody>
+          </table>
+        </div>
       </section>
       <div class="help">
         Drag to orbit · Shift-drag to pan<br />Scroll to zoom · Click to inspect · Press ? for shortcuts
