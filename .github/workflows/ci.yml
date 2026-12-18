@@ -93,6 +93,7 @@ jobs:
       - run: python -m pip install -e ".[test]" "${{ matrix.stonesoup }}"
       - name: Print tested versions
         run: python -c "import sys, importlib.metadata as m; print('Python', sys.version.split()[0], 'stonesoup', m.version('stonesoup'))"
+      - run: python examples/seeded.py --record demo.ssr
       - run: pytest
 
   smoke:
