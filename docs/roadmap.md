@@ -4,7 +4,7 @@ Written 2026-12-18 against `main` at `bf1b0a0` (v0.1.0 is the only release, so e
 
 Do the tasks in order, one branch and one PR each, the same way PRs #1 to #15 were done.
 
-**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6, 7 and 8 are done (PRs #21, #22 and #23). Task 9 is done (PR #24) with the design recorded below. Task 10 is done (PRs #25, #26 and the recording-limits branch), so the roadmap is complete.
+**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6, 7 and 8 are done (PRs #21, #22 and #23). Task 9 is done (PR #24) with the design recorded below. Task 10 is done (PRs #25, #26 and #27), and PRs #21 to #27 are merged. Phases 4 to 7 (tasks 11 onward) were drafted on 2026-12-18 and revised after an independent review by GPT-6.3 Astra, which rated the first draft 6. The revision was then re-checked (8.5/10) and corrected.5/10; the first task of Phase 4 (task 11) is next.
 
 ## Rules for every task
 
@@ -130,11 +130,406 @@ Suggested design (confirm with the owner first):
 
 **Decision (owner asked for the recommended option, 2026-12-18):** a length-detected trailer after the truth rows: ASCII `SM01` and five float32 values (GOSPA, localisation, missed, false, switches), only on single SS01 frames that have truth. The header has no spare field and a new magic would break every frame, while a trailer is only present when truths are given. Old viewers can't ignore it (their size check is exact), so `monitor(scene_metrics=False)` turns it off. The demo producer and its pinned hashes are unchanged.
 
-### 10. Smaller items (pick up any time after Phase 1)
+### 10. (Done) Smaller items (pick up any time after Phase 1)
 
 - **ADS-B ground reference (done):** when metadata has a lat/lon `origin`, draw a lat/lon graticule and an airport marker so the scene has a sense of scale. Don't add map tiles, because of tile usage policies and the "nothing is uploaded" promise.
 - **Measurement DOF per track (done):** the bounds already come per row (`u16` DOF). Check whether `monitor()` really needs DOF fixed for the whole stream, and relax it if not, so ADS-B rows without altitude can use 2 DOF.
 - **Recording size limit (done):** test a 1,600-frame, 1,024-track recording against the 32 MiB cap and the 128 MiB review budget, and record what actually happens.
+
+---
+
+## Phases 4 to 7: drafted and revised
+
+Phases 4 to 7 were drafted on 2026-12-18 and revised after an independent review (GPT-6.3 Astra, 6.5/10 for the first draft). The review checked the remote tags, the PyPI JSON endpoint, the three bundled recordings and targeted Python and Node cases. It did not run the build, the browser matrix or the full test suites, so each task still has to run the standard checks.
+
+Format rules for these phases:
+
+- Phases 4 to 7 add no wire format on their own. Only task 40 (`extension-envelope`) authorises a new envelope, and it is the only task that may add a new outer magic. A later task may use an optional block only if its own text says so, and says which block.
+- Every task keeps the existing formats (SS01, SSP1, SSR1, SSR2, SM01 where it is) and both pinned packet hashes in `tests/test_packets.py`. If a hash drifts, find out why. Don't repin it.
+- Keep new README links absolute, as in the rules above.
+- Ordering constraint: don't block offline viewing, notebooks, static sensors or scene-level lifecycle marks on the new wire format. Task 40 has to land before per-row state dimensions (task 41), detection blocks (tasks 47 and 48) or attributed ID switches. Tasks 43 and 44 need no new block, so they may land before task 40.
+- Where a split task gives two branches, the first branch is the first PR and the second is the follow-up. Each is its own numbered task.
+
+---
+
+## Phase 4: release and correctness
+
+Goal: the first install works, and the numbers the viewer shows are valid. A viewer that looks convincing while it shows invented truth, a score at the wrong time or a filter name the producer never supplied is worse than one that shows less.
+
+### 11. Prepare and publish 0.2.0 (`release-0.2-ship`)
+
+`v0.2.0` was never tagged, so PyPI has no `stonesoup-webgpu` (the PyPI JSON endpoint returns 404 on 2026-12-18) while the README says `pip install stonesoup-webgpu`. Only `v0.1.0` is tagged. `.github/workflows/release.yml` already checks the tag, smoke-tests the wheel and publishes in a separate PyPI job, so most of the machinery exists. Keep preparation, which an agent can do, apart from publication, which the owner has to do.
+
+- Fold the `[Unreleased]` entries in `CHANGELOG.md` into `[0.2.0]` and set the date when the tag is pushed. Replace the contradictory "unchanged apart from coasting" with notes on flag bit 2, the NaN scores and SM01 compatibility. Disabling SM01 alone does not fix rows that have no score: NaN scores stay in the rows.
+- Reuse the build and clean-import steps of `release.yml` in PR CI without publishing, so a broken package is found before tagging. CI installs the wheel and the sdist separately, outside the checkout, and verifies the imports and the version of each.
+- Fix both install mentions in `README.md` and the "older than 0.3" wording in `docs/formats.md`. Until the release is out, the README says the git URL works today and `pip install stonesoup-webgpu` works once 0.2.0 is on PyPI.
+- Mark task 5 as preparation, not publication, since nothing was published.
+- **Owner:** after the PR is merged, confirm the date, publisher and tag, set up the trusted publisher on pypi.org (repo `MaxMil45/StoneSoup`, workflow `release.yml`, environment `pypi`) and the `pypi` environment on GitHub, then push `v0.2.0`. Don't push tags yourself. After publication, verify an exact `pip install stonesoup-webgpu==0.2.0` in a fresh venv before promoting that command in the README.
+
+**Done when:** (PR) CI installs the wheel and the sdist separately outside the checkout and verifies imports and version, "older than 0.3" in the README and "before 0.3" in `docs/formats.md` are corrected, and the notes say that disabling SM01 leaves NaN scores intact. (Owner, after merge) the owner tags, publishes and verifies the exact PyPI install before promoting it: after publication, `pip install stonesoup-webgpu==0.2.0` in a fresh venv gives 0.2.0 and `from stonesoup_webgpu import monitor` works.
+
+### 12. Make a first contribution reproducible (`contributor-guide`)
+
+A new contributor has to piece together the setup and the checks from the README and this file. This is cheap and removes friction for every later task, so it comes first.
+
+- Add `CONTRIBUTING.md` with setup, branch and PR rules, the standard checks, the packet invariants (formats and pinned hashes) and a small example change.
+- Add bug, feature and PR templates that ask for versions, renderer, a minimal reproduction and the expected behaviour. Explain how to leave out sensitive labels, locations and recordings.
+
+**Done when:** a fresh checkout follows the guide through all standard checks, and a rendering issue can be filed using only a bundled sample.
+
+### 13. Harden local access (`remote-access`)
+
+`frame_server` and `serve_frames` in `stonesoup_webgpu/stream.py` accept arbitrary hosts and requests without an `Origin` header. The first draft proposed `monitor(..., host="0.0.0.0", token=...)` with a token in the URL. That misses the public server entry points and metadata: `frontend/connection.ts` discards query parameters when it polls `/metadata`, and the [OWASP WebSocket cheat sheet](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html) warns that tokens in query strings end up in logs. The public URL-token mode is dropped. Remote viewing is covered by SSH loopback forwarding instead (the Content-Security-Policy and forwarding documentation is task 29).
+
+- Reject non-loopback binds in `frame_server` and `serve_frames`, which take a `host` argument. `monitor` has no host argument, so verify that it stays loopback-only. Refuse disallowed origins in all three, and say in the changelog and `docs/formats.md` what changes for existing callers.
+- Write `SECURITY.md` and a threat model note: what the loopback server accepts, the origin checks, and what a malicious recording can and cannot do.
+- Test allowed, denied and absent `Origin` for WebSocket and metadata requests through all three entry points, and that a disallowed bind and a disallowed origin fail with a clear message.
+
+**Done when:** tests show a non-loopback bind is rejected by `frame_server` and `serve_frames`, `monitor` stays loopback-only, and allowed, denied and absent origins behave as specified for WebSocket and metadata requests through all three, and the pinned packet hashes are unchanged.
+
+### 14. Validate covariance and innovation maths (`numeric-contract`)
+
+Reproduced bug: with residual (2, 0) and innovation covariance diag(4, -4) the encoder reports NIS 1, which is a nominal score from an indefinite covariance. A second reproduced case is the east/north block [[0.11, 0.3], [0.3, 0.81818193]] with the other axes independent and unit variance: `_drawable` in `stonesoup_webgpu/monitor.py` accepted it without jitter, while `factor` in `frontend/frame.ts` rounded the second pivot to zero.
+
+- Reject an indefinite innovation covariance before scoring. Preserve the documented Gaussian error path and the particle no-score path (flag bit 2).
+- Factor the transmitted values in float64 and validate the rounded output, so the producer and the viewer agree on which covariances are valid.
+- Check finite float32 conversion, near-singular cases, large GOSPA orders and the 6,144 DOF viewer ceiling in `frontend/consistency.ts` against the producer's 65,535 limit.
+
+**Done when:** shared Python and TypeScript fixtures agree on validity and reference values within documented tolerances, an invalid innovation cannot earn a nominal score, and the pinned demo hashes pass.
+
+### 15. Align state, truth and scan times (`truth-time`)
+
+The encoder in `stonesoup_webgpu/monitor.py` looks up truth at the scan stamp, so an update that falls between scans can be scored against truth from a different time. Reproduced: a 0.5 s update inside a 1 s frame, with unmatched truth present at 0.5 s, gives a cross-time NEES.
+
+- Specify what happens when an update falls between scans, and document the policy for delayed observations.
+- Keep scan-level GOSPA on a common epoch. Either withhold incompatible comparisons or explicitly align states before scoring.
+- Update the README to describe the timestamp that is actually transmitted.
+
+**Done when:** tests with a moving truth, a delayed update, an exact update and a coast show no cross-time NEES and no misleading scene score.
+
+### 16. Separate lint and typing (`quality-gates`)
+
+Strict TypeScript (`frontend/tsconfig.json`) and the Stone Soup range `>=1.9,<2` (`pyproject.toml`) already exist, so this is smaller than the first draft. It is one PR for static checks only.
+
+- Python: `ruff` (lint and format) and `mypy` or `pyright` on `stonesoup_webgpu`. TypeScript: add ESLint on top of the existing strict settings. All run in CI.
+- Report coverage for both suites, with the numbers in the PR. Don't set a threshold that forces pointless tests.
+
+**Done when:** CI runs the lint, type and coverage steps and passes.
+
+### 17. Test the supported versions (`compat-matrix`)
+
+- Run pytest on the supported minimum and latest Python and Stone Soup combinations on Linux, with representative Windows and macOS jobs. Pin the lower Stone Soup bound that the matrix proves.
+- Keep the matrix small enough that it does not slow every PR. Say in the PR which combinations are not covered.
+
+**Done when:** the matrix passes in CI and `pyproject.toml` states the lower bounds it was tested at.
+
+### 18. Freeze the legacy vectors (`format-extensions`)
+
+Tasks 7 and 9 showed the problem: old viewers reject any unexpected length or NaN. Reproduced: appending `TEST`, a little-endian length of 16 and 16 zero bytes to one bare SS01 row gives 24 bytes that `decodeSS01` in `frontend/frame.ts` accepts as truth, with a NEES of about 1.32e25. Optional truth, paired frames and SM01 already depend on the length, so the decoder has to be pinned before anything is added.
+
+- Write `docs/formats.md` as a specification with byte offsets, hex test vectors and a compatibility policy. Include the length ambiguity above as a documented hazard.
+- Add golden files: `turn.ssr`, `radar.ssr`, `compare.ssr` and small SM01 and no-score samples must keep decoding in every future version, enforced in pytest and in vitest (`frontend/frame.test.ts` already opens the three samples).
+- Add a test-only Python reader for SSR1, SSR2, paired frames, SSP1 and their suffixes, reusing `unpack_frame` for bare rows, so the vectors are checked in both languages.
+- No decoder behaviour or format changes here. This task freezes what exists. The envelope is task 40.
+
+**Done when:** every golden file decodes to the expected fields in both pytest (through the test-only reader) and vitest, and the pinned packet hashes are unchanged.
+
+### 19. Property tests for the codecs (`codec-properties`)
+
+- `hypothesis` for the Python encoder: generate valid packets and round-trip them through `unpack_frame`. Mutate lengths, flags, DOFs and offsets.
+- `fast-check` for `frame.ts` decoding of random and truncated buffers. Some truncations are legal legacy frames, so the tests assert either the expected semantics or a controlled rejection. They must never hang or allocate without bound.
+- Cover bit 2 with finite scores, which `unpack` in `frontend/frame.ts` currently permits. This task fixes it: bit 2 requires three NaN scores, and scored rows require finite scores. A test that only exercises the current bug can pass, so the tests assert the corrected rule.
+
+**Done when:** CI runs the property tests and they pass, bit 2 requires three NaNs, scored rows require finite scores, and valid legacy truncations decode as specified. If a pinned hash drifts, investigate it and don't repin.
+
+### 20. Bound recording downloads and isolate file review (`recording-input`)
+
+`frontend/session.ts` calls `response.blob()` on a share-link download before it checks the 32 MiB limit, so an oversized or endless response is read in full first.
+
+- Count the bytes as they stream, accept exactly 32 MiB, cancel on the first excess byte, handle responses without a length, and let the user cancel or replace an in-flight load.
+- Keep the previous review if a load fails. Show the number of skipped frames, and give a useful reason when live decode errors repeat.
+- Keep the 1,600-frame and 64 KiB metadata limits.
+
+**Done when:** a response of exactly 32 MiB loads, an oversized chunked response is cancelled on the first excess byte, a stale download cannot replace a newer file, and a bad live packet followed by a valid one recovers visibly.
+
+---
+
+## Phase 5: universal review
+
+Goal: anyone with a recording or a tracker can review it on any common browser, with the keyboard, on a phone and offline, without Node. The order interleaves accessibility and playback correctness with the reach work on purpose.
+
+### 21. Extract the viewer controller (`browser-reach`)
+
+`frontend/renderer.ts` already reports a missing WebGPU adapter and device loss, but it also calls `connect()`, advances time and refreshes the inspector inside GPU startup. The Canvas fallback in task 24 cannot share that code until it is separate. This is a refactor with no visible change.
+
+- Move connection start, time advance and inspector refresh out of `renderer.ts` into a renderer-independent controller. `main.ts` stays a wiring file.
+- Test the controller with a stub renderer. The forced 2-D, absent adapter, rejected device and device-loss cases belong to task 24, which adds the fallback.
+- Don't rename DOM ids or CSS classes.
+
+**Done when:** `npm test`, the build and the smoke test pass, the controller runs with a stub renderer in a unit test, and the diff is mostly moves.
+
+### 22. Use the recording clock (`recording-clock`)
+
+`frontend/renderer.ts` advances replay by a fixed 50 ms per frame, so a 5 s ADS-B recording replays in 50 ms per step and a 1 s turn recording plays at the wrong speed.
+
+- Replace the controller's fixed 50 ms step with timestamp deltas and an explicit speed control. Define the fallback for repeated times, gaps and loop resets.
+- Make plot and trail labels show elapsed time. Keep single-step navigation frame-based, and distinguish lost frames from missed detections.
+
+**Done when:** a fake clock advances 20 Hz, irregular and 5 s ADS-B fixtures correctly at 1x and 10x (the bundled turn recording already runs at 20 Hz, and at 1x two consecutive ADS-B frames stamped five seconds apart take five seconds), with no drift across pause and resume.
+
+### 23. Keyboard control and accessible plots (`a11y`)
+
+`frontend/playback.ts` already handles Space and the arrow keys, and `frontend/inspector.ts` already spells out HIGH ANIS. The remaining gaps are keyboard camera control, plots that mean nothing to a screen reader and colour-only cues.
+
+- Every control is reachable by keyboard with visible focus. Add keyboard camera controls and a help overlay (`?`) that lists the shortcuts.
+- Add a text summary for each plot and a non-colour cue for peaks and alerts (shape or text). Offer a colour-vision-safe palette and honour `prefers-reduced-motion` and `prefers-color-scheme`.
+- Add an axe-core check to the smoke test and run it on the empty and populated views. The drawer state is checked in task 25.
+
+**Done when:** a keyboard and screen-reader pass covers open, select, explain alert and export, and axe reports no serious or critical violations in the empty and populated views.
+
+### 24. Add a Canvas 2D fallback (`canvas-fallback`)
+
+The viewer is WebGPU only. Check which browsers work (Chrome, Edge, Firefox, Safari on desktop; Chrome Android; Safari on iOS) and record the result as a table in the README.
+
+- Replace a blank page with a message naming the missing browser feature and the browsers that work.
+- Draw a top-down fallback with 2-sigma ellipses, truth, labels, the timeline, the inspector and the plots, using the east/north marginal including the cross-covariance. It is used automatically when WebGPU is unavailable and can be forced with `?renderer=2d`. Decoding, playback and the inspector are shared through the task 21 controller.
+- Run the smoke test in the fallback mode as well. Test forced Canvas (`?renderer=2d`), a missing adapter, a rejected device, and device loss with the selection preserved.
+
+**Done when:** the forced, missing-adapter, rejected-device and device-loss cases pass with the selection preserved, both paths agree on a rotated-ellipse fixture, the selected ID, the scores and the CSV, and the README table lists the browser, OS, device, date and rendering path for each check, with untested combinations marked as untested.
+
+### 25. Touch input and small screens (`mobile-pwa`)
+
+`frontend/camera.ts` has a single drag state, so there is no multi-touch. Touch and installation have independent failure modes, so installation is a separate task (32).
+
+- Replace the single drag state with pointer tracking that handles cancellation: one-finger orbit, two-finger pan, pinch zoom, tap to select.
+- Collapse the inspector into a drawer below 700 px wide.
+- Smoke at 390 x 844 with touch emulation, in portrait and landscape. Test tap, pinch, pan, drawer focus and scrubbing, and run axe on the drawer open and closed.
+
+**Done when:** the radar sample can be opened, scrubbed and have a track selected on a phone-sized viewport in both orientations, and focus and axe checks pass with the drawer open and closed.
+
+### 26. Track table (`accessible-tracks`)
+
+The inspector's existing table lookup targets the first `tbody` in the page, so adding a second table would break it.
+
+- Scope that selector first, then add a sortable track table (id, label, NIS, ANIS, NEES, alert state) that mirrors the canvas.
+- Focus survives live sorting, and live updates do not announce on every tick.
+
+**Done when:** the table is readable by keyboard and screen reader in live and review modes, focus survives live sorting, and axe passes with the table present.
+
+### 27. Ship the viewer inside the wheel (`bundled-viewer`)
+
+Today `monitor()` users need the hosted viewer (internet) or Node to build `frontend`. Air-gapped and locked-down machines, common for tracking work, can use neither. Building the frontend needs Node, so the build has to be staged so that Git and source installs don't break.
+
+- Stage the Vite output with Node in distribution CI and ship it in both the sdist and the wheel. Test rebuilding from the sdist without Node, and keep a documented Git or editable-install path.
+- `frontend/vite.config.mjs` copies every example recording (9,767,939 bytes before compression). Measure the wheel, state its size in the PR, and keep the Samples menu consistent with what is bundled.
+- The hosted viewer keeps working unchanged.
+
+**Done when:** the built wheel contains the viewer assets, a rebuild from the sdist works without Node, and the wheel size is stated.
+
+### 28. Serve the viewer and view files from a CLI (`local-viewer-cli`)
+
+- Serve the packaged assets over HTTP from `monitor()` on its port, with the same loopback and origin rules, and print the local URL. Serve only packaged assets and the explicitly selected file.
+- Distinguish an HTTP GET from a WebSocket upgrade at `/`, use the actual bound port, and suppress the default live retries in file mode.
+- Keep the existing demo command in `pyproject.toml`. Add `stonesoup-webgpu view FILE.ssr`.
+
+**Done when:** a clean, offline install of the wheel opens a file from outside the checkout, runs the radar demo and connects to a non-default monitor port without external requests.
+
+### 29. Document forwarding and test the CSP (`viewer-csp-tunnel`)
+
+Follows task 13. The token mode was dropped there, so this documents the supported way to view a remote tracker.
+
+- Document SSH loopback forwarding for a tracker on a server and a viewer on a laptop.
+- Add a Content-Security-Policy to the hosted viewer and the bundled server, and test it against hosted samples, shared recordings, custom producers and local assets.
+
+**Done when:** forwarded live and metadata requests work and the CSP tests pass for all four cases.
+
+### 30. Make the visual check stable (`regressions`)
+
+The first draft proposed a pixel comparison of the smoke screenshot. `frontend/smoke.mjs` captures a paused live stream with a changing buffer and a P95 readout, so that comparison is unstable as it stands.
+
+- Use a fixed recording, frame, viewport, device pixel ratio and pinned browser. Mask the timing readout. Upload the expected, actual and diff images as an artifact.
+- Compare with a tolerance (for example pixelmatch).
+
+**Done when:** ten repeat captures pass, and removing a known contour makes the check fail.
+
+### 31. Budget bundle size and decode speed (`bundle-decode-budget`)
+
+- Budget gzip JS and CSS separately from the recordings, and require a reviewed baseline change above 10%.
+- Add a decode benchmark under Node in CI and report the median decode throughput with the runtime and the fixture named. GPU timings stay local because SwiftShader is too noisy to gate on.
+
+**Done when:** a change above the budget fails CI until the baseline is reviewed, and the benchmark reports a median with its runtime and fixture.
+
+### 32. Installation and offline shell (`offline-shell`)
+
+- Make the hosted viewer an installable PWA. Scope the service worker to the Pages project path, and exclude producer data, private files and shared URLs from the cache.
+- Test an update while an old tab is open.
+- File handling for `.ssr` is optional, where supported.
+
+**Done when:** a cold offline reload opens a local file after one successful online install. Offline samples are promised only if they are actually cached.
+
+### 33. Notebook recording widget (`notebook-widget`)
+
+`MonitorHandle` in `stonesoup_webgpu/monitor.py` already embeds a hosted iframe, and its URL is tested in `tests/test_monitor.py`. Inline display exists, but not for recordings or without a reachable port.
+
+- Add an optional `anywidget` widget (`pip install stonesoup-webgpu[notebook]`) and `stonesoup_webgpu.show("file.ssr")` for recordings. Keep the hosted iframe as a fallback.
+- Package the widget assets locally, and scope DOM and state per instance.
+
+**Done when:** two cells work independently with browser loopback blocked, and the actual JupyterLab, VS Code and Colab results are recorded. Any environment that was not tested is recorded explicitly as untested.
+
+### 34. Live frames over the kernel (`notebook-live`)
+
+In Colab or a remote JupyterHub the browser can't reach the kernel's loopback port.
+
+- Send binary frames and metadata over the widget comm through a bounded queue, with `handle.show()` on a `MonitorHandle`.
+- Rerunning a cell releases its subscribers, and stop and error propagate to the widget. Test queue overflow with a slow subscriber.
+
+**Done when:** rerunning a cell releases subscribers, stop and error propagation survive, a slow subscriber overflows its bounded queue as specified, and the JupyterLab, VS Code and Colab outcomes are recorded, with untested environments marked as untested.
+
+---
+
+## Phase 6: science and adoption
+
+Goal: the published numbers can be reproduced, the documentation is published with the viewer, and the project can be cited and introduced to Stone Soup users. This is also where the envelope lands.
+
+### 35. Reproduce the published results (`reproduce-results`)
+
+- Regenerate the radar table in `docs/performance.md` from transmitted values. Record the input digest, versions, seed, windows and the exclusion of T-01, and explain why the inspector's population differs.
+- Check nominal coverage on independent seeded Gaussian runs with fixed tolerances. Keep time-correlated NEES and overlapping ANIS windows out of the independent-trial counts.
+
+**Done when:** one command reproduces every rounded table entry or reports the differing cell, and a deliberately mis-scaled covariance fails the calibration check.
+
+### 36. Publish the guides (`docs-site`)
+
+`.github/workflows/pages.yml` uploads only `frontend/dist`, so docs can't be published next to the viewer yet. Fix the stale docstrings and deployment paths first: "fixed measurement dimension" in `stonesoup_webgpu/monitor.py` (wrong since task 10), and the checkout-only import and "minimum one row" statement in `docs/producers.md`.
+
+- Build one Pages artifact with the viewer and the guides under `/StoneSoup/docs/`. Tutorials: first tracker, comparison, ADS-B, reading consistency plots. A short page on what the colours and alerts mean for readers new to NIS and NEES, and troubleshooting (WebGPU unavailable, port busy, Colab).
+
+**Done when:** a project-prefix link check reaches the viewer, samples and guides, and the quickstarts run from an installed wheel.
+
+### 37. Publish the API reference (`docs-api`)
+
+- Generate the API reference from docstrings and add it to the same Pages artifact.
+
+**Done when:** the project-prefix link check also reaches the API pages, and every public name in `stonesoup_webgpu/__init__.py` has a reference entry.
+
+### 38. Make releases citable (`citation`)
+
+- Add `CITATION.cff` with confirmed authorship, repository, licence and release metadata, validated in CI.
+- Give the owner a Zenodo archival checklist that distinguishes the project DOI from each release DOI. Include only verified identifiers.
+
+**Done when:** the citation metadata validates against the release tag, and the checklist includes a DOI resolution check before any badge is published.
+
+### 39. Prepare a Stone Soup integration example (`stonesoup-tutorial`)
+
+- Write a short tutorial using public APIs, a seeded tracker, an offline recording and optional live monitoring. Keep the viewer dependencies optional for upstream readers.
+- Run it against the supported Stone Soup versions, and prepare an upstream documentation proposal for the owner to review.
+
+**Done when:** the tutorial runs from installed packages without checkout imports, closes cleanly and reproduces a documented score. Upstream acceptance is outside this PR.
+
+### 40. Add the opt-in extension envelope (`extension-envelope`)
+
+Tasks 43 and 44 do not depend on it and may land before it. This is the only task in Phases 4 to 7 that authorises a new envelope. It builds on the frozen vectors in task 18, and it is deliberately not placed in front of offline viewing, notebooks, static sensors or scene-level lifecycle marks.
+
+- Use a distinct outer magic and version, then a length-delimited, unchanged legacy message and bounded tagged blocks (4 ASCII bytes, `u32` length, payload). Don't extend the bare SS01 length. Keep SM01 where it is. Metadata stays optional, and SSR1 has none.
+- Define the rules for duplicate tags, an unknown required block, truncation and size limits. Python `unpack_frame` in `stonesoup_webgpu/stream.py` reads bare SS01 only, so both languages need the new reader.
+- Specify how required tags are signalled. Only opt-in streams advertise the new version, so existing producers and viewers see no change. Validate every length before any payload allocation. The current root extraction in the viewer assumes bare SSP1 offsets, so an envelope around one complete SSP1 has to keep the root A-only feed and both sides on `/compare`.
+- Bump `format_version` in `/metadata`, and show a visible "newer format, update the viewer" notice instead of dropping frames silently.
+
+**Done when:** both languages agree on the expected decoded fields, including empty cases and an envelope around one complete SSP1 (the root feed stays A-only and `/compare` keeps both sides), unknown optional data survives a re-save byte for byte, malformed lengths fail before any allocation, unsupported versions produce a visible notice, and all golden files from task 18 still pass.
+
+### 41. Make consistency references dimension-aware (`state-dof`)
+
+- This task authorises a per-side, per-row block in the task 40 envelope. It carries the original estimate dimension and the matched truth dimension (truth is padded too), and the covariance regularisation. Keep the measurement DOF separate. Never infer padding from a zero altitude.
+- Withhold NEES when the estimate and truth dimensions do not match. Test the plot and the inspector in this task.
+- Use the original state subspace for NEES when truth has matching dimensions. For N independent valid matches, use the summed state DOF for the chi-square limits, divided by N. Identify the illustrative legacy assumptions, the gating bias and regularised particle scores.
+- Share the calculation between the plot, the inspector and the report. Keep the documented unavailable-ensemble rule for invalid covariances.
+
+**Done when:** SciPy fixtures for 4-D, 6-D, mixed, unmatched, dimension-mismatch and singular cases agree across the plot and the inspector, and one 4-D plus one 6-D match uses 10 DOF divided by two for the bounds.
+
+### 42. Run report (`report`)
+
+- Add a browser-exported offline HTML report that reuses the viewer's calculations and the task 41 tests. It contains consistency plots, scene components, track summaries and alerts. Compute scene summaries directly from the frames, show missing data explicitly, escape labels, and include a deterministic SVG overview. The track CSV in `frontend/history.ts` omits empty scans and localisation, so the report must not copy it.
+- Defer the `stonesoup-webgpu report` CLI to a separate PR, after the browser report is shown to match. Don't require a browser install for a screenshot.
+
+**Done when:** the report opens with networking disabled and agrees with the inspector on single, paired, SSP1 and empty SM01 fixtures.
+
+---
+
+## Phase 7: diagnostics and interoperability
+
+Goal: show what the tracker saw and where, and let other frameworks produce data. Everything here is optional and independent of the earlier phases except where a task says it needs task 40.
+
+### 43. Track lifecycle and scene events (`lifecycle`)
+
+`frontend/history.ts` already supports peaks. SM01 carries only an ID-switch count, so a switch can be shown but not attributed to a track.
+
+- Draw a timeline strip under the scrubber for track lifetimes, coasting gaps and alert peaks. Show ID switches on a separate scene lane that seeks to the scan without selecting a track.
+- Don't offer switch attribution until an explicit event block exists (task 40 and a later task that authorises that block). This task needs no new block and may land before task 40.
+
+**Done when:** keyboard and pointer navigation handle coasting, omitted tracks, dropped sequences, loop resets and identical IDs on different trackers.
+
+### 44. Sensors from measured geometry (`sensors`)
+
+Radar metadata in `stonesoup_webgpu/demo.py` places the radar at (2200, 400, 0) m. `examples/adsb_live.py` supplies only a query centre, not a receiver position or a coverage model, so label it as a query centre.
+
+- Draw optional sensor markers from metadata (position first). Show a field of view or range volume only where the producer supplies those values. Keep this PR to markers and defer coverage volumes until measured geometry exists. It needs no new block and may land before task 40.
+
+**Done when:** the existing radar recording places the marker correctly in both views, and a missing range, orientation or field of view produces no invented coverage.
+
+### 45. A small Python producer codec (`producers`)
+
+`stonesoup_webgpu/stream.py` already avoids Stone Soup imports, but package initialisation imports the monitor eagerly, so a Stone Soup-free install can't import it. The default filter type 1 (EKF) is wrong for generic and particle producers.
+
+- Provide an installable codec that doesn't require Stone Soup, so the main package's mandatory Stone Soup dependency is not needed to produce frames. Accept plain arrays and scores. Keep existing imports working, and share the test vectors and a named golden frame with task 46.
+- Add explicit metadata for the filter type, so generic and particle producers don't claim to be an EKF.
+
+**Done when:** in a clean environment without Stone Soup the codec generates the named golden frame, the inspector shows the generic and particle filter labels, the viewer opens it, and the existing imports and pinned hashes are unchanged.
+
+### 46. A TypeScript producer (`producer-ts`)
+
+- A small library for browsers (a recording writer or a transport adapter) and for Node (a WebSocket server), using the shared vectors and the same named golden frame as task 45.
+
+**Done when:** Python and browser TypeScript emit the same named golden frame byte for byte, the frame replays through the Node server, and the browser opens the recording.
+
+### 47. Capture detections once (`detections`)
+
+The viewer shows tracks and truth but not what the tracker saw. `_scans` in `stonesoup_webgpu/monitor.py` sees detections directly only in comparison mode, and a detector must never be iterated twice.
+
+- Accept an explicit scan snapshot, or tap the existing iteration.
+- Define a bounded optional block with scan-local IDs, the ENU projection, unavailable coordinates and per-tracker links. This task authorises the detection block in the task 40 envelope, and supplies the seeded crossing fixture that tasks 48 and 49 reuse. An unassigned detection does not prove clutter.
+
+**Done when:** on the seeded crossing both decoders recover identical points, unavailable positions and distinct A/B links, the detector is read once per scan, and with the option off the bytes are unchanged.
+
+### 48. Overlay detections (`detection-overlay`)
+
+- Render the task 47 fixture. Draw detections as points, coloured by whether each was associated, with a line from each associated detection to its track. Toggle with **Detections**.
+
+**Done when:** a seeded crossing replays identical points and different A/B links in both renderers, with one detector read per scan and no change when disabled.
+
+### 49. Guided examples gallery (`example-gallery`)
+
+- Link stable recording, tracker and time selections for the turn, the radar convergence and the two-tracker comparison, with a short explanation and the expected numbers.
+- Reuse the task 47 fixture for the gallery, and add to it a small deterministic crossing with clutter, a miss and reacquisition. Let the reader step through the associations and see where GOSPA and the track alerts disagree. Include an accessible event list.
+
+**Done when:** every link opens at the documented frame in both renderers, keyboard navigation reaches the events, and CI checks the quoted values from the recordings.
+
+---
+
+## Deferred (not committed)
+
+These are not part of the numbered sequence and need a demonstrated need first.
+
+### Four trackers (`compare-n`)
+
+Selection in `frontend/inspector.ts` is boolean, and the history cost in `frontend/history.ts` counts two sides. An optional block cannot redefine SSP1. The work is a new protocol, memory budget and UI without a four-way use case.
+
+Revive when someone has a real four-tracker example and wants it in the viewer. Then split it into indexed selection, a separately specified message and the UI. **Done when:** four unequal sets, including an empty side, replay under the memory budget with independent labels, IDs, metrics and CSV, and the existing two-way recordings still pass.
+
+### Also deferred
+
+- Direct public binding or URL tokens: query tokens appear in logs, and `/metadata` polling drops them. Use SSH forwarding (task 29).
+- A ROS 2 node: nobody has specified the message type, the coordinate frame or the covariance mapping.
+- A report CLI that depends on a screenshot: it would force a browser install. The browser report (task 42) comes first.
 
 ---
 
@@ -160,3 +555,4 @@ Suggested design (confirm with the owner first):
 - Task 10: the fixed-DOF restriction did exist. `monitor()` raised "monitor requires a fixed measurement dimension across all tracks" when a row's DOF differed from the first one seen, and `StoneSoupWebGPUStream` precomputed one bound table from a single `dof`. The wire format was already per row, and the viewer's plot line, `limit` and CSV already used each row's bound. The one viewer assumption was the instantaneous NIS limit, hardcoded to 7.8147 (3 DOF) in `inspector.ts`. It now uses `nisBound(row.dof)` in `consistency.ts`. A window that mixes DOFs is scored as sum(NIS)/n against chi-square(0.95, sum of the DOFs)/n. That is the exact test of the summed NIS, because independent chi-square variables add their degrees of freedom. A constant DOF gives the same numbers as before, and the pinned packet hashes did not change. A coasting row repeats the DOF of its last update. `plot_tracks` has a new optional `dofs` argument, and the stream's `dof` is now only the default. The old test that expected an error for mixed dimensions was replaced by per-row tests.
 - Task 10: `examples/adsb_live.py` used to skip aircraft with no altitude. It now measures them on east and north only (2 DOF), and their altitude keeps its prior (0 m with a 1 km standard deviation) and coasts on the vertical velocity. So the drawn volume for such an aircraft is tall and its altitude is not a measurement. Aircraft on the ground are still skipped unless `--ground` is given. An aircraft that later reports altitude switches to 3 DOF on its own track.
 - Task 10: recording limits at 1,024 tracks (tested in `frontend/limits.test.ts`, Chrome numbers measured by hand with a generated file). An SS01 frame is 16 + 128 × 1,024 = 131,088 bytes, 131,092 with its SSR length prefix, so 1,600 frames are 209,747,204 bytes (200 MiB), 6.3 times the 32 MiB (33,554,432 byte) cap. At most 255 frames fit (SSR1 33,428,464 bytes; 256 would be 33,559,556, 5,124 over). SSR2 adds 8 bytes plus the JSON, which still leaves room for 255. The two limits bound different things. 32 MiB (`frame.ts`, `session.ts`) is the size of a recording file, checked on the `File` before it is read, on open and on save. 128 MiB (`history.ts`) is an estimate of decoded memory (raw bytes + 512 + 1,024 per track row) for the live or detached review window only. The estimate is 1,180,176 bytes per single 1,024-track frame, so 113 frames are kept. Paired frames keep 56. Chrome with a live producer of 1,024 tracks: the slider stopped at 112 (113 frames) after 5 s and the heap peaked near 115 MB. Opening the 255-frame file took about 0.2 s and about 150 MB of heap (opened files are not budgeted), and the viewer paused at its first frame with 255 frames. The 256-frame and 1,600-frame files were each rejected whole, before reading, with the alert "Cannot open session. Error: 32 MiB maximum". Nothing is truncated or partly loaded. Save session of a 113-frame live window is 14.8 MB and opens again, and saving more than 255 frames of this size is refused with "Session exceeds 32 MiB. Reconnect in a fresh tab and save a shorter capture." No bug found, so no behaviour changed. The README and performance page now state the 255-frame consequence. The open alert does not say how many frames would fit, which could be improved.
+- Roadmap review (2026-12-18): an independent review found five bugs in shipped code. `decodeSS01` accepts a bare SS01 row followed by `TEST`, a length and 16 zero bytes as truth, giving NEES of about 1.32e25 (task 18 freezes the vectors, task 40 adds an unambiguous envelope). An indefinite innovation covariance such as diag(4, -4) scores NIS 1, and some east/north blocks are accepted by `_drawable` but rounded to singular in `factor` (task 14). A truth row is looked up at the scan stamp, so an update between scans is scored across time (task 15). Replay advances a fixed 50 ms per step regardless of timestamps (task 22), and `session.ts` reads a whole share-link download before the 32 MiB check (task 20).
