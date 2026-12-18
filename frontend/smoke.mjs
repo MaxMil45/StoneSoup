@@ -28,12 +28,13 @@ try {
       "--enable-unsafe-swiftshader",
       // The Linux runner has no GPU, and its GPU process otherwise destroys the device.
       ...(process.env.CI
-        ? ["--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--disable-gpu-sandbox", "--no-sandbox"]
+        ? ["--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--disable-gpu-sandbox", "--no-sandbox", "--disable-gpu-watchdog"]
         : []),
     ],
   });
   page = await browser.newPage({
-    viewport: { width: 1360, height: 860 },
+    // Software rendering on a small runner is slow, so draw fewer pixels there.
+    viewport: process.env.CI ? { width: 800, height: 520 } : { width: 1360, height: 860 },
   });
   page.on("console", (m) => console.log(m.text()));
   const errors = [];
