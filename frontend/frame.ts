@@ -1,3 +1,4 @@
+import { unwrap } from "./envelope.ts";
 import { cholesky, nees } from "./consistency.ts";
 
 const L3 = new Float64Array(9);
@@ -37,6 +38,7 @@ function unpack(buf: ArrayBuffer, offset: number, size: number) {
       dof: d.getUint16(p + 6, true),
       mean: floats.subarray(p / 4 + 2, p / 4 + 8),
       upper,
+      stateDim: 6, truthDim: 6, jitter: 0, legacy: true,
       nees: NaN,
       cov,
       lower: factor(cov),
@@ -124,7 +126,29 @@ function unpackScene(buf: ArrayBuffer, offset: number): Scene {
 type Single = Pick<ReturnType<typeof decodeSS01>, "tracks" | "truth" | "scene">;
 type Frame = ReturnType<typeof decodeSS01> & { pair?: Single[] };
 
-export function decode(buf: ArrayBuffer, ukf = false): Frame {
+export function decode(raw: ArrayBuffer, ukf = false): Frame {
+  const { message, blocks } = unwrap(raw);
+  const frame = legacy(message, ukf);
+  const dims = blocks.get("DIMS");
+  if (dims) {
+    const sides = frame.pair ?? [frame, ...(frame.sigma ? [{tracks:frame.sigma,truth:frame.truth}] : [])];
+    if (dims.length !== sides.reduce((n,s)=>n+s.tracks.length*10,0)) throw Error("Invalid DIMS length");
+    const view = new DataView(dims.buffer,dims.byteOffset,dims.length);
+    let i = 0;
+    for (const side of sides) side.tracks.forEach((row,j)=>{
+      const actual=side.truth?.[j];
+      const n=dims[i], m=dims[i+1], jitter=view.getFloat64(i+2,true);
+      i+=10;
+      if (![4,6].includes(n) || !(actual ? [4,6] : [0]).includes(m) || !Number.isFinite(jitter) || jitter<0) throw Error("Invalid DIMS row");
+      Object.assign(row,{stateDim:n,truthDim:m,jitter,legacy:false});
+      row.nees = actual && n===m ? nees(row.mean,actual,row.upper,n) : NaN;
+    });
+  }
+  if (blocks.size || raw !== message) frame.raw = raw;
+  return frame;
+}
+
+function legacy(buf: ArrayBuffer, ukf: boolean): Frame {
   const d = new DataView(buf);
   if (buf.byteLength < 4 || d.getUint32(0) !== 0x53535031)
     return decodeSS01(buf, ukf);

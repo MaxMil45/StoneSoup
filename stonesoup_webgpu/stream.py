@@ -20,6 +20,7 @@ UPPER = np.triu_indices(6)
 
 
 def unpack_frame(buf):
+    """Return sequence, elapsed seconds and row tuples from one bare SS01 packet."""
     if len(buf) < HEADER.size:
         raise ValueError("Invalid SS01 frame")
     magic, seq, count, seconds = HEADER.unpack_from(buf)
@@ -222,6 +223,11 @@ class SharedFeed:
 def frame_server(
     factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=(), recording=None, viewer_mode="compare"
 ):
+    """Create a loopback WebSocket and HTTP server for use as an async context manager.
+
+    Pass a factory accepting a comparison flag and returning a packet iterable.
+    Metadata may be a mapping or a callable returning one. Port zero selects a free port.
+    """
     from .viewer import has_bundled_viewer, viewer_response
 
     bundled = has_bundled_viewer()

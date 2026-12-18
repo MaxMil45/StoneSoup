@@ -8,6 +8,7 @@ export const history = new HistoryBuffer();
 export const state = {
   connected: false,
   selected: 1,
+  sceneSeek: undefined as (typeof history.frames)[number] | undefined,
   following: false,
   trails: true,
   peaks: [] as number[],

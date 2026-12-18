@@ -64,16 +64,17 @@ export function cholesky(upper: ArrayLike<number>, n: number, L = new Float64Arr
 }
 
 const L6 = new Float64Array(36), y6 = new Float64Array(6);
-export function nees(mean: ArrayLike<number>, truth: ArrayLike<number>, upper: ArrayLike<number>) {
-  if (!cholesky(upper, 6, L6)) return NaN;
-  for (let i = 0; i < 6; i++) {
+export function nees(mean: ArrayLike<number>, truth: ArrayLike<number>, upper: ArrayLike<number>, n=6) {
+  if(n===4) upper=[0,1,2,3,6,7,8,11,12,15].map(i=>upper[i]);
+  if (!cholesky(upper, n, L6)) return NaN;
+  for (let i = 0; i < n; i++) {
     let v = mean[i] - truth[i];
     if (!Number.isFinite(v)) return NaN;
-    for (let k = 0; k < i; k++) v -= L6[i * 6 + k] * y6[k];
-    y6[i] = v / L6[i * 6 + i];
+    for (let k = 0; k < i; k++) v -= L6[i * n + k] * y6[k];
+    y6[i] = v / L6[i * n + i];
   }
   let sum = 0;
-  for (let i = 0; i < 6; i++) sum += y6[i] * y6[i];
+  for (let i = 0; i < n; i++) sum += y6[i] * y6[i];
   return Number.isFinite(sum) ? sum : NaN;
 }
 
@@ -108,10 +109,24 @@ export function chiSquare(p: number, dof: number) {
 
 // interval(n) needs 6n DOF, so 1,024 tracks use 6,144 of the range above.
 const intervals = new Map<number, number[]>();
-export function interval(n: number) {
-  if (!intervals.has(n))
-    intervals.set(n, [0.025, 0.975].map((p) => chiSquare(p, 6 * n) / n));
-  return intervals.get(n)!;
+export function interval(n: number, total = 6*n) {
+  const key = total * 2048 + n;
+  if (!intervals.has(key))
+    intervals.set(key, [0.025, 0.975].map(p=>chiSquare(p,total)/n));
+  return intervals.get(key)!;
+}
+
+type Score = {nees:number;stateDim:number;truthDim:number};
+export function band(t:Score) {
+  return t.stateDim===t.truthDim ? interval(1,t.stateDim) : [NaN,NaN];
+}
+export function ensemble(rows:Score[], truth?:readonly unknown[]) {
+  let count=0,total=0,sum=0;
+  rows.forEach((t,i)=>{
+    if(!truth?.[i] || t.truthDim!==t.stateDim)return;
+    count++;total+=t.stateDim;sum+=t.nees;
+  });
+  return {count,total,mean:sum/count,bounds:count?interval(count,total):[NaN,NaN]};
 }
 
 // One-sided 95% bound for a single NIS with this row's measurement DOF. NaN when the DOF is

@@ -6,6 +6,10 @@ A live, GPU-rendered consistency monitor for [Stone Soup](https://github.com/dst
 
 ![Radar sample at 19.15 s: 25 tracks drawn as covariance volumes over the 5 km grid, with T-01 selected after its unmodelled turn, its truth trail, and EKF versus UKF NEES in the inspector](https://raw.githubusercontent.com/MaxMil45/StoneSoup/main/docs/hero.png)
 
+[Citation](CITATION.cff) and [archival checklist](docs/archival.md)
+
+[Viewer guides](https://maxmil45.github.io/StoneSoup/docs/)
+
 **Open the viewer:** https://maxmil45.github.io/StoneSoup/ (3D WebGPU in Chrome or Edge; automatic top-down Canvas 2D fallback elsewhere, or force 2D with `?renderer=2d`). Pick a recording from **Samples** or drop an `.ssr` file onto the page. Nothing is uploaded.
 
 **Share a session as a link:** put the `.ssr` anywhere served over HTTPS with CORS, such as a file in a GitHub repo, and add it as `?recording=`. For example, this link opens the radar sample: [maxmil45.github.io/StoneSoup/?recording=…radar.ssr](https://maxmil45.github.io/StoneSoup/?recording=https%3A%2F%2Fraw.githubusercontent.com%2FMaxMil45%2FStoneSoup%2Fmain%2Fexamples%2Fradar.ssr). The recording is fetched by the viewer's browser and nothing is uploaded.
@@ -122,6 +126,8 @@ The root feed carries tracker A. Open `/compare` (the viewer default) for both. 
 
 Run `python examples/compare_trackers.py` or choose **Samples → Two trackers · process noise** to open [compare.ssr](https://github.com/MaxMil45/StoneSoup/blob/main/examples/compare.ssr). Both trackers use GNN assignment. High Q assumes more process noise and requires five hits for confirmation instead of three. Run `python examples/compare_trackers.py --record` to regenerate the 240-scan sample with seed 42.
 
+Use **Save HTML report** in the inspector to download a standalone snapshot of the current history. Scan indices start at zero. Alert rows count scans above the transmitted limit. Missing data stays explicit, including scans without scene metrics. The plots use scan order and require no network access.
+
 ### In Jupyter
 
 For recording review, install `pip install "stonesoup-webgpu[notebook]"` from a release with bundled assets. In a source checkout also run `python scripts/stage_viewer.py`. In a notebook cell use
@@ -142,7 +148,7 @@ The kernel reads up to 32 MiB and sends the recording through the widget channel
 For live monitoring, use the handle below. Its `hosted_url` remains available when the embedded local viewer cannot be displayed.
 
 Run the [example notebook](https://github.com/MaxMil45/StoneSoup/blob/main/examples/notebook.ipynb) with a local kernel.
-With the notebook extra and bundled assets, display `handle.show()` for live binary frames through the kernel. One view per handle is supported. Rerunning replaces the comm. Slow views retain the newest two scans, then display stop or error after draining. Live widget compatibility in JupyterLab, VS Code and Colab is untested.
+With the notebook extra and bundled assets, display `handle.show()` for live binary frames through the kernel. One view per handle is supported. Rerunning replaces the comm. Slow views retain the newest two scans, then display stop or error after draining. JupyterLab 4.7.0 with anywidget 0.11.0 on Windows passed live delivery, replacement (the prior comm closed) and stop notification in Chromium with only the Jupyter server reachable. VS Code and Colab are untested.
 
 Display the handle to see the viewer. If the browser blocks the embed, use the **Open viewer** link.
 In a later cell, call `handle.stop()` to release the port or `handle.wait()` to wait for completion.
@@ -175,7 +181,9 @@ Seed 42 results for both filters (NEES, ANEES, NIS and position error) are in [R
 
 When truth is present, the inspector shows the selected filter's instantaneous normalized estimation error squared (NEES). For six-component state error e and posterior covariance P = LL^T, solve Ly = e and compute y^T y. The viewer uses float64 arithmetic on float32 states, truth and packed covariance. A non-positive-definite full covariance makes the score and corresponding ensemble mean unavailable. CSV appends `nees_ekf` and `nees_ukf` for the selected track, leaving unavailable values blank.
 
-For consistent Gaussian errors the two-sided 95% reference interval is [1.237, 14.449] for one track. ANEES averages NEES across N independent tracks at one tick. Its limits are the 2.5% and 97.5% chi-square quantiles with 6N degrees of freedom divided by N. The inspector includes T-01, whose unmodelled turn inflates ANEES after 15 s. The linear demo starts exactly at truth and omits truth process noise, so its scores are illustrative. Unlike ideal white innovations used for ANIS, successive state errors are correlated. A chi-square bound treating a time window of NEES values as independent would be invalid.
+With `monitor(..., extensions=True)`, SSX1 preserves the original dimensions. NEES uses the matching 4D or 6D state subspace. Mismatched dimensions are excluded. Ensemble limits divide chi-square quantiles for the summed state dimensions by the number of scored matches. A singular matched covariance makes the ensemble mean unavailable. Gating biases the sample and particle regularisation changes its interpretation. See [extension details](docs/formats.md#dims).
+
+For legacy 6D Gaussian errors the two-sided 95% reference interval is [1.237, 14.449] for one track. ANEES averages NEES across N independent tracks at one tick. Its limits are the 2.5% and 97.5% chi-square quantiles with 6N degrees of freedom divided by N. The inspector includes T-01, whose unmodelled turn inflates ANEES after 15 s. The linear demo starts exactly at truth and omits truth process noise, so its scores are illustrative. Unlike ideal white innovations used for ANIS, successive state errors are correlated. A chi-square bound treating a time window of NEES values as independent would be invalid.
 
 ## Review a track
 
@@ -184,6 +192,7 @@ For consistent Gaussian errors the two-sided 95% reference interval is [1.237, 1
 - The five-second plot shows **ANIS** and its upper bound. With matched truth in the window, choose **NEES** for the 95% band or **Error** for 3D position error in metres. The other filter appears faintly in paired EKF/UKF sessions. Independent trackers show only the selected tracker.
 - **Follow** centers the camera on the selected estimate. Pan to release the camera or use **Reset view** for the full grid.
 - **Trail** shows up to the last 240 contiguous estimated position changes and reports its elapsed duration in the bottom readout alongside any lost-frame count. The white dashed line projects the current velocity three seconds forward. Neither is ground truth. The trail stops at sequence breaks.
+- Below the scrubber, the first strip shows the selected track, dashed coasts and alert peaks. The second shows scene-wide ID switches without assigning them to a track. Click a strip or focus it and use Left, Right, Home or End. Each tracker has its own history.
 - Amber timeline marks show the highest ANIS in each uninterrupted run of alerts for the selected track. Use the chevrons to jump between peaks. The arrow keys step one frame at a time when the slider and selector are unfocused, and the playback speed menu scales replay from `0.25×` to `10×`.
 - Scrub to pause. Play resumes from the cursor. When the live buffer (up to 80 seconds) would overwrite a paused or replaying window, the viewer preserves that window until you click **Live**. Playback stops at the end of a preserved window.
 - **Export track CSV** downloads the selected track's entire review window, including sequence, simulation time, state, scores, threshold and alert flag. In loop mode the simulation clock and sequence restart every 40 seconds.

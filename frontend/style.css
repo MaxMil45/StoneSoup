@@ -64,7 +64,7 @@ body {
   margin: 0;
   background: var(--bg);
   display: grid;
-  grid-template: 68px 1fr 70px / 1fr 282px;
+  grid-template: 68px 1fr 96px / 1fr 282px;
   height: 100dvh;
   overflow: hidden;
 }
@@ -523,7 +523,7 @@ input {
 }
 @media (max-width: 800px) {
   body {
-    grid-template: 54px 1fr 54px / 1fr 205px;
+    grid-template: 54px 1fr 90px / 1fr 205px;
   }
   header,
   footer {
@@ -555,7 +555,7 @@ input {
 }
 @media (max-width: 700px), (max-height: 500px) {
   body {
-    grid-template: 50px 1fr 56px / 1fr;
+    grid-template: 50px 1fr 90px / 1fr;
   }
   header {
     grid-column: 1;
@@ -714,3 +714,19 @@ input {
   margin: 0;
   font-size: 12px;
 }
+
+.timeline { flex-direction: column; gap: 2px; }
+.timeline input { flex: none; height: 18px; }
+.timeline .lane {
+  position: relative;
+  height: 24px;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.lane span { position:absolute; top:8px; height:6px; min-width:2px; background:var(--a); pointer-events:none }
+.lane .coast { background: repeating-linear-gradient(90deg,var(--a) 0 3px,transparent 3px 6px); }
+.lane .peak { min-width:8px; background:var(--warn); top:7px; height:8px; width:8px; transform:rotate(45deg) }
+#switches span { top:3px; height:16px; width:3px; background:var(--warn) }

@@ -14,6 +14,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Validate release citation
+        run: |
+          pipx run --python python --spec cffconvert cffconvert --validate
+          python -c "import tomllib,sys; assert 'version: \"'+sys.argv[1][1:]+'\"' in open('CITATION.cff').read().splitlines()" "${{ github.ref_name }}"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
