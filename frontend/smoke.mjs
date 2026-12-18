@@ -201,10 +201,14 @@ try {
   const sorted = await browser.newPage({ viewport: { width: 1360, height: 860 } });
   const sortedErrors = [];
   sorted.on("pageerror", (e) => sortedErrors.push(e.message));
-  await sorted.goto(site.resolvedUrls.local[0] + "?oit=0");
-  await sorted.waitForFunction(() => document.querySelector("#count").textContent === "25", null, { timeout: 60000 });
+  // Load the file straight away: a second live connection is slow on CI's software GPU.
+  await sorted.goto(site.resolvedUrls.local[0] + "?oit=0&producer=ws://127.0.0.1:9");
   await sorted.setInputFiles("#file", overlap);
-  await sorted.waitForFunction(() => document.querySelector("#count").textContent === "2");
+  await sorted.waitForFunction(() => document.querySelector("#count").textContent === "2", null, { timeout: 60000 })
+    .catch(async (error) => {
+      console.log("sorted page notice =", await sorted.textContent("#notice"));
+      throw error;
+    });
   assert.ok(painted(await centre(sorted)), "sorted fallback drew nothing");
   assert.deepEqual(sortedErrors, []);
   await sorted.close();
