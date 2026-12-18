@@ -4,6 +4,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
     "smoke": "npm run build && node smoke.mjs",
     "benchmark": "node benchmark.mjs"
   },
@@ -11,10 +12,12 @@
   "type": "module",
   "description": "",
   "devDependencies": {
+    "@types/node": "^24.19.5",
     "@webgpu/types": "^0.1.74",
     "playwright-core": "^1.66.0",
     "prettier": "^3.10.3",
     "typescript": "^5.8.3",
-    "vite": "^8.4.4"
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
   }
 }
