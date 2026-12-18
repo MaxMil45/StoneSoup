@@ -1,0 +1,319 @@
+"""Unit tests for stonesoup_webgpu.monitor built from hand-made Stone Soup states."""
+import struct
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from stonesoup.models.measurement.linear import LinearGaussian
+from stonesoup.types.detection import Detection
+from stonesoup.types.groundtruth import GroundTruthPath, GroundTruthState
+from stonesoup.types.hypothesis import SingleHypothesis
+from stonesoup.types.prediction import GaussianMeasurementPrediction, GaussianStatePrediction
+from stonesoup.types.state import GaussianState, State
+from stonesoup.types.update import GaussianStateUpdate
+
+from stonesoup_webgpu import monitor
+from stonesoup_webgpu.monitor import MonitorHandle, _frames
+from stream import unpack_frame
+
+T0 = datetime(2024, 1, 1, tzinfo=timezone.utc)
+HEADER, ROW = 16, 128
+
+# Row layout from unpack_frame: id, filter, flags, dof, 30 floats.
+STATE, COVAR, NIS, AVG, BOUND = slice(4, 10), slice(10, 31), 31, 32, 33
+COASTING = 2
+
+
+def at(seconds):
+    return T0 + timedelta(seconds=seconds)
+
+
+def update(seconds, state=(10., 1., 20., 2.), miss=2.):
+    """A Gaussian update whose NIS is miss**2 / 4 (innovation (miss, 0), S = 4 I)."""
+    ndim = len(state)
+    model = LinearGaussian(ndim, [0, 2], np.eye(2))
+    stamp = at(seconds)
+    vector = np.array(state, dtype=float).reshape(-1, 1)
+    prediction = GaussianStatePrediction(vector, np.eye(ndim), timestamp=stamp)
+    detection = Detection(np.array([[miss], [0.]]), timestamp=stamp, measurement_model=model)
+    expected = GaussianMeasurementPrediction(np.zeros((2, 1)), np.eye(2) * 4, timestamp=stamp)
+    return GaussianStateUpdate(vector, np.eye(ndim), SingleHypothesis(prediction, detection, expected),
+                               timestamp=stamp)
+
+
+def prediction(seconds, ndim=4):
+    return GaussianStatePrediction(np.zeros((ndim, 1)), np.eye(ndim), timestamp=at(seconds))
+
+
+def track(key, state, **metadata):
+    return SimpleNamespace(id=key, state=state, metadata=metadata)
+
+
+def decode(packet, count):
+    return unpack_frame(packet[:HEADER + ROW * count])[2]
+
+
+def truth_rows(packet, count):
+    return np.frombuffer(packet, "<f4", 6 * count, HEADER + ROW * count).reshape(count, 6)
+
+
+def one(scans, **kwargs):
+    """Run scans through _frames and return the decoded rows of each."""
+    return [(decode(packet, n), n) for packet, n, _ in _frames(scans, **kwargs)]
+
+
+def test_four_dimensional_state_is_padded():
+    (rows, n), = one([(at(0), [track("a", update(0))])])
+    assert n == 1 and rows[0][3] == 2  # measurement DOF
+    assert rows[0][STATE] == pytest.approx((10, 1, 20, 2, 0, 0))
+    covar = rows[0][COVAR]
+    assert covar[0] == 1 and covar[18] == 1 and covar[20] == 1  # (0,0), (4,4), (5,5)
+    assert covar[15] == 1  # (3,3) is the original covariance, (4,5) padding stays zero
+    assert covar[19] == 0
+
+
+def test_six_dimensional_state_passes_through():
+    (rows, _), = one([(at(0), [track("a", update(0, (1., 2., 3., 4., 5., 6.)))])])
+    assert rows[0][STATE] == pytest.approx((1, 2, 3, 4, 5, 6))
+
+
+def test_wrong_dimension_is_rejected():
+    with pytest.raises(ValueError, match="Expected"):
+        one([(at(0), [track("a", update(0, (1., 2., 3., 4., 5.)))])])
+
+
+def test_ungaussian_and_untimestamped_states_are_skipped():
+    plain = State(np.zeros((4, 1)), timestamp=at(0))
+    untimed = GaussianState(np.zeros((4, 1)), np.eye(4))
+    scan = [track("plain", plain), track("untimed", untimed), track("ok", update(0))]
+    (rows, n), = one([(at(0), scan)])
+    assert n == 1 and len(rows) == 1
+
+
+def test_scan_with_only_skipped_states_is_an_empty_scene():
+    packets = list(_frames([(at(0), [track("plain", State(np.zeros((4, 1)), timestamp=at(0)))])]))
+    packet, n, total = packets[0]
+    assert (len(packet), n, total) == (HEADER, 0, 0)
+
+
+def test_nis_is_innovation_quadratic_form():
+    (rows, _), = one([(at(0), [track("a", update(0, miss=4.))])])
+    assert rows[0][NIS] == pytest.approx(4.0)  # 4 * 4 / 4
+    assert rows[0][AVG] == pytest.approx(4.0)
+
+
+def test_coast_keeps_track_and_anis_window():
+    scans = [(at(0), [track("a", update(0, miss=2.))]),
+             (at(1), [track("a", prediction(1))]),
+             (at(2), [track("a", update(2, miss=4.))])]
+    (first, _), (coast, n), (after, _) = one(scans, coast=True)
+    assert n == 1 and coast[0][2] & COASTING
+    assert coast[0][NIS:BOUND + 1] == first[0][NIS:BOUND + 1]
+    assert not after[0][2] & COASTING
+    assert after[0][NIS] == pytest.approx(4.0)
+    assert after[0][AVG] == pytest.approx(2.5)  # window of (1, 4) survived the miss
+
+
+def test_without_coast_missed_track_is_omitted_and_history_resets():
+    scans = [(at(0), [track("a", update(0, miss=2.))]),
+             (at(1), [track("a", prediction(1))]),
+             (at(2), [track("a", update(2, miss=4.))])]
+    (_, _), (_, n), (after, _) = one(scans, coast=False)
+    assert n == 0
+    assert after[0][AVG] == pytest.approx(4.0)  # window restarted at one score
+
+
+def test_prediction_without_prior_history_is_not_drawn():
+    (rows, n), = one([(at(0), [track("a", prediction(0))])], coast=True)
+    assert n == 0 and rows == []
+
+
+def test_stale_state_before_previous_scan_is_ignored():
+    scans = [(at(0), [track("a", update(0))]), (at(1), [track("a", update(0))])]
+    assert [n for _, n in one(scans)] == [1, 0]
+
+
+@pytest.mark.parametrize("meta, expected", [
+    ({"label": "L", "name": "N", "callsign": "C"}, "L"),
+    ({"name": "N", "callsign": "C"}, "N"),
+    ({"callsign": "C"}, "C"),
+    ({}, None),
+])
+def test_label_from_metadata_in_priority_order(meta, expected):
+    info = {}
+    list(_frames([(at(0), [track("a", update(0), **meta)])], metadata=info))
+    assert info["labels"] == ({} if expected is None else {"1": expected})
+
+
+def test_label_callable_replaces_metadata_lookup():
+    info = {}
+    scan = [track("a", update(0), label="ignored"), track("b", update(0), label="also ignored")]
+    list(_frames([(at(0), scan)], label=lambda t: None if t.id == "b" else f"X-{t.id}", metadata=info))
+    assert info["labels"] == {"1": "X-a"}
+
+
+def test_labels_are_printable_stripped_and_truncated():
+    info = {}
+    scan = [track("a", update(0), label="  AB\x00\x07CD  "), track("b", update(0), label="0123456789ABCDEFGHIJ")]
+    list(_frames([(at(0), scan)], metadata=info))
+    assert info["labels"] == {"1": "ABCD", "2": "0123456789ABCDEF"}
+
+
+def test_non_string_label_is_ignored():
+    info = {}
+    list(_frames([(at(0), [track("a", update(0))])], label=lambda t: 42, metadata=info))
+    assert info["labels"] == {}
+
+
+def test_row_limit_boundary():
+    state = update(0)
+    ok = [track(i, state) for i in range(1024)]
+    (rows, n), = one([(at(0), ok)])
+    assert n == len(rows) == 1024
+    with pytest.raises(ValueError, match=r"1,024"):
+        next(_frames([(at(0), ok + [track(1024, state)])]))
+
+
+# Truth association. All states are 4D and the default gate is 200 m.
+
+def path(key, seconds, x, y=0.):
+    return GroundTruthPath([GroundTruthState([x, 1., y, 2.], timestamp=at(s)) for s in seconds], id=key)
+
+
+def truth_of(packet, count, row):
+    return truth_rows(packet, count)[row]
+
+
+def expected(x, y=0.):
+    return np.array([x, 1, y, 2, 0, 0], dtype="<f4")
+
+
+def matched(scans, paths, **kwargs):
+    return [(packet, n) for packet, n, _ in _frames(scans, truths=paths, **kwargs)]
+
+
+def test_truth_requires_exact_timestamp():
+    scans = [(at(1), [track("a", update(1, (0., 1., 0., 2.)))])]
+    (packet, n), = matched(scans, [path("x", [0, 2], 0.)])
+    assert np.isnan(truth_rows(packet, n)).all()
+    (packet, n), = matched(scans, [path("x", [0, 1, 2], 0.)])
+    assert truth_rows(packet, n)[0] == pytest.approx(expected(0))
+
+
+def test_truth_accepts_callable_and_iterator():
+    scans = [(at(0), [track("a", update(0, (0., 1., 0., 2.)))])]
+    paths = [path("x", [0], 0.)]
+    for source in (lambda stamp: paths, iter(paths)):
+        (packet, n), = matched(scans, source)
+        assert truth_rows(packet, n)[0] == pytest.approx(expected(0))
+
+
+def test_truth_match_is_sticky_inside_the_gate():
+    X, Y = path("x", [0, 1, 2], 0.), path("y", [0, 1, 2], 150.)
+    scans = [
+        (at(0), [track("a", update(0, (0., 1., 0., 2.))), track("b", update(0, (150., 1., 0., 2.)))]),
+        # Y is much closer to A, but A is still within 200 m of its previous match X.
+        (at(1), [track("a", update(1, (110., 1., 0., 2.)))]),
+        # B was omitted, which released Y. Close to X, it matches X rather than staying on Y.
+        (at(2), [track("b", update(2, (5., 1., 0., 2.)))]),
+    ]
+    (p0, n0), (p1, n1), (p2, n2) = matched(scans, [X, Y])
+    assert truth_rows(p0, n0) == pytest.approx(np.stack([expected(0), expected(150)]))
+    assert truth_rows(p1, n1)[0] == pytest.approx(expected(0))
+    assert truth_rows(p2, n2)[0] == pytest.approx(expected(0))
+
+
+def test_truth_assignment_maximises_matches_before_distance():
+    # Gate 150 m. B is 1 m from X, but A-X (140 m) with B-Y (139 m) gives two matches.
+    # The cheaper pairing A-Y (155 m, outside the gate) with B-X leaves A unmatched.
+    scans = [(at(0), [track("a", update(0, (54.19, 1., 129.1, 2.))), track("b", update(0, (1., 1., 0., 2.)))])]
+    X, Y = path("x", [0], 0.), path("y", [0], 140.)
+    (packet, n), = matched(scans, [X, Y], truth_gate=150.)
+    assert truth_rows(packet, n) == pytest.approx(np.stack([expected(0), expected(140)]))
+
+
+def test_truth_outside_gate_is_nan():
+    scans = [(at(0), [track("a", update(0, (0., 1., 0., 2.)))])]
+    (packet, n), = matched(scans, [path("x", [0], 500.)])
+    assert np.isnan(truth_rows(packet, n)).all()
+
+
+def test_truth_must_be_finite_and_4d_or_6d():
+    scans = [(at(0), [track("a", update(0))])]
+    bad = GroundTruthPath([GroundTruthState([float("nan"), 0., 0., 0.], timestamp=at(0))])
+    with pytest.raises(ValueError, match="finite"):
+        matched(scans, [bad])
+    short = GroundTruthPath([GroundTruthState([0., 0.], timestamp=at(0))])
+    with pytest.raises(ValueError, match="4D or 6D"):
+        matched(scans, [short])
+
+
+# monitor() and MonitorHandle
+
+def endless(error=None):
+    """A tracker that yields empty scans forever, or raises error after one."""
+    def scans():
+        yield at(0), []
+        if error:
+            raise error
+        n = 1
+        while True:
+            yield at(n), []
+            n += 1
+    return scans()
+
+
+def test_stop_ends_a_running_monitor_without_error():
+    handle = monitor(endless(), port=0, rate_hz=1000, block=False)
+    assert handle.running and handle.url.startswith("ws://127.0.0.1:")
+    handle.stop()
+    assert not handle.running
+    handle.wait()  # No error to re-raise.
+
+
+def test_tracker_error_is_reraised_by_wait_and_stop():
+    handle = monitor(endless(RuntimeError("boom")), port=0, rate_hz=1000, block=False)
+    with pytest.raises(RuntimeError, match="boom"):
+        handle.wait()
+    with pytest.raises(RuntimeError, match="boom"):
+        handle.stop()
+    assert "failed" in handle._repr_html_()
+
+
+def test_startup_failure_is_raised_by_monitor():
+    first = monitor(endless(), port=0, rate_hz=1000, block=False)
+    try:
+        port = int(first.url.rsplit(":", 1)[1])
+        with pytest.raises(OSError, match="already in use"):
+            monitor(endless(), port=port, rate_hz=1000, block=False)
+    finally:
+        first.stop()
+
+
+def test_monitor_validates_arguments():
+    with pytest.raises(ValueError, match="truth_gate"):
+        monitor(endless(), truth_gate=0, block=False)
+    with pytest.raises(ValueError, match="rate_hz"):
+        monitor(endless(), rate_hz=float("nan"), block=False)
+    with pytest.raises(TypeError):
+        monitor(endless(), compare=endless(), block=False)
+
+
+def test_blocking_monitor_refuses_a_running_event_loop():
+    import asyncio
+
+    async def run():
+        monitor(endless(), port=0)
+
+    with pytest.raises(RuntimeError, match="block=False"):
+        asyncio.run(run())
+
+
+def test_handle_type():
+    handle = monitor(endless(), port=0, rate_hz=1000, block=False)
+    try:
+        assert isinstance(handle, MonitorHandle)
+        assert handle.viewer_url.startswith("https://maxmil45.github.io/StoneSoup/?producer=ws%3A")
+    finally:
+        handle.stop()

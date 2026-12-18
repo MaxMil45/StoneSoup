@@ -1,0 +1,143 @@
+# Roadmap
+
+Written 2026-12-18 against `main` at `bf1b0a0` (v0.1.0 is the only release, so everything from #7 onward is unreleased).
+
+Do the tasks in order, one branch and one PR each, the same way PRs #1 to #15 were done. Phase 1 has to come first because the later tasks change code that currently has no test coverage beyond `backend/check.py` and a local-only smoke run.
+
+## Rules for every task
+
+- Branch from up-to-date `main`. Use the branch name given with the task.
+- Don't change the wire formats (SS01, SSP1, SSR1, SSR2) or the pinned packet hashes in `backend/check.py` unless the task says so. If a hash changes when it shouldn't, stop and work out why. Don't just update the hash.
+- Before opening the PR, run everything below and make sure it passes:
+  - `python backend/check.py` (pytest instead once task 1 lands)
+  - `npm run build` in `frontend`
+  - `npm run smoke` in `frontend` (needs port 8765 free and Chrome installed)
+  - the frontend unit tests, once task 2 lands
+- Keep the README accurate. It is precise and full of numbers. If behaviour changes, change the sentence that describes it, and don't add marketing language.
+- Stay inside the task. If you find something else, add it to "Found along the way" at the bottom of this file.
+
+---
+
+## Phase 1: tests and safety net
+
+### 1. Move the backend checks to pytest and cover `monitor.py` (`tests-pytest`)
+
+Right now `backend/check.py` is one script that checks everything with plain asserts, and nothing tests `stonesoup_webgpu/monitor.py` directly apart from the ADS-B and comparison paths.
+
+- Create `tests/` at the repo root and add `pytest` to a `[project.optional-dependencies] test` extra in `pyproject.toml`.
+- Split the `check.py` functions into tests that keep the same assertions: `test_packets.py` (linear hashes, radar values to 5 cm, radar determinism and layout), `test_server.py` (origins, metadata, live shared clock), `test_compare.py`, `test_adsb.py`.
+- Add `test_monitor.py`. Build small Stone Soup tracks by hand (no full simulation) and cover these:
+  - a 4-D `[x, vx, y, vy]` state is padded to 6-D with zero altitude and unit vertical variance
+  - a non-Gaussian state, or one without a timestamp, is skipped
+  - coasting: with `coast=True`, a prediction after an update sets flag bit 1, repeats the previous scores and keeps the ANIS window; with `coast=False` the track is left out and its history resets
+  - labels: `label(track)` wins, then metadata `label`/`name`/`callsign`, cut to 16 printable characters
+  - truth association: exact timestamp only, the previous match is kept inside the gate, one-to-one assignment maximises count and then minimises distance, and an omitted track releases its match
+  - more than 1,024 rows raises `ValueError` with "1,024" in the message
+  - `MonitorHandle.stop()` and `wait()` re-raise a tracker exception
+- Either make `backend/check.py` a thin wrapper that runs `pytest`, or delete it and update the README's CI and Verify sections. Change `.github/workflows/ci.yml` to run `pip install -e .[test]` and then `pytest`.
+
+**Done when:** CI runs pytest, every old assertion still exists somewhere, and `test_monitor.py` has at least the cases above.
+
+### 2. Frontend unit tests (`tests-vitest`)
+
+`frame.ts`, `consistency.ts` and `history.ts` are pure functions with no tests.
+
+- Add `vitest` as a dev dependency and an `npm test` script, and run it in CI after `npm run build`.
+- `frame.test.ts`:
+  - decode a hand-built SS01 frame
+  - a paired EKF+UKF frame with truth (check the 7,032-byte size for 25 tracks)
+  - a single frame with a truth suffix including NaN rows
+  - SSP1 with different counts per side
+  - SSR1 and SSR2 round trip through `saveSession`/`openSession`
+  - rejection of over-limit sizes
+  - also load the real `examples/turn.ssr` and `examples/compare.ssr` from disk and check the frame counts
+- `consistency.test.ts`: compare `chiSquare` against scipy values, hardcoded with a comment saying how they were produced (for example the 95% bound for 3 DOF is 7.815 and the two-sided interval for 6 DOF is [1.237, 14.449]); check `nees` against a hand calculation; check that `interval(24)` gives the README's 7.463 upper limit.
+- `history.test.ts`: the CSV columns in single, paired and compare modes, and that blanks appear where NEES isn't available.
+
+**Done when:** `npm test` passes locally and in CI.
+
+### 3. Run the Chrome smoke test in CI (`ci-smoke`)
+
+`smoke.mjs` launches `channel: "chrome"` with SwiftShader. `ubuntu-latest` runners already have Google Chrome installed.
+
+- Add a `smoke` job to `ci.yml` that sets up Python and Node, installs both, and runs `npm run smoke`. Upload `frontend/smoke.png` as a workflow artifact even when the job fails (`if: always()`).
+- If WebGPU won't start on the runner, try the Chrome flags first (`--enable-unsafe-webgpu`, `--use-angle=swiftshader`, `--enable-features=Vulkan`). If it still doesn't work, mark the job `continue-on-error: true`, write down what failed in this file, and move on. Don't spend long on it.
+- Update the README sentence "Chrome smoke remains a local check."
+
+**Done when:** the smoke job either passes in CI or is marked continue-on-error with the reason written down.
+
+### 4. Split `frontend/main.ts` (`split-main`)
+
+`main.ts` is about 40 KB in one module. Do this as a pure refactor with no behaviour change, and only after tasks 2 and 3, so the smoke test can catch regressions.
+
+- Suggested modules: `renderer.ts` (device, pipelines, buffers, draw), `camera.ts` (orbit, pan, zoom, fit view, follow), `connection.ts` (WebSocket, retry, `/metadata` polling), `playback.ts` (live buffer, review window, timeline, scrubbing), `inspector.ts` (HUD, plots, CSV and save buttons). `main.ts` should only wire them together.
+- Don't rename DOM ids or CSS classes, and don't change visuals.
+- Compare `smoke.png` before and after by eye. The production bundle size in the Vite output should stay roughly the same (within a few percent).
+
+**Done when:** smoke and build pass, `main.ts` is under about 300 lines, and the diff is moves rather than rewrites.
+
+---
+
+## Phase 2: release
+
+### 5. Publish v0.2.0 to PyPI (`release-0.2`)
+
+`stonesoup-webgpu` isn't taken on PyPI yet (checked 2026-12-18). Right now the only install route is `pip install git+https://...`.
+
+- Add `CHANGELOG.md`. Build the 0.2.0 entry from the merged PRs since v0.1.0: Jupyter, ground truth and NEES, empty scenes, share links, tracker comparison, performance, fit view, plot modes, `truth_gate`, ADS-B, labels, coasting and airspace markers.
+- Bump `version` to `0.2.0` in `pyproject.toml`.
+- In `.github/workflows/release.yml`, add a `pypa/gh-action-pypi-publish` step that uses trusted publishing (`permissions: id-token: write`, `environment: pypi`) after the wheel smoke test.
+- Change the install lines in the README to `pip install stonesoup-webgpu`, and keep the git URL as the way to get unreleased changes.
+- **The owner has to do two things:** set up the trusted publisher on pypi.org for repo `MaxMil45/StoneSoup`, workflow `release.yml` and environment `pypi`, and push the `v0.2.0` tag. Don't push tags yourself.
+
+### 6. Trim the README (`docs-split`)
+
+The README is about 30 KB and mixes the quickstart with byte-level specs.
+
+- Move "SS01 binary format", "Local access and metadata" and "Comparison and recording formats" to `docs/formats.md`. Move "Producer API" and "External producers" to `docs/producers.md`. Move "Scaling", "Benchmark" and the radar results table to `docs/performance.md`.
+- The README keeps the intro, the hosted viewer, quickstart, `monitor()`, comparison, Jupyter, ADS-B and "Review a track", and links to the docs files.
+- Move text as it is. Don't rewrite it. Check that every anchor link still resolves.
+
+---
+
+## Phase 3: features
+
+### 7. Particle filter support in `monitor()` (`particle-states`)
+
+The monitor currently skips anything that isn't a `GaussianState`, so particle-filter trackers show nothing.
+
+- For `ParticleState`, use its weighted `.mean` and `.covar` as the drawn Gaussian (moment matching). Pad 4-D to 6-D the same way as Gaussian states.
+- NIS: if the update's hypothesis has a `measurement_prediction` with a covariance, use it as usual. Otherwise there's no NIS for that row. Add **flag bit 2 = "no score"**, with NIS, ANIS and bound written as NaN. The viewer shows "—" for those, draws no plot point and raises no alert. This is a backwards-compatible addition to SS01, since old viewers ignore unknown bits. Document it in the formats table.
+- Add a test with a hand-built `ParticleStateUpdate`, and an example `examples/particle_tracker.py` modelled on `stonesoup_tracker.py`.
+
+### 8. Order-independent transparency (`oit`)
+
+The README admits that "intersecting volumes can show blending artifacts" because instances are sorted by centre depth.
+
+- Use weighted blended OIT (McGuire and Bavoil): render into an accumulation target (rgba16float) and a revealage target (r8unorm), then composite. Keep the current sorted path behind a debug toggle (`?oit=0`) for comparison.
+- Rerun `npm run benchmark` and update `benchmark-results.json` and the README numbers. If 1,024 instances get more than about 20% slower, say so in the PR.
+- Add a smoke step that renders two overlapping tracks and checks that a pixel in the overlap has non-zero alpha, so the composite pass is known to run.
+
+### 9. Scene-level tracking metrics: needs a design decision before you code (`scene-metrics`)
+
+At the moment the viewer only scores matched tracks. Missed targets, false tracks and ID swaps don't appear anywhere, and the viewer can't work them out because unmatched truths are never sent.
+
+Suggested design (confirm with the owner first):
+- In `monitor()`, when `truths` is given, compute GOSPA per scan with Stone Soup's `GOSPAMetric` (cut-off c and order p configurable, defaults c = `truth_gate`, p = 1, alpha = 2). Also compute the missed-truth count, false-track count, and ID switches since the last scan.
+- Carry them in an optional SS01 trailer, signalled by a header flag or a length check: for example ASCII `SM01` followed by 5 float32 values. Old viewers have to ignore it. Note that `decode` currently checks exact sizes, so this needs a version-tolerance change first.
+- Viewer: add a **GOSPA** plot mode next to ANIS, NEES and Error, and show the counts in the inspector. CSV and SSR2 carry the values through.
+
+Don't start this until the owner has agreed the trailer format.
+
+### 10. Smaller items (pick up any time after Phase 1)
+
+- **ADS-B ground reference:** when metadata has a lat/lon `origin`, draw a lat/lon graticule and an airport marker so the scene has a sense of scale. Don't add map tiles, because of tile usage policies and the "nothing is uploaded" promise.
+- **Measurement DOF per track:** the bounds already come per row (`u16` DOF). Check whether `monitor()` really needs DOF fixed for the whole stream, and relax it if not, so ADS-B rows without altitude can use 2 DOF.
+- **Recording size limit:** test a 1,600-frame, 1,024-track recording against the 32 MiB cap and the 128 MiB review budget, and record what actually happens.
+
+---
+
+## Found along the way
+
+- Task 1: the brief says `label(track)` wins and metadata comes next. In `monitor.py` a `label` callable *replaces* the metadata lookup (returning None means no label). README matches the code, so the tests follow the code.
+- Task 1: `backend/check.py` was deleted. The backend tests import the `backend/stream.py` shim, so it stays covered. Later references to `python backend/check.py` mean `pytest`.
