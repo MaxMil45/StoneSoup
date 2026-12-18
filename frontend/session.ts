@@ -2,7 +2,41 @@ import { button, el, slider } from "./dom.ts";
 import { openSession, saveSession } from "./frame.ts";
 import { showSource } from "./metadata.ts";
 import { seek } from "./playback.ts";
+import {
+  isAbortError,
+  MAX_RECORDING_BYTES,
+  readBoundedResponse,
+  SessionLoadGuard,
+} from "./recording.ts";
 import { history, state } from "./state.ts";
+
+const loader = new SessionLoadGuard();
+
+function hideLoadingNotice() {
+  if (state.renderFailed) return;
+  if (state.recorded || state.connected) el("notice").hidden = true;
+}
+
+function showLoadingNotice(label: string) {
+  if (state.renderFailed) return;
+  const notice = el("notice");
+  notice.replaceChildren(document.createTextNode(label + " "));
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "Cancel";
+  cancel.onclick = () => {
+    loader.cancel();
+    hideLoadingNotice();
+  };
+  notice.append(cancel);
+  notice.hidden = false;
+}
+
+export function cancelPendingLoad() {
+  if (!loader.active) return;
+  loader.cancel();
+  hideLoadingNotice();
+}
 
 export function initSession() {
   button("save").onclick = () => {
@@ -20,27 +54,41 @@ export function initSession() {
   };
   const file = el("file") as HTMLInputElement;
   button("open").onclick = () => file.click();
-  // Recordings arrive from the file picker, drag and drop or the bundled samples.
+
+  function commitSession(buf: ArrayBuffer) {
+    // Decode completely before mutating the active review, so failures keep the previous review intact.
+    const session = openSession(buf, state.ukf);
+    history.frames = session.frames;
+    state.fileMetadata = session.metadata;
+    state.recorded = true;
+    state.autoFit = true;
+    showSource();
+    slider.max = String(history.frames.length - 1);
+    if (!state.renderFailed) el("notice").hidden = true;
+    seek(0);
+  }
+
+  // Recordings arrive from the file picker or drag and drop.
   async function loadSession(source: Blob) {
+    const { token } = loader.begin();
     try {
-      if (source.size > 32 * 1024 * 1024) throw Error("32 MiB maximum");
-      const session = openSession(await source.arrayBuffer(), state.ukf);
-      history.frames = session.frames;
-      state.fileMetadata = session.metadata;
-      state.recorded = true;
-      state.autoFit = true;
-      showSource();
-      slider.max = String(history.frames.length - 1);
-      if (!state.renderFailed) el("notice").hidden = true;
-      seek(0);
+      if (source.size > MAX_RECORDING_BYTES) throw Error("32 MiB maximum");
+      const buf = await source.arrayBuffer();
+      if (!loader.isCurrent(token)) return;
+      commitSession(buf);
     } catch (e) {
+      if (!loader.isCurrent(token) || isAbortError(e)) return;
+      hideLoadingNotice();
       alert("Cannot open session. " + e);
+    } finally {
+      loader.finish(token);
     }
   }
+
   file.onchange = () => {
     const source = file.files?.[0];
     file.value = "";
-    if (source) loadSession(source);
+    if (source) void loadSession(source);
   };
   document.addEventListener("dragover", (e) => {
     if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
@@ -49,15 +97,36 @@ export function initSession() {
     const source = e.dataTransfer?.files[0];
     if (!source) return;
     e.preventDefault();
-    loadSession(source);
+    void loadSession(source);
   });
-  // Fetch a recording over http(s), e.g. a bundled sample or a shared link.
+
+  // Stream a recording over http(s), e.g. a bundled sample or a shared link, bounded to 32 MiB.
   async function openRecording(url: URL) {
     if (!["http:", "https:"].includes(url.protocol)) throw Error("Use an http or https URL");
-    const response = await fetch(url);
-    if (!response.ok) throw Error("HTTP " + response.status);
-    await loadSession(await response.blob());
+    const { token, signal } = loader.begin();
+    showLoadingNotice("Loading recording…");
+    try {
+      const response = await fetch(url, { signal });
+      if (!loader.isCurrent(token)) {
+        await response.body?.cancel().catch(() => {});
+        return;
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw Error("HTTP " + response.status);
+      }
+      const buf = await readBoundedResponse(response, MAX_RECORDING_BYTES, signal);
+      if (!loader.isCurrent(token)) return;
+      commitSession(buf);
+    } catch (e) {
+      if (!loader.isCurrent(token) || isAbortError(e)) return;
+      hideLoadingNotice();
+      throw e;
+    } finally {
+      loader.finish(token);
+    }
   }
+
   // ?recording=<url> opens a shared session on load, e.g. a raw GitHub file.
   const shared = new URLSearchParams(location.search).get("recording");
   if (shared)

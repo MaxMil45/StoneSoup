@@ -1,5 +1,6 @@
 import { button, el, slider } from "./dom.ts";
 import { showSource } from "./metadata.ts";
+import { cancelPendingLoad } from "./session.ts";
 import { history, state } from "./state.ts";
 
 export function seek(index: number) {
@@ -36,6 +37,7 @@ export function initPlayback() {
   el("pause").onclick = () => playback(!history.playing);
   slider.oninput = () => seek(+slider.value);
   el("live").onclick = () => {
+    cancelPendingLoad();
     if (state.recorded) state.autoFit = true;
     state.recorded = false;
     history.resumeLive();
