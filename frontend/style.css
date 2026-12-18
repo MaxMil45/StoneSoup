@@ -305,6 +305,79 @@ th:first-child,
 td:first-child {
   text-align: left;
 }
+.track-table-wrap {
+  max-height: 220px;
+  overflow: auto;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+#trackTable {
+  margin-top: 0;
+  border-collapse: collapse;
+  font: 11px Consolas, monospace;
+  letter-spacing: 0;
+}
+#trackTable thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  padding: 0;
+  white-space: nowrap;
+}
+#trackTable thead button {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 5px 4px;
+  font: 10px "Segoe UI", sans-serif;
+  letter-spacing: 0.4px;
+  text-align: right;
+  color: var(--fg);
+}
+#trackTable thead th:first-child button,
+#trackTable thead th:nth-child(2) button,
+#trackTable thead th:last-child button {
+  text-align: left;
+}
+#trackTable thead th[aria-sort="ascending"] button::after {
+  content: " ▲";
+  color: var(--a);
+}
+#trackTable thead th[aria-sort="descending"] button::after {
+  content: " ▼";
+  color: var(--a);
+}
+#trackTable tbody tr {
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+#trackTable tbody tr.selected {
+  background: var(--btn-active-bg);
+}
+#trackTable tbody td {
+  padding: 3px 4px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+#trackTable tbody td:nth-child(2),
+#trackTable tbody td:last-child {
+  text-align: left;
+}
+#trackTable .track-select {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  font: 11px Consolas, monospace;
+  color: var(--fg-mono);
+  text-align: left;
+}
+#trackTable tbody tr.selected .track-select {
+  color: var(--a);
+  font-weight: 700;
+}
 #eig,
 #metrics {
   margin-top: 14px;

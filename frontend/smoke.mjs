@@ -43,7 +43,19 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   site = await preview({ preview: { host: "127.0.0.1", port: 4173 } });
-  await page.goto(site.resolvedUrls.local[0]);
+  await page.addInitScript(() => {
+    window.violations = [];
+    document.addEventListener("securitypolicyviolation", e => window.violations.push(e.violatedDirective));
+  });
+  const root = site.resolvedUrls.local[0];
+  await page.route("https://shared.example/demo.ssr", route => route.fulfill({
+    path: "../examples/radar.ssr", headers: { "Access-Control-Allow-Origin": "*" },
+  }));
+  await page.goto(root + "?recording=https://shared.example/demo.ssr");
+  await page.waitForFunction(() => document.querySelector("#count").textContent === "25");
+  assert.deepEqual(await page.evaluate(() => window.violations), []);
+  assert.ok(await page.locator('meta[http-equiv="Content-Security-Policy"]').count());
+  await page.goto(root + "?producer=ws://localhost:8765/compare");
   // The first run computes the 800-frame loop on demand, which is slow on a cold CI cache.
   await page.waitForFunction(
     () => document.querySelector("#count").textContent === "25",
@@ -86,6 +98,21 @@ try {
   // Keyboard & accessibility pass on the populated alert view.
   assert.match(await page.textContent("#plotSummary"), /above bound — alert/);
   assert.match(await page.textContent("#metrics"), /⚠/);
+  // Sortable track table checks (review mode): scoped meanState, sorting, keyboard selection, no aria-live.
+  assert.equal(await page.locator("#meanState tbody tr").count(), 3);
+  assert.equal(await page.locator("#trackTableBody tr").count(), 25);
+  assert.equal(await page.getAttribute("#trackTable", "aria-live"), null);
+  assert.equal(await page.getAttribute("#trackTableBody", "aria-live"), null);
+  await page.click("#trackTable thead button[data-sort='anis']");
+  assert.equal(await page.locator("#trackTable thead th:nth-child(4)").getAttribute("aria-sort"), "descending");
+  const topAnisId = await page.locator("#trackTableBody tr").first().getAttribute("data-track-id");
+  const topAnisBtn = page.locator(`#trackTableBody tr[data-track-id='${topAnisId}'] .track-select`);
+  await topAnisBtn.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator("#pick").inputValue(), topAnisId);
+  assert.equal(await topAnisBtn.getAttribute("aria-pressed"), "true");
+  await page.click("#trackTable thead button[data-sort='id']");
+  await page.selectOption("#pick", "1");
   await page.keyboard.press("?");
   assert.equal(await page.isVisible("#shortcuts"), true);
   await page.keyboard.press("Escape");
@@ -97,7 +124,7 @@ try {
   assert.equal(await page.getAttribute("#palette", "aria-pressed"), "true");
   await page.click("#palette");
   const runAxe = async (label) => {
-    if (!(await page.evaluate(() => Boolean(window.axe)))) await page.addScriptTag({ path: axePath });
+    if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(readFileSync(axePath, "utf8"));
     const results = await page.evaluate(() => window.axe.run());
     const bad = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     assert.deepEqual(bad, [], `axe ${label} violations: ` + JSON.stringify(bad.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.map((n) => n.html) }))));
@@ -139,12 +166,26 @@ try {
   await page.waitForFunction(() =>
     document.querySelector("#status").textContent.includes("LIVE"),
   );
+  // Live mode track table focus survival across live NIS sorting updates.
+  await page.click("#trackTable thead button[data-sort='nis']");
+  assert.equal(await page.locator("#trackTable thead th:nth-child(3)").getAttribute("aria-sort"), "descending");
+  const liveFocusId = await page.locator("#trackTableBody tr").nth(3).getAttribute("data-track-id");
+  await page.locator(`#trackTableBody tr[data-track-id='${liveFocusId}'] .track-select`).focus();
+  const tLive1 = await page.textContent("#time");
+  await page.waitForFunction((prev) => document.querySelector("#time").textContent !== prev, tLive1);
+  const tLive2 = await page.textContent("#time");
+  await page.waitForFunction((prev) => document.querySelector("#time").textContent !== prev, tLive2);
+  const stillFocusedId = await page.evaluate(() =>
+    document.activeElement?.closest("#trackTableBody tr")?.getAttribute("data-track-id") ?? null,
+  );
+  assert.equal(stillFocusedId, liveFocusId, "focus did not survive live sorting in track table");
   assert.deepEqual(errors, []);
   await page.selectOption("#samples", "radar.ssr");
   await page.waitForFunction(() => document.querySelector("#scenario").textContent.includes("RADAR"));
   await page.click("#fit");
   await page.click("#modes button:text-is('NEES')");
   assert.match(await page.textContent("#plotKey"), /NEES/);
+  assert.deepEqual(await page.evaluate(() => window.violations), []);
   await page.selectOption("#samples", "compare.ssr");
   await page.waitForFunction(() => document.querySelector("#ekf").textContent === "Nominal");
   await page.locator("input[type=range]").fill("2");
@@ -171,8 +212,9 @@ try {
   const header = Buffer.alloc(8);
   header.write("SSR2");
   header.writeUInt32LE(meta.length, 4);
-  await page.setInputFiles("#file", { name: "coast.ssr", mimeType: "application/octet-stream",
-    buffer: Buffer.concat([header, meta, packet]) });
+  const labelled = { name: "coast.ssr", mimeType: "application/octet-stream",
+    buffer: Buffer.concat([header, meta, packet]) };
+  await page.setInputFiles("#file", labelled);
   await page.waitForFunction(() => document.querySelector("#state").textContent.includes("COASTING"));
   assert.equal(await page.locator("#pick option").first().textContent(), "<b>TEST</b>");
   assert.equal(await page.getAttribute("#labels", "aria-pressed"), "true");
@@ -326,6 +368,10 @@ try {
   assert.equal(csv2d, csvGpu);
   assert.ok(painted(await centre()), "Canvas 2D drew nothing for rotated ellipse");
 
+  await page.setInputFiles("#file", labelled);
+  await page.waitForFunction(() => document.querySelector("#tags").textContent.includes("<b>TEST</b>"));
+  assert.equal(await page.locator("#tags b").count(), 0);
+
   // 2. Missing WebGPU adapter falls back automatically to Canvas 2D.
   const ctxMissing = await browser.newContext({ viewport: { width: 1360, height: 860 } });
   const pMissing = await ctxMissing.newPage();
@@ -400,7 +446,7 @@ try {
   pMobile.on("pageerror", (e) => mobileErrors.push(e.message));
   const runAxeOn = async (targetPage, label) => {
     if (!(await targetPage.evaluate(() => Boolean(window.axe))))
-      await targetPage.addScriptTag({ path: axePath });
+      await targetPage.evaluate(readFileSync(axePath, "utf8"));
     const results = await targetPage.evaluate(() => window.axe.run());
     const bad = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     assert.deepEqual(

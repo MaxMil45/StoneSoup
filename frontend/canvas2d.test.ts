@@ -7,6 +7,10 @@ import { state as templateState } from "./state.ts";
 import { buffer, ss01 } from "./testing.ts";
 
 describe("Canvas 2D rotated-ellipse east/north marginal", () => {
+  it("preserves a small axis when the trace rounds to the large eigenvalue", () => {
+    expect(ellipse2d([1e20, 0, 0, 4, 0, 1]).minor).toBe(2);
+  });
+
   it("matches the 3D WebGPU Cholesky factor on a correlated rotated ellipse fixture", () => {
     // East/North block [[100, 60], [60, 64]] (correlation 0.75), independent Up variance 25.
     const cov = [100, 60, 0, 64, 0, 25];

@@ -2,7 +2,7 @@ import { cam, fit, initCamera, reset } from "./camera.ts";
 import { createCanvas2DRenderer } from "./canvas2d.ts";
 import { connect } from "./connection.ts";
 import { ViewerController, type ViewerRenderer } from "./controller.ts";
-import { button, el, replaceCanvas, showFailure } from "./dom.ts";
+import { button, el, replaceCanvas, showFailure, viewerMode } from "./dom.ts";
 import { initInspector, inspect } from "./inspector.ts";
 import { isDemo, nameOf } from "./metadata.ts";
 import { initPlayback, playback } from "./playback.ts";
@@ -65,7 +65,10 @@ async function boot() {
   }
 
   active.controller = new ViewerController(renderer, {
-    connect,
+    connect: () => {
+      if (viewerMode !== "file" && viewerMode !== "widget" &&
+          !new URLSearchParams(location.search).get("recording")) connect();
+    },
     inspect,
     playback,
     fit,

@@ -17,7 +17,8 @@ export function ellipse2d(cov: ArrayLike<number>): Ellipse2D {
   const diff = xx - yy;
   const disc = Math.hypot(diff, 2 * xy);
   const major = Math.sqrt(Math.max(0, 0.5 * (trace + disc)));
-  const minor = Math.sqrt(Math.max(0, 0.5 * (trace - disc)));
+  // The smaller eigenvalue disappears in trace - disc for very elongated tracks.
+  const minor = major ? Math.sqrt(Math.max(0, xx * yy - xy * xy)) / major : 0;
   const angle = 0.5 * Math.atan2(2 * xy, diff);
   return { major, minor, angle };
 }

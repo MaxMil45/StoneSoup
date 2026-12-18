@@ -1,5 +1,6 @@
 import { state } from "./state.ts";
 
+export const viewerMode = document.querySelector<HTMLMetaElement>('meta[name="viewer-mode"]')?.content;
 export const el = (id: string) => document.getElementById(id)!;
 export const button = (id: string) => el(id) as HTMLButtonElement;
 export let canvas = document.querySelector("canvas")!;
