@@ -212,8 +212,9 @@ try {
   const header = Buffer.alloc(8);
   header.write("SSR2");
   header.writeUInt32LE(meta.length, 4);
-  await page.setInputFiles("#file", { name: "coast.ssr", mimeType: "application/octet-stream",
-    buffer: Buffer.concat([header, meta, packet]) });
+  const labelled = { name: "coast.ssr", mimeType: "application/octet-stream",
+    buffer: Buffer.concat([header, meta, packet]) };
+  await page.setInputFiles("#file", labelled);
   await page.waitForFunction(() => document.querySelector("#state").textContent.includes("COASTING"));
   assert.equal(await page.locator("#pick option").first().textContent(), "<b>TEST</b>");
   assert.equal(await page.getAttribute("#labels", "aria-pressed"), "true");
@@ -366,6 +367,10 @@ try {
   const csv2d = readFileSync(await (await dl2d).path(), "utf8");
   assert.equal(csv2d, csvGpu);
   assert.ok(painted(await centre()), "Canvas 2D drew nothing for rotated ellipse");
+
+  await page.setInputFiles("#file", labelled);
+  await page.waitForFunction(() => document.querySelector("#tags").textContent.includes("<b>TEST</b>"));
+  assert.equal(await page.locator("#tags b").count(), 0);
 
   // 2. Missing WebGPU adapter falls back automatically to Canvas 2D.
   const ctxMissing = await browser.newContext({ viewport: { width: 1360, height: 860 } });
