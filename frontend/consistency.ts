@@ -110,9 +110,10 @@ export function chiSquare(p: number, dof: number) {
 // interval(n) needs 6n DOF, so 1,024 tracks use 6,144 of the range above.
 const intervals = new Map<number, number[]>();
 export function interval(n: number, total = 6*n) {
-  if (!intervals.has(total))
-    intervals.set(total, [0.025, 0.975].map(p=>chiSquare(p,total)));
-  return intervals.get(total)!.map(x=>x/n);
+  const key = total * 2048 + n;
+  if (!intervals.has(key))
+    intervals.set(key, [0.025, 0.975].map(p=>chiSquare(p,total)/n));
+  return intervals.get(key)!;
 }
 
 type Score = {nees:number;stateDim:number;truthDim:number};
