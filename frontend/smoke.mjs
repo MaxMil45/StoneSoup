@@ -362,6 +362,13 @@ try {
     && document.querySelector("#nees").textContent.includes("NEES "));
   assert.equal(await page.textContent("#nees"), webgpuNees);
   assert.equal(await page.textContent("#metrics"), webgpuMetrics);
+  const downloadReport = page.waitForEvent("download");
+  await page.click("#report");
+  const html = readFileSync(await (await downloadReport).path(),"utf8");
+  const offline = await browser.newPage({offline:true});
+  await offline.setContent(html);
+  assert.ok((await offline.locator("body").innerText()).includes(webgpuNees.split(" ")[1]));
+  await offline.close();
   const dl2d = page.waitForEvent("download");
   await page.click("#export");
   const csv2d = readFileSync(await (await dl2d).path(), "utf8");

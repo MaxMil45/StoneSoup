@@ -126,6 +126,8 @@ The root feed carries tracker A. Open `/compare` (the viewer default) for both. 
 
 Run `python examples/compare_trackers.py` or choose **Samples → Two trackers · process noise** to open [compare.ssr](https://github.com/MaxMil45/StoneSoup/blob/main/examples/compare.ssr). Both trackers use GNN assignment. High Q assumes more process noise and requires five hits for confirmation instead of three. Run `python examples/compare_trackers.py --record` to regenerate the 240-scan sample with seed 42.
 
+Use **Save HTML report** in the inspector to download a standalone snapshot of the current history. Scan indices start at zero. Alert rows count scans above the transmitted limit. Missing data stays explicit, including scans without scene metrics. The plots use scan order and require no network access.
+
 ### In Jupyter
 
 For recording review, install `pip install "stonesoup-webgpu[notebook]"` from a release with bundled assets. In a source checkout also run `python scripts/stage_viewer.py`. In a notebook cell use

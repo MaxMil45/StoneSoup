@@ -3,6 +3,7 @@ import { band, ensemble, nisBound } from "./consistency.ts";
 import { lostFramesBefore } from "./controller.ts";
 import { pos } from "./camera.ts";
 import { button, el, pick, slider } from "./dom.ts";
+import { report } from "./report.ts";
 import { eigen } from "./frame.ts";
 import { type Frame, csv } from "./history.ts";
 import { nameOf } from "./metadata.ts";
@@ -113,6 +114,7 @@ export function inspect(frame: Frame) {
   el("nees").hidden = !actual;
   button("truth").disabled = !actual;
   button("save").disabled = false;
+  button("report").disabled = false;
   if (!t) {
     el("state").textContent = "No tracks";
     el("motion").textContent = "";
@@ -416,6 +418,14 @@ function drawPlot(frame: Frame) {
 export function initInspector() {
   button("ukf").onclick = () => choose(true);
   button("ekf").onclick = () => choose(false);
+  button("report").onclick = () => {
+    const a = document.createElement("a");
+    const html = report(history.frames, state.recorded ? state.fileMetadata : state.liveMetadata);
+    a.href = URL.createObjectURL(new Blob([html], {type:"text/html"}));
+    a.download = "tracking-report.html";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
   button("export").onclick = () => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(
