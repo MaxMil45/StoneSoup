@@ -134,7 +134,7 @@ def loopback_bind_addresses(host):
     found = []
     if isinstance(host, str) and _loopback_address(host):
         found = [host]
-    elif isinstance(host, str) and host.lower().rstrip(".") == "localhost":
+    elif isinstance(host, str) and host.lower() in ("localhost", "localhost."):
         try:
             found = sorted({item[4][0] for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)})
         except OSError:
@@ -158,7 +158,7 @@ def is_loopback_host(host):
     return True
 
 
-_AUTHORITY = re.compile(r"(?:(localhost)\.?|([0-9]{1,3}(?:\.[0-9]{1,3}){3})|(\[::1\]))(?::([0-9]{1,5}))?", re.I)
+_AUTHORITY = re.compile(r"(?:(localhost)\.?|([0-9]{1,3}(?:\.[0-9]{1,3}){3})|\[([0-9a-f:]+)\])(?::([0-9]{1,5}))?", re.I)
 
 
 def _loopback_authority(value):
@@ -166,7 +166,13 @@ def _loopback_authority(value):
     match = _AUTHORITY.fullmatch(value)
     if not match:
         return False
-    name, ipv4, _, port = match.groups()
+    name, ipv4, ipv6, port = match.groups()
+    if ipv6 is not None:  # Any spelling of ::1 (for example [0:0:0:0:0:0:0:1]); no scopes, no mapped IPv4.
+        try:
+            if ipaddress.IPv6Address(ipv6) != ipaddress.IPv6Address("::1"):
+                return False
+        except ValueError:
+            return False
     return (port is None or 1 <= int(port) <= 65535) and (ipv4 is None or _loopback_address(ipv4))
 
 

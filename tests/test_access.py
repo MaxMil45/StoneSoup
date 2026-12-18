@@ -33,7 +33,7 @@ def test_loopback_hosts_are_accepted(host):
 @pytest.mark.parametrize("host", [
     "", None, 8765, "0.0.0.0", "::", "192.168.1.5", "10.0.0.1", "128.0.0.1", "126.255.255.255",
     "8.8.8.8", "example.com", "127.0.0.1.example.com", "localhost.example.com", "[::1]",
-    "::ffff:10.0.0.1", "127.0.0.1%junk", "::1%junk", "::1%lo", "127.0.0.1%", "127.1", "0x7f.0.0.1", "127.0.0.1:8765", "localhost\n",
+    "::ffff:10.0.0.1", "127.0.0.1%junk", "::1%junk", "::1%lo", "127.0.0.1%", "127.1", "0x7f.0.0.1", "127.0.0.1:8765", "localhost\n", "localhost..",
 ])
 def test_other_hosts_are_refused(host):
     assert not is_loopback_host(host)
@@ -189,12 +189,13 @@ def test_single_host_header_must_be_a_complete_loopback_authority(kind):
     async def run():
         async with entry(kind) as port:
             good = [f"[::1]:{port}", f"LOCALHOST.:{port}", f"127.0.0.1:{port}", f"127.5.5.5:{port}",
-                    "localhost", "[::1]", "LocalHost."]
+                    "localhost", "[::1]", "LocalHost.", f"[0:0:0:0:0:0:0:1]:{port}", "[0::1]"]
             bad = [f"[::1]suffix:{port}", "[::1]suffix", "127.0.0.1:abc", "127.0.0.1:0", "127.0.0.1:65536",
                    "127.0.0.1:", "evil.com", f"evil.com:{port}", f"localhost.evil.com:{port}",
                    f"localhost..:{port}", f"0.0.0.0:{port}", f"128.0.0.1:{port}", f"[::2]:{port}",
                    f"127.0.0.1 :{port}", f"user@127.0.0.1:{port}", f"127.0.0.1:{port}/x", f"127.0.0.1:{port}x",
-                   "127.0.0.1:\u0668\u0667", f"localhost%00:{port}", "[::ffff:127.0.0.1]"]
+                   "127.0.0.1:\u0668\u0667", f"localhost%00:{port}", "[::ffff:127.0.0.1]",
+                   f"[::1%lo]:{port}", f"[fe80::1]:{port}", "[::1::]", "[]"]
             for value in good:
                 assert await raw(port, "/metadata", [f"Host: {value}"]) == 200, value
                 assert await raw(port, "/compare", [f"Host: {value}"], upgrade=True) == 101, value
