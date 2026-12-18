@@ -19,6 +19,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - `SECURITY.md` with the reporting route and a threat model. `stonesoup_webgpu.stream.is_loopback_host(host)` is the bind check.
 - Separate lint, formatting, static typing and coverage reporting in CI: `ruff check`, `ruff format --check` and `mypy` (`pip install -e ".[lint]"`) on `stonesoup_webgpu`, ESLint (`npm run lint`) on `frontend`, plus `pytest --cov=stonesoup_webgpu` and `npm run test:coverage` (`@vitest/coverage-v8`).
 - Compatibility matrix in CI (`compat` job) testing Python 3.11 and 3.13 against `stonesoup==1.9` and latest `stonesoup>=1.9,<2` on Linux, plus representative Windows and macOS runs.
+- Frozen legacy format specification, hex test vectors and golden recordings: expanded `docs/formats.md` with exact byte offsets, hex vectors, the 24-byte `TEST` length-ambiguity hazard and a compatibility policy; added `tests/fixtures/scene_metrics.ssr`, `tests/fixtures/no_score.ssr`, `tests/fixtures/legacy_vectors.json`, a test-only Python reader (`tests/legacy_reader.py` reusing `unpack_frame`) and cross-language golden tests in pytest and vitest.
 
 ## [0.2.0] - date set when tagged
 

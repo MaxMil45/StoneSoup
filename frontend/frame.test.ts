@@ -338,3 +338,89 @@ describe("bundled sample recordings", () => {
     expect(ukf[120].tracks).toBe(ukf[120].pair![1].tracks);
   });
 });
+
+describe("frozen legacy vectors and golden files", () => {
+  const manifest = JSON.parse(
+    readFileSync(new URL("../tests/fixtures/legacy_vectors.json", import.meta.url), "utf8"),
+  );
+  const fromHex = (hex: string) =>
+    buffer(Uint8Array.from(hex.match(/../g)!.map((b) => parseInt(b, 16))));
+
+  it("decodes every shared hex vector identically to Python", () => {
+    const bare = manifest.vectors.bareSs01;
+    const fBare = decode(fromHex(bare.hex));
+    expect([fBare.seq, fBare.time, fBare.tracks.length]).toEqual([bare.seq, bare.time, 1]);
+    expect([fBare.tracks[0].id, fBare.tracks[0].flags, fBare.tracks[0].dof]).toEqual([
+      bare.trackId, bare.flags, bare.dof,
+    ]);
+    expect([...fBare.tracks[0].mean]).toEqual(bare.mean);
+    expect(fBare.tracks[0].nis).toBeCloseTo(bare.nis, 6);
+
+    const sm = manifest.vectors.sm01Single;
+    const fSm = decode(fromHex(sm.hex));
+    expect(fSm.tracks).toHaveLength(sm.trackCount);
+    expect(fSm.tracks[0].nees).toBeCloseTo(sm.matchedNees, 9);
+    expect(fSm.truth![1]).toBeUndefined();
+    expect(fSm.scene).toEqual(sm.scene);
+
+    const ns = manifest.vectors.noScoreSingle;
+    const fNs = decode(fromHex(ns.hex));
+    expect([fNs.tracks[0].flags, fNs.tracks[0].dof]).toEqual([ns.unscoredFlags, ns.unscoredDof]);
+    expect([fNs.tracks[0].nis, fNs.tracks[0].avg, fNs.tracks[0].limit].every(Number.isNaN)).toBe(true);
+
+    const ssp = manifest.vectors.ssp1Pair;
+    const fSsp = decode(fromHex(ssp.hex));
+    expect([fSsp.pair![0].tracks.length, fSsp.pair![1].tracks.length]).toEqual([ssp.sideACount, ssp.sideBCount]);
+    expect(fSsp.pair![0].tracks[0].nees).toBeCloseTo(ssp.sideANees, 9);
+
+    const ssr1 = openSession(fromHex(manifest.vectors.ssr1Recording.hex));
+    expect(ssr1.frames).toHaveLength(manifest.vectors.ssr1Recording.frameCount);
+    expect(ssr1.metadata).toEqual({});
+
+    const ssr2 = openSession(fromHex(manifest.vectors.ssr2Recording.hex));
+    expect(ssr2.frames).toHaveLength(manifest.vectors.ssr2Recording.frameCount);
+    expect(ssr2.metadata).toEqual(manifest.vectors.ssr2Recording.metadata);
+  });
+
+  it("reproduces the documented 24-byte length-ambiguity hazard", () => {
+    const hazard = manifest.vectors.lengthAmbiguityHazard;
+    const f = decode(fromHex(hazard.hex));
+    expect(f.truth![0]![0]).toBeCloseTo(hazard.firstTruthFloat, -6);
+    expect(f.tracks[0].nees / hazard.nees).toBeCloseTo(1, 6);
+    expect(f.tracks[0].nees).toBeGreaterThan(1.3e25);
+  });
+
+  for (const [name, spec] of Object.entries<Record<string, unknown>>(manifest.goldenFiles)) {
+    it(`decodes golden file ${name} to its frozen fields`, () => {
+      const raw = readFileSync(new URL(`../${spec.path as string}`, import.meta.url));
+      expect(raw.byteLength).toBe(spec.bytes);
+      const { frames, metadata } = openSession(buffer(raw));
+      expect(frames).toHaveLength(spec.frameCount as number);
+      expect(metadata).toEqual(spec.metadata);
+      const first = frames[0], last = frames[frames.length - 1];
+      expect([first.seq, last.seq]).toEqual([spec.firstSeq, spec.lastSeq]);
+      expect(first.time).toBeCloseTo(spec.firstTime as number, 5);
+      expect(last.time).toBeCloseTo(spec.lastTime as number, 5);
+      expect([first.tracks.length, last.tracks.length]).toEqual([spec.firstTrackCount, spec.lastTrackCount]);
+      expect(Boolean(first.sigma)).toBe(spec.paired);
+      expect(Boolean(first.pair)).toBe(spec.ssp1);
+      if (typeof spec.firstTrackNees === "number")
+        expect(first.tracks[0].nees).toBeCloseTo(spec.firstTrackNees, 9);
+      if (spec.firstScene) expect(first.scene).toEqual(spec.firstScene);
+      if (spec.lastScene) expect(last.scene).toEqual(spec.lastScene);
+      if (typeof spec.frame100Ekf0Nees === "number") {
+        expect(frames[100].ekf[0].nees).toBeCloseTo(spec.frame100Ekf0Nees, 9);
+        expect(frames[100].sigma![0].nees).toBeCloseTo(spec.frame100Ukf0Nees as number, 9);
+      }
+      if (typeof spec.frame120SideACount === "number") {
+        expect(frames[120].pair![0].tracks).toHaveLength(spec.frame120SideACount);
+        expect(frames[120].pair![1].tracks).toHaveLength(spec.frame120SideBCount as number);
+      }
+      if (name === "no_score.ssr") {
+        expect([first.tracks[0].nis, first.tracks[0].avg, first.tracks[0].limit].every(Number.isNaN)).toBe(true);
+        expect(last.tracks[0].flags).toBe(6);
+        expect(last.tracks[0].nis).toBeNaN();
+      }
+    });
+  }
+});
