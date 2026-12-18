@@ -1,0 +1,241 @@
+import { interval } from "./consistency.ts";
+import { pos } from "./camera.ts";
+import { button, el, pick, slider } from "./dom.ts";
+import { eigen } from "./frame.ts";
+import { type Frame, csv } from "./history.ts";
+import { nameOf } from "./metadata.ts";
+import { history, state } from "./state.ts";
+
+function choose(sigma: boolean) {
+  const frame = history.frames[history.cursor];
+  const from = frame?.pair && frame.tracks.find((t) => t.id === state.selected);
+  state.ukf = sigma;
+  for (const f of new Set([...history.live, ...history.frames])) {
+    if (f.pair) Object.assign(f, f.pair[Number(state.ukf)]);
+    else f.tracks = state.ukf && f.sigma ? f.sigma : f.ekf;
+  }
+  // Independent trackers share no IDs: keep the nearest track instead.
+  if (from) {
+    const p = pos(from.mean);
+    let best = Infinity;
+    for (const t of frame.tracks) {
+      const d = Math.hypot(...pos(t.mean).map((v, k) => v - p[k]));
+      if (d < best) [best, state.selected] = [d, t.id];
+    }
+  }
+  button("ekf").ariaPressed = String(!state.ukf);
+  button("ukf").ariaPressed = String(state.ukf);
+  state.revision++;
+}
+
+function trackerSummary(pair: NonNullable<Frame["pair"]>) {
+  const { filters } = state.recorded ? state.fileMetadata : state.liveMetadata;
+  const withTruth = pair.some((side) => side.truth && side.tracks.length);
+  const columns = pair.map(({ tracks, truth }, i) => {
+    const name = Array.isArray(filters) && filters[i];
+    button(i ? "ukf" : "ekf").textContent =
+      typeof name === "string" && name.trim() ? name : "AB"[i];
+    const column = document.createElement("div");
+    const lines = [tracks.length + " tracks", tracks.filter(t => t.flags & 1).length + " alerts"];
+    if (withTruth) {
+      let count = 0, score = 0, distance = 0;
+      truth?.forEach((row, j) => {
+        if (!row) return;
+        count++;
+        score += tracks[j].nees;
+        distance += Math.hypot(...pos(tracks[j].mean).map((x, k) => x - row[k * 2]));
+      });
+      lines.push(count + " matched",
+        "ANEES " + (count && Number.isFinite(score) ? (score / count).toFixed(2) : "-"),
+        "95% " + (count ? interval(count).map(x => x.toFixed(2)).join("-") : "-"),
+        "Mean " + (count ? (distance / count).toFixed(1) + " m" : "-"));
+    }
+    column.textContent = lines.join("\n");
+    return column;
+  });
+  el("summary").replaceChildren(...columns);
+}
+
+let pickerIds: number[] = [];
+export function inspect(frame: Frame) {
+  const { cursor } = history;
+  const tracks = frame.tracks;
+  if (
+    pickerIds.length !== tracks.length ||
+    tracks.some((t, i) => pickerIds[i] !== t.id || pick.options[i]?.text !== nameOf(t.id))
+  ) {
+    pickerIds = tracks.map((t) => t.id);
+    pick.replaceChildren(
+      ...tracks.map((t) => new Option(nameOf(t.id), String(t.id))),
+    );
+  }
+  el("count").textContent = String(tracks.length);
+  slider.value = String(cursor);
+  el("time").textContent = frame.time.toFixed(2) + " s";
+  const t = tracks.find((t) => t.id === state.selected) ?? tracks[0];
+  pick.disabled = button("export").disabled = !t;
+  for (const section of document.querySelectorAll<HTMLElement>("aside section ~ section"))
+    section.hidden = !t;
+  const i = tracks.indexOf(t),
+    actual = frame.truth?.[i];
+  const matched = frame.truth?.filter(Boolean).length ?? 0;
+  el("compare").hidden = !frame.pair && !matched;
+  el("filters").hidden = !frame.pair && !frame.sigma;
+  el("filterTitle").textContent = frame.pair ? "SELECT TRACKER" : "3D ERROR · SELECT FILTER";
+  el("summary").hidden = !frame.pair;
+  for (const id of ["delta", "anees", "bounds"]) el(id).hidden = !!frame.pair;
+  if (frame.pair) trackerSummary(frame.pair);
+  else if (frame.sigma && !actual) {
+    button("ekf").textContent = "EKF";
+    button("ukf").textContent = "UKF";
+  }
+  el("nees").hidden = !actual;
+  button("truth").disabled = !actual;
+  button("save").disabled = false;
+  if (!t) {
+    el("state").textContent = "No tracks";
+    el("motion").textContent = "";
+    return;
+  }
+  if (matched) {
+    const format = (x: number) => Number.isFinite(x) ? x.toFixed(2) : "\u2014";
+    const average = (rows: typeof tracks) =>
+      format(rows.reduce((sum, row, j) =>
+        sum + (frame.truth?.[j] ? row.nees : 0), 0) / matched);
+    el("nees").textContent = "NEES " + format(t.nees) + " (95% 1.24-14.45)";
+    el("anees").textContent = frame.sigma
+      ? "ANEES  EKF " + average(frame.ekf) + " / UKF " + average(frame.sigma)
+      : "ANEES " + average(tracks);
+    el("bounds").textContent =
+      "95% " + matched + (frame.sigma ? " TRACKS  " : " MATCHED  ") +
+      interval(matched).map(format).join("-");
+  }
+  if (actual && frame.sigma) {
+    const error = (mean: ArrayLike<number>) =>
+      Math.hypot(...pos(mean).map((v, j) => v - actual[j * 2]));
+    const a = error(frame.ekf[i].mean),
+      b = error(frame.sigma[i].mean);
+    el("ekf").textContent = "EKF " + a.toFixed(1) + " m";
+    el("ukf").textContent = "UKF " + b.toFixed(1) + " m";
+    el("delta").textContent = "Δ ERROR  " + Math.abs(a - b).toFixed(2) + " m";
+  }
+  el("motion").textContent =
+    nameOf(t.id) +
+    "   ·   " +
+    Math.hypot(t.mean[1], t.mean[3], t.mean[5]).toFixed(1) +
+    " m/s   ·   Dashed line = 3 s projection";
+  pick.value = String(state.selected);
+  el("state").innerHTML =
+    (frame.pair ? "TRACKER " + (state.ukf ? "B" : "A") : t.type === 1 ? "EKF" : t.type === 2 ? "UKF" : "FILTER " + t.type) +
+    " &nbsp; / &nbsp; " +
+    (t.flags & 2 ? "\u25cc COASTING" : t.flags & 1 ? '<span class="warn">⚠ HIGH ANIS</span>' : "● NOMINAL");
+  document.querySelector("tbody")!.innerHTML = ["E", "N", "U"]
+    .map(
+      (a, i) =>
+        "<tr><td>" +
+        a +
+        "</td><td>" +
+        t.mean[i * 2].toFixed(1) +
+        "</td><td>" +
+        t.mean[i * 2 + 1].toFixed(2) +
+        "</td></tr>",
+    )
+    .join("");
+  el("eig").textContent = eigen(t.cov)
+    .map((v) => v.toFixed(0))
+    .join("  ·  ");
+  const metric = (label: string, x: number, y: number) =>
+    "<div><span>" +
+    label +
+    '</span><span class="' +
+    (x > y ? "warn" : "") +
+    '">' +
+    x.toFixed(2) +
+    " / " +
+    y.toFixed(2) +
+    "</span></div>";
+  el("metrics").style.filter = t.flags & 2 ? "grayscale(1) opacity(.55)" : "";
+  el("metrics").innerHTML =
+    metric("NIS", t.nis, 7.8147279) + metric("ANIS", t.avg, t.limit);
+  drawPlot(frame);
+}
+
+const modes = [...document.querySelectorAll<HTMLButtonElement>("#modes button")];
+let mode = "ANIS";
+
+function drawPlot(frame: Frame) {
+  const { frames, cursor } = history;
+  type Track = Frame["tracks"][number];
+  const samples: { track: Track; truth?: Float32Array; other?: Track }[] = [];
+  for (let age = 0; age <= Math.min(99, cursor); age++) {
+    const f = frames[cursor - age];
+    const i = f.tracks.findIndex(t => t.id === state.selected);
+    if (i < 0 || f.seq + age !== frame.seq) break;
+    samples.push({
+      track: f.tracks[i], truth: f.truth?.[i],
+      other: f.sigma && (state.ukf ? f.ekf : f.sigma)[i],
+    });
+  }
+  samples.reverse();
+  const matched = samples.some(s => s.truth);
+  if (!matched) mode = "ANIS";
+  for (const option of modes) {
+    option.disabled = !matched && option.textContent !== "ANIS";
+    option.ariaPressed = String(option.textContent === mode);
+  }
+  const series = (key: "track" | "other") => samples.map(s => {
+    const t = s[key];
+    if (!t) return NaN;
+    if (mode === "ANIS") return t.flags & 2 ? NaN : t.avg;
+    if (mode === "NEES") return t.nees;
+    const p = s.truth;
+    return p ? Math.hypot(t.mean[0]-p[0], t.mean[2]-p[2], t.mean[4]-p[4]) : NaN;
+  });
+  const primary = series("track"), secondary = frame.sigma ? series("other") : [];
+  const limits = mode === "ANIS" ? samples.map(s => s.track.limit) : [];
+  const maximum = Math.max(mode === "NEES" ? 14.449 : mode === "ANIS" ? 6 : 0.001,
+    ...limits, ...primary.filter(Number.isFinite), ...secondary.filter(Number.isFinite));
+  const y = (value: number) => 66 - 63 * value / maximum;
+  function path(values: number[], style: string) {
+    let d = "", start = true;
+    values.forEach((value, i) => {
+      if (!Number.isFinite(value)) { start = true; return; }
+      d += (start ? "M" : "L") + (100 - values.length + i) * 2.2 + "," + y(value);
+      if (start) d += "h0";
+      start = false;
+    });
+    return d ? `<path d="${d}" fill="none" stroke-width="1.6" stroke-linecap="round" ${style}/>` : "";
+  }
+  const reference = mode === "NEES"
+    ? `<rect width="220" y="${y(14.449)}" height="${y(1.237)-y(14.449)}" fill="#ffc06a22" stroke="#ffc06a88"/>`
+    : path(limits, 'stroke="#ffc06a" stroke-dasharray="4 4"');
+  el("plot").innerHTML = reference + path(secondary, 'stroke="#b8caff" opacity=".55"') +
+    path(primary, 'stroke="#66e6da"');
+  const key = mode === "Error" ? "3D ERROR (m)" : mode === "NEES" ? "NEES · 95% BAND" : "ANIS";
+  const span = samples.length ? frame.time - frames[cursor - samples.length + 1].time : 0;
+  const seconds = span < 4.9 ? Number(span.toFixed(2)) : Math.round(span);
+  el("plotKey").textContent = key + " / LAST " + seconds + " S" + (frame.sigma ? (state.ukf ? " · EKF faint" : " · UKF faint") : "");
+}
+export function initInspector() {
+  button("ukf").onclick = () => choose(true);
+  button("ekf").onclick = () => choose(false);
+  button("export").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(
+      new Blob([csv(history.frames, state.selected)], { type: "text/csv" }),
+    );
+    a.download = nameOf(state.selected).replace(/[\\/:*?"<>|]/g, "_") + ".csv";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  button("labels").onclick = () => {
+    state.labelChoice = button("labels").ariaPressed !== "true";
+    state.revision++;
+  };
+  pick.onchange = () => (state.selected = +pick.value);
+  for (const option of modes) option.onclick = () => {
+    if (mode === option.textContent) return;
+    mode = option.textContent!;
+    drawPlot(history.frames[history.cursor]);
+  };
+}

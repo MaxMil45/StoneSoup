@@ -1,0 +1,76 @@
+import { el, slider } from "./dom.ts";
+import { decode } from "./frame.ts";
+import { type Frame } from "./history.ts";
+import { mergeLabels, showSource } from "./metadata.ts";
+import { history, state } from "./state.ts";
+
+export function connect() {
+  let ws: WebSocket;
+  try {
+    const url = new URL(new URLSearchParams(location.search).get("producer")
+      ?? "ws://127.0.0.1:8765/compare");
+    if (!["ws:", "wss:"].includes(url.protocol)) throw Error();
+    ws = new WebSocket(url);
+  } catch {
+    el("notice").textContent = "Invalid producer URL - Use ws:// or wss://";
+    el("notice").hidden = false;
+    return;
+  }
+  ws.onopen = () => {
+    state.metadataPending = true;
+    state.liveMetadata = {};
+    showSource();
+    void refresh();
+  };
+  async function refresh() {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const url = new URL("/metadata", ws.url);
+    url.protocol = url.protocol === "wss:" ? "https:" : "http:";
+    try {
+      const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (ws.readyState === WebSocket.OPEN && data && typeof data === "object" && !Array.isArray(data)) {
+        for (const key of ["labels", "compare_labels"])
+          if (data[key] || state.liveMetadata[key]) data[key] = mergeLabels(state.liveMetadata[key], data[key]);
+        state.liveMetadata = data;
+        if (!state.recorded) state.revision++;
+        if (data.status === "computing" && !state.connected && !state.recorded && !state.renderFailed)
+          el("notice").textContent = "Computing tracks - waiting for the first frame";
+        showSource();
+      }
+    } catch {
+      // Custom producers may only provide the WebSocket stream.
+    } finally {
+      if (ws.readyState === WebSocket.OPEN) {
+        state.metadataPending = false;
+        setTimeout(refresh, 2000);
+      }
+    }
+  };
+  ws.binaryType = "arraybuffer";
+  ws.onmessage = (e) => {
+    let frame: Frame;
+    try {
+      if (!(e.data instanceof ArrayBuffer))
+        throw Error("Expected binary frame");
+      frame = decode(e.data, state.ukf);
+    } catch (error) {
+      console.warn("Skipping invalid telemetry", error);
+      return;
+    }
+    state.connected = true;
+    if (!state.renderFailed) el("notice").hidden = true;
+    history.push(frame);
+    slider.max = String(history.frames.length - 1);
+  };
+  ws.onclose = () => {
+    state.connected = false;
+    if (!state.renderFailed && !state.recorded) {
+      el("notice").textContent = "No producer at " + new URL(ws.url).host +
+        " - retrying. Open a sample, drop an .ssr recording, or start a producer";
+      el("notice").hidden = false;
+    }
+    setTimeout(connect, 1500);
+  };
+}
