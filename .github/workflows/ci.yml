@@ -46,6 +46,8 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
+      - run: pip install markdown
+      - run: python scripts/pages.py
       - run: npm run budget
         working-directory: frontend
       - run: npm run test:coverage
@@ -160,6 +162,9 @@ jobs:
           "$RUNNER_TEMP/wheel/bin/pip" install "$whl"
           (cd "$RUNNER_TEMP" && "$RUNNER_TEMP/wheel/bin/python" -I -c "$check" "$expected")
 
+          mkdir "$RUNNER_TEMP/guides"
+          cp examples/{adsb_live,compare_trackers,stonesoup_tracker}.py "$RUNNER_TEMP/guides/"
+          (cd "$RUNNER_TEMP/guides" && ../wheel/bin/python -c 'from compare_trackers import comparison; from adsb_live import scans; a,t,b = comparison(); next(iter(a)); next(scans([dict(now=1000,ac=[])], (51,0))); print("guide imports and scans passed")')
           node frontend/wheel.mjs "$RUNNER_TEMP/wheel/bin"
           "$RUNNER_TEMP/wheel/bin/pip" install "$whl[notebook]"
           (cd "$RUNNER_TEMP" && wheel/bin/python -I -c 'from stonesoup_webgpu import show; from pathlib import Path; import sys; p = Path(sys.argv[1]); a, b = show(p), show(p); assert a.model_id != b.model_id and a.recording == p.read_bytes() and a.viewer != b.viewer' "$GITHUB_WORKSPACE/examples/compare.ssr")

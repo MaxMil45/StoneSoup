@@ -747,6 +747,7 @@ def monitor(
     By default this blocks. In Jupyter, pass block=False for a MonitorHandle
     with url, viewer_url, running, stop() and wait().
 
+    Measurement dimensions may vary by update and track.
     Supply datetime-stamped Gaussian or particle updates. Each frame's
     transmitted timestamp is the scan time (elapsed seconds from the first
     scan); scan timestamps must not move backwards. Updates after the previous
