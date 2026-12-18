@@ -38,6 +38,7 @@ def build_frontend(samples: str, install: bool) -> None:
         raise RuntimeError("npm was not found on PATH; Node 24+ is required to build the viewer.")
 
     env = os.environ.copy()
+    env["STONESOUP_PACKAGE"] = "1"
     env["STONESOUP_BUNDLE_SAMPLES"] = samples
 
     if install or not (FRONTEND_DIR / "node_modules").is_dir():
