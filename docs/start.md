@@ -23,3 +23,9 @@ Open the radar recording and scrub to 19.15 seconds. Select T-01. NIS measures t
 ## Troubleshooting
 
 Without WebGPU use the automatic top-down view or append `?renderer=2d`. For a busy port use `monitor(tracker, port=0)` and follow its printed URL. In Colab the browser cannot reach the kernel's loopback server. Download a recording and open it locally or try the optional notebook extra.
+
+## A seeded filter without a viewer dependency
+
+Download [seeded.py](seeded.py). With just Stone Soup and NumPy installed run `python seeded.py`. The filter predicts a 3D constant-velocity target at 20 Hz. Before each update it solves the innovation covariance system and scores the residual. For seed 42 the 100 updates give mean NIS 2.562613 on Stone Soup 1.9 and 1.9.1. Compare this with the three measured coordinates, allowing for sampling variation.
+
+Install the viewer wheel to run `python seeded.py --record session.ssr`. Open the resulting file from the viewer. Add `--live` to replay the same sequence over loopback and stop with Ctrl+C.
