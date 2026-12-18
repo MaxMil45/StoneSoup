@@ -120,40 +120,13 @@ Tracks enter at an edge of the 5 × 5 km square and head inward. Each has a 20% 
 
 On a Windows host, 100 ticks after 20 warm-up ticks with 25 tracks, seed 13 and both filters averaged 13.8 ms linear and 38.3 ms radar against a 50 ms budget. Live linear defaults to 25 tracks and allows up to 32. Live radar defaults to 20 and allows up to 25 with a warning; at 25 radar tracks a loaded test machine ran at 17.6 Hz and fell 6.3 s behind in 40 s. For slower machines reduce `--tracks` if `lag_ms` keeps growing. This measures how late the latest frame was against the shared schedule. The producer catches up without skipping simulation steps. Live `/metadata` replaces loop duration and tick count with `tick`, `active_tracks`, `total_tracks_created` and `lag_ms`, and reports `mode` and `seed`.
 
-## External producers
-
-With the demo stopped, run `backend/.venv/Scripts/python examples/producer.py` from the repository root (use `backend/.venv/bin/python` on Unix). In frontend run `npm run dev`. Open [the root feed](http://localhost:5173/?producer=ws://127.0.0.1:8765/) on the port Vite prints. The example tracks four orbiting targets indefinitely with its own EKF and serves single frames on both paths.
-
-Use `?producer=ws://host:port/path` or `wss://` to override the default `ws://127.0.0.1:8765/compare`. URL-encode the value if it contains query parameters. The viewer fetches `/metadata` at the same host and port over HTTP or HTTPS and retries dropped sockets.
-
-- Import `serve_frames` and `StoneSoupWebGPUStream` from backend/stream.py. Run `asyncio.run(serve_frames(factory, metadata=info))`. Each connection calls `factory(compare)` with True for /compare. Return a fresh iterable or async iterable of binary packets. Keep slow computation off the event loop.
-- Supply one packet every 50 ms (the helper paces sends at 20 Hz). Use the exact SS01 layout below, or concatenate matching EKF and UKF frames and truth as described under Comparison and recording formats. Match sequence, seconds, count and ID order across filters. Single frames can also carry the optional truth suffix described below.
-- Use 1 to 1,024 unique uint32 IDs per tick. Keep each ID stable for its target. Tracks can appear or disappear. Supply finite ENU states, positive definite covariance and a fresh three-DOF NIS per update.
-- Pass a JSON object or zero-argument callable as metadata. See Local access and metadata for the demo fields. For a live tracker, supply `format_version: 1`, a short `scenario` name, `rate_hz: 20`, `filters` and the nominal `track_count`. Omit inapplicable loop fields. The badge keeps up to 32 ASCII letters, digits, spaces, dots, underscores and hyphens, falling back to UNKNOWN SOURCE.
-- The helper binds 127.0.0.1:8765 by default. Both HTTP and WebSocket requests accept loopback browser origins, the hosted viewer at https://maxmil45.github.io and clients without Origin. Pass exact additional viewer origins in `allow_origins` or use the demo's repeatable `--allow-origin`.
-
-## Scaling
-
-Run `python backend/stream.py --tracks 400` with the backend environment active, `.\start.ps1 -Tracks 400` or `./start.sh linear 400`. Both scenarios support 1 through 1,024 tracks. The default 25 retains its original random sequence and in-memory warm-up. Other counts use independent seeded streams per ID and up to 12 worker processes. T-01 still turns at 15 s.
-
-Playback waits for all 800 ticks. Check the console or GET /metadata for `status` (computing or ready), `completed_tracks` and `track_count`. The producer verifies the size and SHA-256 digest of `backend/.cache/<scenario>-<tracks>-42-<source>.bin` before reuse, where `<source>` hashes stream.py so editing the simulation recomputes. Delete the cache folder to recompute after upgrading Stone Soup or numpy. A 1,024-track loop uses about 219 MiB on disk and in memory. On a Windows machine with 20 logical CPUs the first linear run took 71.4 s for 400 tracks and 175.6 s for 1,024.
-
-The viewer draws every track and labels the selection. Each live or detached review window holds up to 1,600 frames or an estimated 128 MiB including decoded objects (about 56 paired frames at 1,024 tracks). Two windows can coexist. Actual browser heap usage varies. Recordings retain the 32 MiB limit. Save session reports an oversized capture before allocating the download.
-
 ## Radar comparison
 
 Run `.\start.ps1 -Scenario radar` (or `./start.sh radar`), or start the producer with `--scenario radar`. Omitting the flag selects the original linear demo. The scenario applies to both endpoints and the shared cache. Use **Save session** to replay a radar run.
 
 A fixed Stone Soup CartesianToElevationBearingRange sensor at ENU (2200, 400, 0) m lies east of the initial grid. Independent Gaussian noise has standard deviations of 0.10 rad in elevation, 0.15 rad in bearing and 8 m in range. Both filters receive the same detection generated from truth and share a cold-start prior: P0 has standard deviations of 400 m and 30 m/s horizontally and 150 m and 10 m/s vertically, and the initial mean is drawn from N(truth, P0). This spread is wide enough relative to the 0.8–4.5 km ranges that the measurement linearisation matters while the filters converge. The default linear demo keeps its original prior. Each 50 ms truth step uses the filters' constant-velocity transition and independent Gaussian process noise with the same covariance. T-01 still resets its horizontal velocity to (-50, 85) m/s at 15 s. Stone Soup angle subtraction wraps the bearing innovation across the +/- pi boundary. NIS uses each filter's predicted measurement covariance.
 
-Seed 42 produced these results for the 24 non-turning tracks from the transmitted float32 values over all 800 ticks. The ANEES columns give the fraction of ticks above the two-sided 95% upper limit for 24 tracks, 7.463. A consistent filter exceeds it about 2.5% of the time.
-
-| Filter | NEES, 0–5 s | NEES, 5–15 s | NEES, all | ANEES above limit, 0–5 s | ANEES above limit, all | NIS | Position error, 0–5 s |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| EKF | 24.05 | 8.32 | 8.83 | 100% | 25.8% | 3.043 | 86.9 m |
-| UKF | 6.80 | 5.63 | 5.93 | 27.0% | 3.4% | 3.008 | 75.1 m |
-
-The EKF linearises the range-bearing model at a prior that can be hundreds of metres wrong. It becomes overconfident during convergence and remains slightly overconfident afterwards. The UKF stays close to the 6-DOF expectation. NIS barely separates the two, which shows why state consistency needs truth. In the inspector, the all-track ANEES at 1 s is 55.1 for the EKF and 9.1 for the UKF against [4.72, 7.43]. After 15 s T-01's turn dominates both filters' all-track ANEES.
+Seed 42 results for both filters (NEES, ANEES, NIS and position error) are in [Radar comparison results](https://github.com/MaxMil45/StoneSoup/blob/main/docs/performance.md#radar-comparison-results).
 
 ## State consistency
 
@@ -176,59 +149,11 @@ For consistent Gaussian errors the two-sided 95% reference interval is [1.237, 1
 
 In the default linear demo and turn.ssr, select T-01. Its true velocity changes from (120, 0, 0) to (−50, 85, 0) m/s at 15 s. The EKF uses three independent constant-velocity models and receives only noisy position observations. Each NIS is the innovation quadratic form using the predicted measurement covariance before correction. At 19.15 s the seeded run shows a ten-sample average of 6.59 against 4.38. The warning uses a one-sided 95% reference bound χ²(3n, 0.95)/n with n up to 10. Noise can trigger other alerts. The instantaneous NIS display uses the 3-DOF bound 7.81.
 
-## Producer API
+## More documentation
 
-Create a StoneSoupWebGPUStream per independent sequence. Supply one fresh NIS per track per call. Keep IDs stable and use positive definite covariances. For a custom websockets handler with an iterable of observations, use
-
-```python
-from stream import StoneSoupWebGPUStream
-
-async def publish(socket, observations):
-    stream = StoneSoupWebGPUStream(window=10, dof=3)
-    frames = (stream.plot_tracks(states, scores, seconds)
-              for seconds, states, scores in observations)
-    await stream.run(socket, frames, hz=20)
-```
-
-Both mappings use integer track IDs. States are Stone Soup Gaussian states or tracks exposing state_vector and covar. Omitting an ID from the state mapping clears its scoring history. A missing score for a present track raises ValueError unless its ID is in `coasting` and has a previous score. The demo viewer assumes 20 Hz, 3 measurement DOF and at most 1,024 tracks.
-
-## SS01 binary format
-
-One little-endian message per tick at ws://127.0.0.1:8765. Header fields are ASCII SS01, uint32 sequence, uint32 count, float32 simulation seconds. Each record occupies 128 bytes, yielding 3,216 bytes for 25 tracks.
-
-| Byte offset | Type | Meaning |
-|---|---|---|
-| 0 | u32 | Track ID |
-| 4 | u8 | Filter type (1 = EKF) |
-| 5 | u8 | Flags (bit 0 = high ANIS, bit 1 = coasting with repeated scores and bit 0 clear) |
-| 6 | u16 | Measurement DOF |
-| 8 | 6 f32 | East, east velocity, north, north velocity, up, up velocity in m and m/s |
-| 32 | 21 f32 | Upper triangle including diagonal in row order |
-| 116 | f32 | Current NIS |
-| 120 | f32 | Average NIS in window |
-| 124 | f32 | Upper bound for that average |
-
-The renderer takes rows and columns 0, 2 and 4 of the covariance. Each cube spans ±3 in Cholesky coordinates. Forward substitution whitens the ray. The shader integrates a unit-peak Gaussian between the clipped sphere intersections using the error function and converts the integral to opacity. Derivative-based contours mark projected Mahalanobis radii 1 and 2. Translucent instances are sorted by center depth, so intersecting volumes can show blending artifacts.
-
-### Local access and metadata
-
-The producer binds to 127.0.0.1. WebSocket handshakes and HTTP requests accept HTTP or HTTPS origins on localhost, 127.0.0.1 or [::1] at any port, the hosted viewer origin https://maxmil45.github.io, plus clients without an Origin header. Other origins receive HTTP 403. Repeat `--allow-origin https://viewer.example` for additional exact origins. This browser restriction does not authenticate clients.
-
-`GET http://127.0.0.1:8765/metadata` returns JSON and echoes an allowed Origin for CORS. Fields include `format_version`, `scenario`, `seed`, `rate_hz`, `tick_count`, `loop_seconds`, `track_count`, `initial_std` (prior standard deviations in state order), `filters` and `producer` (name and version). The `measurement_model` describes linear ENU noise (`noise_std_m`) or radar position (`sensor_enu_m`) and noise (`noise_std`, angles in radians and range in metres). The header shows UNKNOWN SOURCE when scenario metadata is unavailable.
-
-### Comparison and recording formats
-
-The original root endpoint remains unchanged. The viewer connects to `ws://127.0.0.1:8765/compare`. One binary message contains an EKF SS01 frame, a matching UKF SS01 frame (filter type 2), then six little-endian float32 truth values per track in the same ID and state order. The total is 7,032 bytes for 25 tracks. The viewer also accepts a single SS01 frame, optionally followed by six little-endian float32 truth values per track in SS01 row and state order (`16 + 128n + 24n` bytes total with truth). Each truth row must be entirely finite or, for unmatched tracks in this single-filter variant only, six NaNs. Both SSR1 and SSR2 store these messages unchanged.
-
-For independent trackers the message starts with ASCII SSP1 followed by a little-endian uint32 byte length and the complete single SS01 message for A, then another little-endian uint32 byte length and the complete single SS01 message for B. Each length includes that tracker's optional truth suffix. Sequence and simulation seconds must agree. Counts (0 to 1,024 each), IDs and row order are independent. Both recording versions preserve SSP1 unchanged.
-
-An SSR1 recording starts with the four ASCII bytes SSR1, followed by repeated little-endian uint32 payload lengths and their corresponding binary messages. The viewer still reads SSR1, including turn.ssr.
-
-**Save session** writes ASCII SSR2, a little-endian uint32 metadata byte length, a UTF-8 JSON object (up to 64 KiB), then the same length-prefixed messages as SSR1. Metadata includes available producer fields plus `saved_at` (ISO UTC), `frame_count` and `source` (live or file).
-
-## Benchmark
-
-From frontend run `npm run benchmark` with Chrome installed. The script requests a high-performance adapter, reports the actual adapter, and writes [benchmark-results.json](https://github.com/MaxMil45/StoneSoup/blob/main/frontend/benchmark-results.json). It renders 25, 100, 400 and 1,024 synthetic instances at 1280 × 720 using the production Gaussian shader. The CPU computes the Cholesky factor before timing, as the viewer does when decoding a frame. Each case uses ten warmups and 100 timed submissions. Wall time covers state upload, encoding, offscreen draw and queue completion. It excludes the grid, browser presentation, HUD, simulation and socket. These timings measure neither isolated GPU execution nor end-to-end FPS.
+- [Wire and recording formats](https://github.com/MaxMil45/StoneSoup/blob/main/docs/formats.md): SS01, SSP1, SSR1 and SSR2 layouts, local access and metadata.
+- [Writing a producer](https://github.com/MaxMil45/StoneSoup/blob/main/docs/producers.md): external producers and the Python producer API.
+- [Performance and results](https://github.com/MaxMil45/StoneSoup/blob/main/docs/performance.md): scaling to 1,024 tracks, the benchmark and the radar results table.
 
 ## CI
 

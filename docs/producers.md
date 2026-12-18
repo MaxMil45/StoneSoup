@@ -1,0 +1,31 @@
+# Writing a producer
+
+How to feed the viewer from your own code. For Stone Soup trackers, `monitor()` in the [README](https://github.com/MaxMil45/StoneSoup/blob/main/README.md#monitor-your-own-stone-soup-tracker) does this for you. Byte layouts are in [formats.md](formats.md).
+
+## External producers
+
+With the demo stopped, run `backend/.venv/Scripts/python examples/producer.py` from the repository root (use `backend/.venv/bin/python` on Unix). In frontend run `npm run dev`. Open [the root feed](http://localhost:5173/?producer=ws://127.0.0.1:8765/) on the port Vite prints. The example tracks four orbiting targets indefinitely with its own EKF and serves single frames on both paths.
+
+Use `?producer=ws://host:port/path` or `wss://` to override the default `ws://127.0.0.1:8765/compare`. URL-encode the value if it contains query parameters. The viewer fetches `/metadata` at the same host and port over HTTP or HTTPS and retries dropped sockets.
+
+- Import `serve_frames` and `StoneSoupWebGPUStream` from backend/stream.py. Run `asyncio.run(serve_frames(factory, metadata=info))`. Each connection calls `factory(compare)` with True for /compare. Return a fresh iterable or async iterable of binary packets. Keep slow computation off the event loop.
+- Supply one packet every 50 ms (the helper paces sends at 20 Hz). Use the exact [SS01 layout](formats.md#ss01-binary-format), or concatenate matching EKF and UKF frames and truth as described under [Comparison and recording formats](formats.md#comparison-and-recording-formats). Match sequence, seconds, count and ID order across filters. Single frames can also carry the optional truth suffix described below.
+- Use 1 to 1,024 unique uint32 IDs per tick. Keep each ID stable for its target. Tracks can appear or disappear. Supply finite ENU states, positive definite covariance and a fresh three-DOF NIS per update.
+- Pass a JSON object or zero-argument callable as metadata. See [Local access and metadata](formats.md#local-access-and-metadata) for the demo fields. For a live tracker, supply `format_version: 1`, a short `scenario` name, `rate_hz: 20`, `filters` and the nominal `track_count`. Omit inapplicable loop fields. The badge keeps up to 32 ASCII letters, digits, spaces, dots, underscores and hyphens, falling back to UNKNOWN SOURCE.
+- The helper binds 127.0.0.1:8765 by default. Both HTTP and WebSocket requests accept loopback browser origins, the hosted viewer at https://maxmil45.github.io and clients without Origin. Pass exact additional viewer origins in `allow_origins` or use the demo's repeatable `--allow-origin`.
+
+## Producer API
+
+Create a StoneSoupWebGPUStream per independent sequence. Supply one fresh NIS per track per call. Keep IDs stable and use positive definite covariances. For a custom websockets handler with an iterable of observations, use
+
+```python
+from stream import StoneSoupWebGPUStream
+
+async def publish(socket, observations):
+    stream = StoneSoupWebGPUStream(window=10, dof=3)
+    frames = (stream.plot_tracks(states, scores, seconds)
+              for seconds, states, scores in observations)
+    await stream.run(socket, frames, hz=20)
+```
+
+Both mappings use integer track IDs. States are Stone Soup Gaussian states or tracks exposing state_vector and covar. Omitting an ID from the state mapping clears its scoring history. A missing score for a present track raises ValueError unless its ID is in `coasting` and has a previous score. The demo viewer assumes 20 Hz, 3 measurement DOF and at most 1,024 tracks.
