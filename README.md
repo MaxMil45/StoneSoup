@@ -6,6 +6,8 @@ A live, GPU-rendered consistency monitor for [Stone Soup](https://github.com/dst
 
 ![Radar sample at 19.15 s: 25 tracks drawn as covariance volumes over the 5 km grid, with T-01 selected after its unmodelled turn, its truth trail, and EKF versus UKF NEES in the inspector](https://raw.githubusercontent.com/MaxMil45/StoneSoup/main/docs/hero.png)
 
+[Citation](CITATION.cff) and [archival checklist](docs/archival.md)
+
 [Viewer guides](https://maxmil45.github.io/StoneSoup/docs/)
 
 **Open the viewer:** https://maxmil45.github.io/StoneSoup/ (3D WebGPU in Chrome or Edge; automatic top-down Canvas 2D fallback elsewhere, or force 2D with `?renderer=2d`). Pick a recording from **Samples** or drop an `.ssr` file onto the page. Nothing is uploaded.

@@ -11,7 +11,7 @@ root = Path("frontend/dist")
 out = root / "docs"
 out.mkdir(exist_ok=True)
 pages = {"index": Path("docs/start.md").read_text(encoding="utf8")}
-for script in ("stonesoup_tracker.py", "compare_trackers.py", "adsb_live.py"):
+for script in ("seeded.py", "stonesoup_tracker.py", "compare_trackers.py", "adsb_live.py"):
     (out / script).write_bytes((Path("examples") / script).read_bytes())
 nav = '<a href="../">Viewer</a> | <a href="./">Guides</a>'
 nav += ' | <a href="api.html">Python API</a>'

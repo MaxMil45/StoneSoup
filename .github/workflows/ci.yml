@@ -11,6 +11,11 @@ jobs:
           python-version: '3.11'
           cache: pip
           cache-dependency-path: pyproject.toml
+      - name: Validate release citation
+        run: |
+          pipx run --python python --spec cffconvert cffconvert --validate
+          git fetch --tags origin
+          python -c "import tomllib,sys; assert 'version: \"'+sys.argv[1][1:]+'\"' in open('CITATION.cff').read().splitlines()" "$(git tag --sort=-version:refname -l 'v*' | head -1)"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -88,6 +93,7 @@ jobs:
       - run: python -m pip install -e ".[test]" "${{ matrix.stonesoup }}"
       - name: Print tested versions
         run: python -c "import sys, importlib.metadata as m; print('Python', sys.version.split()[0], 'stonesoup', m.version('stonesoup'))"
+      - run: python examples/seeded.py --record demo.ssr
       - run: pytest
 
   smoke:
