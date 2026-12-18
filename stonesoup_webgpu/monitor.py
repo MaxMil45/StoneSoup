@@ -7,7 +7,7 @@ import struct
 from html import escape
 from threading import Event, Thread
 from urllib.parse import quote
-from math import isfinite, sqrt
+from math import exp, isfinite, log, sqrt
 
 import numpy as np
 from scipy.linalg import solve_triangular
@@ -85,25 +85,69 @@ def _truth_rows(vectors, states, links, gate):
 def _assign(distances, cutoff, order):
     """Row and column indices minimising the sum of min(d, cutoff) ** order.
 
-    Costs are formed from ratios to a scale, so they cannot overflow. When every term of the
-    optimum is far below the scale, so that its costs underflow to zero and the pairing is a tie,
-    the scale drops to the optimum's largest term and the problem is solved again. Pairs more than
-    twice that term (the clip) cost more than the whole optimum for any order of 16 or more, so
-    clipping them changes no choice. What remains inexact is a tie between terms smaller than
-    1e-300 of the largest one.
+    When every positive distance stays well resolved after scaling by the maximum, one
+    linear_sum_assignment call is exact. Otherwise the assignment is refined tier by tier from the
+    largest remaining distance downward: each tier solves on edges within 1e-10 of its scale and
+    uses dual potentials on a zero-padded square problem to keep only zero-reduced-cost edges for
+    the smaller tiers.
     """
-    clipped = np.minimum(distances, cutoff)
-    scale = float(clipped.max())
-    growth = 2.0 ** min(1.0, 500.0 / order)  # growth ** order stays below 2**500
-    for _ in range(16):
-        if scale <= 0:
+    clipped = np.minimum(np.asarray(distances, dtype=float), cutoff)
+    m, n = clipped.shape
+    transposed = m > n
+    if transposed:
+        clipped = clipped.T
+        m, n = n, m
+    d_max = float(clipped.max())
+    if d_max <= 0:
+        rows, cols = np.arange(m), np.arange(m)
+        return (cols, rows) if transposed else (rows, cols)
+    d_min = float(clipped[clipped > 0].min())
+    if order * log(d_min / d_max) > -20.0:
+        rows, cols = linear_sum_assignment((clipped / d_max) ** order)
+        return (cols, rows) if transposed else (rows, cols)
+
+    # Pad with zero-cost dummy rows so every column is matched and complementary slackness holds.
+    matrix = np.zeros((n, n), dtype=float)
+    matrix[:m, :] = clipped
+    allowed = np.ones((n, n), dtype=bool)
+    settled = np.zeros((n, n), dtype=bool)
+    rows, cols = np.arange(n), np.arange(n)
+    tol = max(1e-13, 1e-14 * n)
+    tier_log = log(1e-10)
+
+    for _ in range(n * n + 1):
+        remaining = allowed & ~settled & (matrix > 0)
+        if not remaining.any():
             break
-        rows, cols = linear_sum_assignment((np.minimum(clipped, scale * growth) / scale) ** order)
-        largest = float(clipped[rows, cols].max())
-        if order < 16 or largest * growth > scale or largest == 0:
+        scale = float(matrix[remaining].max())
+        in_tier = remaining & (matrix >= scale * exp(tier_log / order))
+        if not in_tier.any():
+            in_tier = remaining & (matrix >= scale)
+        weights = np.where(allowed, 0.0, np.inf)
+        weights[in_tier] = (matrix[in_tier] / scale) ** order
+        rows, cols = linear_sum_assignment(weights)
+        if not (remaining & ~in_tier).any():
             break
-        scale = largest
-    return rows, cols
+        inv = np.empty(n, dtype=int)
+        inv[cols] = rows
+        delta = weights[inv] - weights[inv, np.arange(n)][:, None]
+        v = np.zeros(n, dtype=float)
+        for _ in range(n):
+            v_next = np.minimum(v, (v[:, None] + delta).min(axis=0))
+            if np.all(v_next >= v - 1e-15):
+                v = v_next
+                break
+            v = v_next
+        u = np.empty(n, dtype=float)
+        u[rows] = weights[rows, cols] - v[cols]
+        reduced = weights - u[:, None] - v[None, :]
+        allowed = allowed & (reduced <= tol)
+        allowed[rows, cols] = True
+        settled |= in_tier
+
+    keep = rows < m
+    r, c = rows[keep], cols[keep]
+    return (c, r) if transposed else (r, c)
 
 
 def _gospa(estimates, truths, cutoff, order):
@@ -112,8 +156,10 @@ def _gospa(estimates, truths, cutoff, order):
     Returns (distance, localisation, missed, false). distance**order equals
     localisation**order + cutoff**order / 2 * (missed + false). Everything is computed
     from distances divided by a scale, so a large order cannot overflow. Among assignments
-    with the same total, which one is chosen is arbitrary, and that can change the missed and
-    false counts (not the distance) when a pair lies exactly at the cut-off.
+    with the same total distance, which one is chosen is arbitrary; for ordinary orders that
+    can change the localisation and the missed and false counts (for example matching two
+    pairs at 5 and 5.5 m ties matching one at 0.5 m and leaving the other unmatched at a
+    10 m cut-off).
     """
     m, n = len(estimates), len(truths)
     pairs = np.zeros(0)
@@ -232,7 +278,7 @@ def _innovation_score(delta, covar):
     if (covar.shape != (delta.size, delta.size) or not np.isfinite(delta).all() or not np.isfinite(covar).all()
             or np.abs(covar - covar.T).max(initial=0) > 1e-6 * np.abs(covar).max(initial=0)):
         return None
-    factor = _cholesky((covar + covar.T) / 2)
+    factor = _cholesky(0.5 * covar + 0.5 * covar.T)
     if factor is None:
         return None
     solved = solve_triangular(factor, delta, lower=True)

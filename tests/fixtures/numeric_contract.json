@@ -133,6 +133,32 @@
    "factor": null
   },
   {
+   "name": "rank one with spurious positive second pivot",
+   "upper": [
+    2,
+    2,
+    0,
+    2,
+    0,
+    1
+   ],
+   "valid": false,
+   "factor": null
+  },
+  {
+   "name": "rank one with spurious positive third pivot",
+   "upper": [
+    1,
+    0,
+    0,
+    2,
+    2,
+    2
+   ],
+   "valid": false,
+   "factor": null
+  },
+  {
    "name": "near singular but valid",
    "upper": [
     1,

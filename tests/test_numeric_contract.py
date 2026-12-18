@@ -1,5 +1,8 @@
 """Covariance and innovation maths held to the fixtures that frontend/numeric.test.ts also reads."""
+from decimal import Decimal, localcontext
+import itertools
 import json
+from math import sqrt
 from pathlib import Path
 
 import numpy as np
@@ -212,3 +215,82 @@ def test_gospa_that_does_not_fit_float32_is_refused_before_packing():
         list(_frames(scans, truths=truths, gospa=(3e38, 1.)))
     with pytest.raises(ValueError, match="gospa_cutoff"):
         monitor(endless(), gospa_cutoff=3e38, block=False)
+
+
+@pytest.mark.parametrize("cov", [[[2., 2.], [2., 2.]], [[2., 2.], [2., 1.9999999999999998]]],
+                         ids=["rank-one", "spurious-positive-pivot"])
+def test_spurious_pivot_innovation_fails_gaussian_and_unscores_particle(cov):
+    residual = (sqrt(2.), sqrt(2.))
+    state = gaussian_with_innovation(np.array(cov), residual=residual)
+    with pytest.raises(np.linalg.LinAlgError, match="positive definite"):
+        one([(at(0), [track("g", state)])])
+    particle = cloud(0)
+    particle.hypothesis.measurement_prediction.covar[:] = np.array(cov)
+    particle.hypothesis.measurement_prediction.state_vector[:] = 0
+    particle.hypothesis.measurement.state_vector[:] = np.array(residual).reshape(-1, 1)
+    (rows, n), = one([(at(0), [track("p", particle)])])
+    assert n == 1 and rows[0][2] == NO_SCORE and np.isnan(rows[0][NIS])
+
+
+def test_gospa_with_all_zero_distances_does_not_fail():
+    for order in (1., 2., 100.):
+        assert _gospa([(0., 0., 0.)], [(0., 0., 0.)], 1000., order) == (0., 0., 0, 0)
+        assert _gospa([(0., 0., 0.), (0., 0., 0.)], [(0., 0., 0.), (0., 0., 0.)], 1000., order) == (0., 0., 0, 0)
+
+
+def test_gospa_keeps_exact_assignment_when_unmatched_and_small_pairs_coexist():
+    # An unmatched pair pins the top scale to cutoff, so small pairs underflow to 0 in a single solve.
+    est2 = [(0., 0., 0.), (10000., 0., 0.)]
+    assert _gospa(est2, [(0.1, 0., 0.), (0., 0., 0.)], 1000., 100.) == (1000., 0., 1, 1)
+    assert _gospa(est2, [(0., 0., 0.), (0.1, 0., 0.)], 1000., 100.) == (1000., 0., 1, 1)
+    est3 = [(0., 0., 0.), (0.1, 0., 0.), (10000., 0., 0.)]
+    truth3 = [(0.1, 0., 0.), (0., 0., 0.), (20000., 0., 0.)]
+    assert _gospa(est3, truth3, 1000., 100.) == (1000., 0., 1, 1)
+
+
+def test_gospa_multi_scale_rectangular_permutation_invariance_and_exactness():
+    rng = np.random.default_rng(7)
+    for order in (1., 2., 20., 100., 1000., 1e5):
+        for m, n in ((2, 4), (4, 2), (5, 5)):
+            a, b = np.zeros((m, 3)), np.zeros((n, 3))
+            k = min(m, n)
+            for i in range(k):
+                a[i, 0] = i * 5000.
+                b[i, 0] = i * 5000. + (0. if i == 0 else 10. ** (i - 3))
+            for i in range(k, m):
+                a[i, 0] = 1e6 + i * 5000.
+            for j in range(k, n):
+                b[j, 0] = 2e6 + j * 5000.
+            ref = _gospa(a, b, 1000., order)
+            for _ in range(4):
+                got = _gospa(a[rng.permutation(m)], b[rng.permutation(n)], 1000., order)
+                assert got[2:] == ref[2:]
+                assert got[0] == pytest.approx(ref[0], rel=1e-12)
+                assert got[1] == pytest.approx(ref[1], rel=1e-12)
+
+    # Check small multi-scale matrices directly against exact high-precision brute force.
+    from scipy.spatial.distance import cdist
+    from stonesoup_webgpu.monitor import _assign
+
+    def exact_cost(clipped, cols, p):
+        with localcontext() as ctx:
+            ctx.prec = 2000
+            ctx.Emax = 999999999
+            ctx.Emin = -999999999
+            dp = Decimal(str(p))
+            return sum((Decimal(str(float(clipped[i, cols[i]]))) ** dp for i in range(len(cols))), Decimal(0))
+
+    for order in (1., 10., 100., 1000.):
+        for _ in range(10):
+            m, n = int(rng.integers(1, 5)), int(rng.integers(1, 5))
+            a, b = rng.uniform(0, 1, (m, 3)) * 10. ** rng.uniform(-3, 3.5, (m, 1)), rng.uniform(0, 1, (n, 3)) * 10. ** rng.uniform(-3, 3.5, (n, 1))
+            d = cdist(a, b)
+            clipped = np.minimum(d, 1000.)
+            rows, cols = _assign(d, 1000., order)
+            if m <= n:
+                got = exact_cost(clipped, cols[np.argsort(rows)], order)
+                best = min(exact_cost(clipped, perm, order) for perm in itertools.permutations(range(n), m))
+            else:
+                got = exact_cost(clipped.T, rows[np.argsort(cols)], order)
+                best = min(exact_cost(clipped.T, perm, order) for perm in itertools.permutations(range(m), n))
+            assert got <= best * Decimal("1.000000001")
