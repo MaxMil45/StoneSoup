@@ -21,4 +21,6 @@ export const state = {
   autoFit: true,
   metadataPending: true,
   labelChoice: undefined as boolean | undefined,
+  speed: 1,
+  cvdPalette: false,
 };

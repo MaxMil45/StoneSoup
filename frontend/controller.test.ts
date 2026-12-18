@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { type ControllerHooks, ViewerController, type ViewerRenderer } from "./controller.ts";
+import {
+  type ControllerHooks,
+  lostFramesBefore,
+  MAX_GAP_STEP_MS,
+  stepIntervalMs,
+  ViewerController,
+  type ViewerRenderer,
+} from "./controller.ts";
 import { decode } from "./frame.ts";
 import { type Frame, HistoryBuffer } from "./history.ts";
 import { state as templateState } from "./state.ts";
 import { buffer, ss01, type Row } from "./testing.ts";
 
-const makeFrame = (seq: number, rows: Row[]) => decode(buffer(ss01(seq, seq * 0.05, rows)));
+const makeFrame = (seq: number, rows: Row[], time = seq * 0.05) =>
+  decode(buffer(ss01(seq, time, rows)));
 
 function makeHarness(overrides: Partial<ViewerRenderer> = {}) {
   const history = new HistoryBuffer();
@@ -196,5 +204,128 @@ describe("ViewerController with a stub renderer", () => {
     isLost = true;
     h.step(16);
     expect(h.failures).toHaveLength(1);
+  });
+});
+
+describe("recording clock playback", () => {
+  it("advances 20 Hz fixtures at 1x and 10x", () => {
+    const frames = Array.from({ length: 21 }, (_, i) => makeFrame(i, [{ id: 1 }], i * 0.05));
+
+    const h1 = makeHarness();
+    h1.state.recorded = true;
+    h1.state.speed = 1;
+    h1.history.frames = frames;
+    h1.history.cursor = 0;
+    h1.history.playing = true;
+    h1.controller.start();
+    h1.step(49);
+    expect(h1.history.cursor).toBe(0);
+    h1.step(1);
+    expect(h1.history.cursor).toBe(1);
+    h1.step(200);
+    expect(h1.history.cursor).toBe(5);
+
+    const h10 = makeHarness();
+    h10.state.recorded = true;
+    h10.state.speed = 10;
+    h10.history.frames = frames;
+    h10.history.cursor = 0;
+    h10.history.playing = true;
+    h10.controller.start();
+    h10.step(50);
+    expect(h10.history.cursor).toBe(10);
+    h10.step(50);
+    expect(h10.history.cursor).toBe(20);
+  });
+
+  it("advances 5 s ADS-B fixtures at 1x (5 s per step) and 10x (0.5 s per step) with zero drift across pause/resume", () => {
+    const frames = [0, 5, 10, 15].map((t, i) => makeFrame(i, [{ id: 1 }], t));
+
+    const h1 = makeHarness();
+    h1.state.recorded = true;
+    h1.state.speed = 1;
+    h1.history.frames = frames;
+    h1.history.cursor = 0;
+    h1.history.playing = true;
+    h1.controller.start();
+
+    // Play for 2,000 ms (not enough for 5,000 ms step).
+    h1.step(2000);
+    expect(h1.history.cursor).toBe(0);
+
+    // Pause for 12,000 ms: cursor must not advance and accumulator must not drift.
+    h1.history.playing = false;
+    h1.step(12000);
+    expect(h1.history.cursor).toBe(0);
+
+    // Resume for 2,999 ms (total playing time 4,999 ms): still frame 0.
+    h1.history.playing = true;
+    h1.step(2999);
+    expect(h1.history.cursor).toBe(0);
+
+    // 1 more ms (exact 5,000 ms playing time): advances to frame 1.
+    h1.step(1);
+    expect(h1.history.cursor).toBe(1);
+
+    // At 10x, two 5 s frames take 500 ms each.
+    h1.state.speed = 10;
+    h1.step(500);
+    expect(h1.history.cursor).toBe(2);
+    h1.step(500);
+    expect(h1.history.cursor).toBe(3);
+    expect(h1.history.playing).toBe(false);
+  });
+
+  it("advances irregular timestamps at 1x and 10x", () => {
+    const frames = [0, 0.2, 1.7, 2.0].map((t, i) => makeFrame(i, [{ id: 1 }], t));
+
+    const h1 = makeHarness();
+    h1.state.recorded = true;
+    h1.state.speed = 1;
+    h1.history.frames = frames;
+    h1.history.cursor = 0;
+    h1.history.playing = true;
+    h1.controller.start();
+    h1.step(200);
+    expect(h1.history.cursor).toBe(1);
+    h1.step(1400);
+    expect(h1.history.cursor).toBe(1);
+    h1.step(100);
+    expect(h1.history.cursor).toBe(2);
+    h1.step(300);
+    expect(h1.history.cursor).toBe(3);
+
+    const h10 = makeHarness();
+    h10.state.recorded = true;
+    h10.state.speed = 10;
+    h10.history.frames = frames;
+    h10.history.cursor = 0;
+    h10.history.playing = true;
+    h10.controller.start();
+    h10.step(20);
+    expect(h10.history.cursor).toBe(1);
+    h10.step(150);
+    expect(h10.history.cursor).toBe(2);
+    h10.step(30);
+    expect(h10.history.cursor).toBe(3);
+  });
+
+  it("falls back cleanly on repeated times, loop resets, and large gaps, and distinguishes lost frames from coasting", () => {
+    const f0 = makeFrame(10, [{ id: 1 }], 5.0);
+    const repeated = makeFrame(11, [{ id: 1 }], 5.0);
+    const loopReset = makeFrame(0, [{ id: 1 }], 0.0);
+    const hugeGap = makeFrame(12, [{ id: 1 }], 305.0);
+    expect(stepIntervalMs(f0, repeated, 50)).toBe(50);
+    expect(stepIntervalMs(f0, loopReset, 50)).toBe(50);
+    expect(stepIntervalMs(f0, hugeGap, 50)).toBe(MAX_GAP_STEP_MS);
+
+    // Contiguous sequence with coasting bit 1 = missed detection, 0 lost frames.
+    const coasting = makeFrame(11, [{ id: 1, flags: 2 }], 5.05);
+    expect(lostFramesBefore([f0, coasting], 1)).toBe(0);
+    // Sequence jump 10 -> 13 = 2 lost frames.
+    const jumped = makeFrame(13, [{ id: 1 }], 5.15);
+    expect(lostFramesBefore([f0, jumped], 1)).toBe(2);
+    // Loop reset 10 -> 0 = 0 lost frames.
+    expect(lostFramesBefore([f0, loopReset], 1)).toBe(0);
   });
 });
