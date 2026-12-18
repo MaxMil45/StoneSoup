@@ -1,5 +1,5 @@
 {
- "about": "Shared by tests/test_numeric_contract.py and frontend/numeric.test.ts. A covariance is valid when its float32 values are finite and a float64 Cholesky factorisation has every pivot squared above pivotRatio times its own variance. The viewer draws a state when its values are finite float32 and its position block is valid. NEES also needs the whole 6x6 matrix valid. Reference values come from numpy and scipy in float64.",
+ "about": "Shared by tests/test_numeric_contract.py and frontend/numeric.test.ts. A covariance is valid when its float32 values are finite and an unpivoted float64 Cholesky factorisation has every pre-sqrt pivot d_k > pivotRatio * max_i A_ii (the largest diagonal entry of the whole matrix). The viewer draws a state when its values are finite float32 and its position block is valid. NEES also needs the whole 6x6 matrix valid. Reference values come from numpy and scipy in float64.",
  "pivotRatio": 1e-12,
  "tolerance": {
   "factor": 1e-09,
@@ -197,19 +197,32 @@
     3e+38,
     0,
     0,
-    1,
+    3e+38,
     0,
-    1
+    3e+38
    ],
    "valid": true,
    "factor": [
     1.7320508091559426e+19,
     0.0,
     0.0,
-    1.0,
+    1.7320508091559426e+19,
     0.0,
-    1.0
+    1.7320508091559426e+19
    ]
+  },
+  {
+   "name": "disparate scales beyond pivot ratio",
+   "upper": [
+    3e+38,
+    0,
+    0,
+    1,
+    0,
+    1
+   ],
+   "valid": false,
+   "factor": null
   },
   {
    "name": "variance beyond float32",
@@ -432,11 +445,30 @@
     ],
     [
      0,
-     1
+     1e+19
     ]
    ],
    "valid": true,
    "nis": 0.8999999999999999
+  },
+  {
+   "name": "scale 1e30 (well-conditioned)",
+   "residual": [
+    1000000000000000.0,
+    1000000000000000.0
+   ],
+   "covariance": [
+    [
+     1e+30,
+     0
+    ],
+    [
+     0,
+     1e+30
+    ]
+   ],
+   "valid": true,
+   "nis": 2.0
   },
   {
    "name": "disparate scales, condition 1e30",
@@ -454,8 +486,8 @@
      1
     ]
    ],
-   "valid": true,
-   "nis": 2.0
+   "valid": false,
+   "nis": null
   },
   {
    "name": "rounding leaves a spurious positive pivot",
@@ -532,6 +564,60 @@
    ],
    "valid": true,
    "nis": 400000003.4309884
+  },
+  {
+   "name": "R1 indefinite 3x3 with large leading block",
+   "residual": [
+    1,
+    0,
+    1
+   ],
+   "covariance": [
+    [
+     1000001,
+     1000000,
+     1
+    ],
+    [
+     1000000,
+     1000000,
+     0
+    ],
+    [
+     1,
+     0,
+     0.9999999999
+    ]
+   ],
+   "valid": false,
+   "nis": null
+  },
+  {
+   "name": "R1 singular 3x3 with large leading block",
+   "residual": [
+    1,
+    0,
+    1
+   ],
+   "covariance": [
+    [
+     1000001,
+     1000000,
+     1
+    ],
+    [
+     1000000,
+     1000000,
+     0
+    ],
+    [
+     1,
+     0,
+     1
+    ]
+   ],
+   "valid": false,
+   "nis": null
   }
  ],
  "states": [
@@ -1101,6 +1187,132 @@
    ],
    "viewable": true,
    "nees": true
+  },
+  {
+   "name": "ENU mean at 1e6 m: drawn, NEES available",
+   "mean": [
+    1000000,
+    100,
+    -1000000,
+    -100,
+    10000,
+    0
+   ],
+   "covariance": [
+    [
+     100.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     4.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     100.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     4.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     25.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "viewable": true,
+   "nees": true
+  },
+  {
+   "name": "k=4013 singular full covariance: drawn, NEES unavailable",
+   "mean": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "covariance": [
+    [
+     4014.0,
+     4013.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     4013.0,
+     4013.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     1.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "viewable": true,
+   "nees": false
   }
  ],
  "chiSquare": [

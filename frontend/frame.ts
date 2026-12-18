@@ -1,19 +1,12 @@
-import { nees, pivotRatio } from "./consistency.ts";
+import { cholesky, nees } from "./consistency.ts";
 
-// Factor the transmitted float32 values in binary64 and keep L in column order for GPU upload.
-// The producer (`_factor_position` in monitor.py) does the same sums, so both sides accept the
-// same covariances. Only the upload to the GPU rounds to float32.
-export function factor([a, b, c, d, e, f]: number[]) {
-  const x = Math.sqrt(a);
-  const y = b / x,
-    z = c / x;
-  const second = d - y * y;
-  const u = Math.sqrt(second);
-  const v = (e - y * z) / u;
-  const w = f - z * z - v * v;
-  if (![x, y, z, u, v, w].every(Number.isFinite) || !(x > 0 && second > pivotRatio * d && w > pivotRatio * f))
-    throw Error("Invalid SS01 state");
-  return [x, y, z, u, v, Math.sqrt(w)];
+const L3 = new Float64Array(9);
+// Factor the transmitted float32 values in binary64 using the shared `cholesky` routine and keep
+// L in column order for GPU upload. The producer (`_factor_position` in monitor.py) runs the same
+// loop, so both sides accept the same covariances. Only the upload to the GPU rounds to float32.
+export function factor(cov: ArrayLike<number>) {
+  if (cov.length !== 6 || !cholesky(cov, 3, L3)) throw Error("Invalid SS01 state");
+  return [L3[0], L3[3], L3[6], L3[4], L3[7], L3[8]];
 }
 
 function unpack(buf: ArrayBuffer, offset: number, size: number) {

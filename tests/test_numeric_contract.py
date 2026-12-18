@@ -1,18 +1,19 @@
 """Covariance and innovation maths held to the fixtures that frontend/numeric.test.ts also reads."""
-from decimal import Decimal, localcontext
-import itertools
 import json
 from math import sqrt
 from pathlib import Path
+import time
 
 import numpy as np
 import pytest
-from stonesoup.types.hypothesis import SingleHypothesis
+from stonesoup.models.measurement.linear import LinearGaussian
+from stonesoup.types.array import StateVectors
+from stonesoup.types.prediction import ParticleMeasurementPrediction
 
 from stonesoup_webgpu.monitor import (
     PIVOT_RATIO, _drawable, _factor_position, _frames, _gospa, _innovation_score, _nees_available, _viewable, monitor)
 from stonesoup_webgpu.stream import _bound
-from test_monitor import COVAR, NIS, NO_SCORE, at, cloud, endless, one, path, track, update
+from test_monitor import COVAR, NIS, NO_SCORE, at, cloud, endless, one, path, track, update, update_dof
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "numeric_contract.json").read_text())
 TOLERANCE = FIXTURE["tolerance"]
@@ -52,9 +53,28 @@ def covariance_with(block):
 
 
 def gaussian_with_innovation(covariance, residual=(2., 0.)):
-    state = update(0, miss=residual[0])
-    state.hypothesis.measurement_prediction.covar[:] = covariance
-    state.hypothesis.measurement.state_vector[:] = np.array(residual).reshape(-1, 1)
+    cov = np.asarray(covariance, dtype=float)
+    res = np.asarray(residual, dtype=float)
+    state = update_dof(0, res.size, 1.)
+    state.hypothesis.measurement_prediction.covar[:] = cov
+    state.hypothesis.measurement_prediction.state_vector[:] = 0
+    state.hypothesis.measurement.state_vector[:] = res.reshape(-1, 1)
+    return state
+
+
+def particle_with_innovation(covariance, residual=(2., 0.)):
+    cov = np.asarray(covariance, dtype=float)
+    res = np.asarray(residual, dtype=float)
+    ndim_meas = res.size
+    state = cloud(0, ndim=6 if ndim_meas == 3 else 4)
+    state.hypothesis.measurement.measurement_model = LinearGaussian(
+        state.ndim, [0, 2, 4][:ndim_meas], np.eye(ndim_meas))
+    state.hypothesis.measurement.state_vector = res.reshape(-1, 1)
+    pred = ParticleMeasurementPrediction(
+        StateVectors(np.zeros((ndim_meas, state.state_vector.shape[1]))),
+        weight=state.weight, timestamp=at(0))
+    pred.covar[:] = cov
+    state.hypothesis.measurement_prediction = pred
     return state
 
 
@@ -122,19 +142,30 @@ def test_particle_covariance_beyond_float32_is_not_drawn():
     assert n == 0
 
 
-@pytest.mark.parametrize("order", [1., 2., 10., 200., 1e4])
-def test_gospa_stays_finite_for_large_orders(order):
+@pytest.mark.parametrize("order", [1., 2., 10.])
+def test_gospa_stays_finite_for_supported_orders(order):
     distance, local, missed, false = _gospa([(0., 0., 0.), (100., 0., 0.)], [(3., 4., 0.), (-3000., 0., 0.)], 50., order)
     assert (missed, false) == (1, 1)
-    # Local part tends to the largest match (5) and the whole to the cut-off as the order grows.
-    assert 5. <= local <= 5. * 1.0001 or order < 3
+    assert local == pytest.approx(5., rel=1e-9)
     assert np.isfinite(distance) and local <= distance <= 55.001
 
 
-def test_gospa_large_order_matches_the_closed_form():
-    # Two matches at 5 m and 7 m: (5^p + 7^p)^(1/p) with p = 1000 is 7 (1 + (5/7)^1000)^(1/p).
-    distance, local, *_ = _gospa([(0., 0., 0.), (100., 0., 0.)], [(3., 4., 0.), (107., 0., 0.)], 50., 1000.)
-    assert local == pytest.approx(7., rel=1e-9) and distance == pytest.approx(7., rel=1e-9)
+def test_gospa_order_10_matches_the_closed_form():
+    # Two matches at 5 m and 7 m: (5^10 + 7^10)^(1/10).
+    distance, local, missed, false = _gospa([(0., 0., 0.), (100., 0., 0.)], [(3., 4., 0.), (107., 0., 0.)], 50., 10.)
+    expected = (5. ** 10 + 7. ** 10) ** (1. / 10.)
+    assert (missed, false) == (0, 0)
+    assert local == pytest.approx(expected, rel=1e-12) and distance == pytest.approx(expected, rel=1e-12)
+
+
+@pytest.mark.parametrize("order", [0.5, 10.1, 82., float("inf"), float("nan")])
+def test_gospa_order_outside_1_to_10_is_refused(order):
+    with pytest.raises(ValueError, match="gospa_order"):
+        monitor(endless(), gospa_order=order, block=False)
+    # Includes Astra's R2 counterexample (order 82 > 10).
+    cutoff = (2. - 0.75 ** 82 / 2.) ** (1. / 82.) if order == 82. else 50.
+    with pytest.raises(ValueError, match="gospa_order"):
+        _gospa([(1.75, 0., 0.), (0., 0., 0.)], [(-1., 0., 0.), (0.75, 0., 0.)], cutoff, order)
 
 
 def test_gospa_cutoff_must_fit_float32():
@@ -185,27 +216,66 @@ def test_a_particle_mean_beyond_float32_is_not_drawn():
 
 
 def test_reversed_identical_sets_have_zero_gospa():
-    # Every cost used to underflow to 0 and the assignment picked the wrong pairing.
     a, b = [(0., 0., 0.), (0.1, 0., 0.)], [(0.1, 0., 0.), (0., 0., 0.)]
-    for order in (1., 2., 50., 100., 1000., 1e5):
+    for order in (1., 2., 10.):
         distance, local, missed, false = _gospa(a, b, 1000., order)
         assert (distance, local, missed, false) == (0., 0., 0, 0), order
 
 
 def test_gospa_is_invariant_under_permuting_either_set():
     rng = np.random.default_rng(3)
-    for order in (1., 2., 20., 100., 1000.):
+    for order in (1., 2., 10.):
         for scale in (1e-3, 1., 400.):
-            base = rng.uniform(0, scale, (6, 3))
-            other = np.vstack([base[:4] + rng.normal(0, scale * 1e-3, (4, 3)), rng.uniform(0, scale, (2, 3))])
-            reference = _gospa(base, other, 1000., order)
-            for _ in range(5):
-                got = _gospa(base[rng.permutation(6)], other[rng.permutation(6)], 1000., order)
-                assert got[2:] == reference[2:]
-                assert got[0] == pytest.approx(reference[0], rel=1e-9) and got[1] == pytest.approx(reference[1], rel=1e-9)
+            for m, n in ((6, 6), (4, 6), (6, 4)):
+                k = min(m, n) - 2
+                base = rng.uniform(0, scale, (m, 3))
+                other = np.vstack([
+                    base[:k] + rng.normal(0, scale * 1e-3, (k, 3)),
+                    rng.uniform(0, scale, (n - k, 3)),
+                ])
+                reference = _gospa(base, other, 1000., order)
+                for _ in range(5):
+                    got = _gospa(base[rng.permutation(m)], other[rng.permutation(n)], 1000., order)
+                    assert got[2:] == reference[2:]
+                    assert got[0] == pytest.approx(reference[0], rel=1e-9)
+                    assert got[1] == pytest.approx(reference[1], rel=1e-9)
     same = rng.uniform(0, 1, (5, 3))
-    for order in (1., 100., 1000.):
-        assert _gospa(same, same[::-1], 1000., order)[:2] == (0., 0.)
+    for order in (1., 2., 10.):
+        assert _gospa(same, same[::-1], 1000., order) == (0., 0., 0, 0)
+
+
+def test_gospa_matches_stone_soup_at_p_1_2_10():
+    from stonesoup.measures import Euclidean
+    from stonesoup.metricgenerator.ospametric import GOSPAMetric
+    from stonesoup.types.state import State
+
+    rng = np.random.default_rng(11)
+    cutoff = 120.
+    for order in (1., 2., 10.):
+        metric = GOSPAMetric(c=cutoff, p=order, measure=Euclidean())
+        for m, n in ((6, 4), (4, 6), (5, 5)):
+            estimates = rng.uniform(0, 300, (m, 3))
+            truths = rng.uniform(0, 300, (n, 3))
+            result = metric.compute_gospa_metric([State(e.reshape(-1, 1)) for e in estimates],
+                                                 [State(t.reshape(-1, 1)) for t in truths])
+            value = (result[0] if isinstance(result, tuple) else result).value
+            distance, local, missed, false = _gospa(estimates, truths, cutoff, order)
+            assert distance == pytest.approx(value["distance"], rel=1e-9)
+            assert local ** order == pytest.approx(value["localisation"], rel=1e-9, abs=1e-9)
+            half_cp = cutoff ** order / 2
+            assert missed == round(value["missed"] / half_cp)
+            assert false == round(value["false"] / half_cp)
+
+
+def test_gospa_1024_by_1024_at_p10_is_fast():
+    rng = np.random.default_rng(42)
+    estimates = rng.uniform(0, 5000, (1024, 3))
+    truths = estimates + rng.normal(0, 30, (1024, 3))
+    start = time.perf_counter()
+    distance, local, missed, false = _gospa(estimates, truths, 200., 10.)
+    elapsed = time.perf_counter() - start
+    assert elapsed < 1.0
+    assert np.isfinite(distance) and np.isfinite(local) and missed >= 0 and false >= 0
 
 
 def test_gospa_that_does_not_fit_float32_is_refused_before_packing():
@@ -224,73 +294,41 @@ def test_spurious_pivot_innovation_fails_gaussian_and_unscores_particle(cov):
     state = gaussian_with_innovation(np.array(cov), residual=residual)
     with pytest.raises(np.linalg.LinAlgError, match="positive definite"):
         one([(at(0), [track("g", state)])])
-    particle = cloud(0)
-    particle.hypothesis.measurement_prediction.covar[:] = np.array(cov)
-    particle.hypothesis.measurement_prediction.state_vector[:] = 0
-    particle.hypothesis.measurement.state_vector[:] = np.array(residual).reshape(-1, 1)
+    particle = particle_with_innovation(np.array(cov), residual=residual)
     (rows, n), = one([(at(0), [track("p", particle)])])
     assert n == 1 and rows[0][2] == NO_SCORE and np.isnan(rows[0][NIS])
 
 
+@pytest.mark.parametrize("case", [c for c in FIXTURE["innovations"] if c["name"].startswith("R1 ")],
+                         ids=lambda c: c["name"])
+def test_r1_innovations_fail_gaussian_and_unscore_particle(case):
+    state = gaussian_with_innovation(case["covariance"], residual=case["residual"])
+    with pytest.raises(np.linalg.LinAlgError, match="positive definite"):
+        one([(at(0), [track("g", state)])])
+    particle = particle_with_innovation(case["covariance"], residual=case["residual"])
+    (rows, n), = one([(at(0), [track("p", particle)])])
+    assert n == 1 and rows[0][2] == NO_SCORE and np.isnan(rows[0][NIS])
+
+
+def test_k4013_state_and_innovation_through_encoders():
+    case = next(c for c in FIXTURE["states"] if c["name"].startswith("k=4013"))
+    cov6 = np.array(case["covariance"], dtype=float)
+    # Position block is valid so a Gaussian track is drawn, while NEES is unavailable in both Python and TS.
+    g_state = update(0, state=tuple(float(x) for x in case["mean"]))
+    g_state.covar[:] = cov6
+    (rows, n), = one([(at(0), [track("g", g_state)])])
+    assert n == 1 and _viewable(case["mean"], cov6) and not _nees_available(cov6)
+    # The top-left 3x3 singular block used as an innovation covariance fails Gaussian and unscores particle.
+    block3 = cov6[:3, :3]
+    g_innov = gaussian_with_innovation(block3, residual=(1., 0., 1.))
+    with pytest.raises(np.linalg.LinAlgError, match="positive definite"):
+        one([(at(0), [track("g", g_innov)])])
+    p_innov = particle_with_innovation(block3, residual=(1., 0., 1.))
+    (rows, n), = one([(at(0), [track("p", p_innov)])])
+    assert n == 1 and rows[0][2] == NO_SCORE and np.isnan(rows[0][NIS])
+
+
 def test_gospa_with_all_zero_distances_does_not_fail():
-    for order in (1., 2., 100.):
+    for order in (1., 2., 10.):
         assert _gospa([(0., 0., 0.)], [(0., 0., 0.)], 1000., order) == (0., 0., 0, 0)
         assert _gospa([(0., 0., 0.), (0., 0., 0.)], [(0., 0., 0.), (0., 0., 0.)], 1000., order) == (0., 0., 0, 0)
-
-
-def test_gospa_keeps_exact_assignment_when_unmatched_and_small_pairs_coexist():
-    # An unmatched pair pins the top scale to cutoff, so small pairs underflow to 0 in a single solve.
-    est2 = [(0., 0., 0.), (10000., 0., 0.)]
-    assert _gospa(est2, [(0.1, 0., 0.), (0., 0., 0.)], 1000., 100.) == (1000., 0., 1, 1)
-    assert _gospa(est2, [(0., 0., 0.), (0.1, 0., 0.)], 1000., 100.) == (1000., 0., 1, 1)
-    est3 = [(0., 0., 0.), (0.1, 0., 0.), (10000., 0., 0.)]
-    truth3 = [(0.1, 0., 0.), (0., 0., 0.), (20000., 0., 0.)]
-    assert _gospa(est3, truth3, 1000., 100.) == (1000., 0., 1, 1)
-
-
-def test_gospa_multi_scale_rectangular_permutation_invariance_and_exactness():
-    rng = np.random.default_rng(7)
-    for order in (1., 2., 20., 100., 1000., 1e5):
-        for m, n in ((2, 4), (4, 2), (5, 5)):
-            a, b = np.zeros((m, 3)), np.zeros((n, 3))
-            k = min(m, n)
-            for i in range(k):
-                a[i, 0] = i * 5000.
-                b[i, 0] = i * 5000. + (0. if i == 0 else 10. ** (i - 3))
-            for i in range(k, m):
-                a[i, 0] = 1e6 + i * 5000.
-            for j in range(k, n):
-                b[j, 0] = 2e6 + j * 5000.
-            ref = _gospa(a, b, 1000., order)
-            for _ in range(4):
-                got = _gospa(a[rng.permutation(m)], b[rng.permutation(n)], 1000., order)
-                assert got[2:] == ref[2:]
-                assert got[0] == pytest.approx(ref[0], rel=1e-12)
-                assert got[1] == pytest.approx(ref[1], rel=1e-12)
-
-    # Check small multi-scale matrices directly against exact high-precision brute force.
-    from scipy.spatial.distance import cdist
-    from stonesoup_webgpu.monitor import _assign
-
-    def exact_cost(clipped, cols, p):
-        with localcontext() as ctx:
-            ctx.prec = 2000
-            ctx.Emax = 999999999
-            ctx.Emin = -999999999
-            dp = Decimal(str(p))
-            return sum((Decimal(str(float(clipped[i, cols[i]]))) ** dp for i in range(len(cols))), Decimal(0))
-
-    for order in (1., 10., 100., 1000.):
-        for _ in range(10):
-            m, n = int(rng.integers(1, 5)), int(rng.integers(1, 5))
-            a, b = rng.uniform(0, 1, (m, 3)) * 10. ** rng.uniform(-3, 3.5, (m, 1)), rng.uniform(0, 1, (n, 3)) * 10. ** rng.uniform(-3, 3.5, (n, 1))
-            d = cdist(a, b)
-            clipped = np.minimum(d, 1000.)
-            rows, cols = _assign(d, 1000., order)
-            if m <= n:
-                got = exact_cost(clipped, cols[np.argsort(rows)], order)
-                best = min(exact_cost(clipped, perm, order) for perm in itertools.permutations(range(n), m))
-            else:
-                got = exact_cost(clipped.T, rows[np.argsort(cols)], order)
-                best = min(exact_cost(clipped.T, perm, order) for perm in itertools.permutations(range(m), n))
-            assert got <= best * Decimal("1.000000001")

@@ -7,7 +7,7 @@ import struct
 from html import escape
 from threading import Event, Thread
 from urllib.parse import quote
-from math import exp, isfinite, log, sqrt
+from math import isfinite, sqrt
 
 import numpy as np
 from scipy.linalg import solve_triangular
@@ -23,6 +23,9 @@ from .stream import HEADER, SharedFeed, StoneSoupWebGPUStream, frame_server, rad
 FLOAT32_MAX = float(np.finfo(np.float32).max)
 # Aggregate GOSPA is at most cutoff x (tracks + truths) / 2 for order 1, so this leaves room for 3e7 of them.
 MAX_GOSPA_CUTOFF = 1e30
+# Stone Soup users normally use p = 1 or 2; capping at 10 keeps single-solve (min(d, c) / c)**p
+# from underflowing until d < c * 1e-30 while staying fast at 1,024 x 1,024.
+MAX_GOSPA_ORDER = 10.0
 SCENE = struct.Struct("<4s5f")  # SM01 trailer: GOSPA, localisation, missed, false, switches
 
 
@@ -82,90 +85,28 @@ def _truth_rows(vectors, states, links, gate):
     return rows.tobytes()
 
 
-def _assign(distances, cutoff, order):
-    """Row and column indices minimising the sum of min(d, cutoff) ** order.
-
-    When every positive distance stays well resolved after scaling by the maximum, one
-    linear_sum_assignment call is exact. Otherwise the assignment is refined tier by tier from the
-    largest remaining distance downward: each tier solves on edges within 1e-10 of its scale and
-    uses dual potentials on a zero-padded square problem to keep only zero-reduced-cost edges for
-    the smaller tiers.
-    """
-    clipped = np.minimum(np.asarray(distances, dtype=float), cutoff)
-    m, n = clipped.shape
-    transposed = m > n
-    if transposed:
-        clipped = clipped.T
-        m, n = n, m
-    d_max = float(clipped.max())
-    if d_max <= 0:
-        rows, cols = np.arange(m), np.arange(m)
-        return (cols, rows) if transposed else (rows, cols)
-    d_min = float(clipped[clipped > 0].min())
-    if order * log(d_min / d_max) > -20.0:
-        rows, cols = linear_sum_assignment((clipped / d_max) ** order)
-        return (cols, rows) if transposed else (rows, cols)
-
-    # Pad with zero-cost dummy rows so every column is matched and complementary slackness holds.
-    matrix = np.zeros((n, n), dtype=float)
-    matrix[:m, :] = clipped
-    allowed = np.ones((n, n), dtype=bool)
-    settled = np.zeros((n, n), dtype=bool)
-    rows, cols = np.arange(n), np.arange(n)
-    tol = max(1e-13, 1e-14 * n)
-    tier_log = log(1e-10)
-
-    for _ in range(n * n + 1):
-        remaining = allowed & ~settled & (matrix > 0)
-        if not remaining.any():
-            break
-        scale = float(matrix[remaining].max())
-        in_tier = remaining & (matrix >= scale * exp(tier_log / order))
-        if not in_tier.any():
-            in_tier = remaining & (matrix >= scale)
-        weights = np.where(allowed, 0.0, np.inf)
-        weights[in_tier] = (matrix[in_tier] / scale) ** order
-        rows, cols = linear_sum_assignment(weights)
-        if not (remaining & ~in_tier).any():
-            break
-        inv = np.empty(n, dtype=int)
-        inv[cols] = rows
-        delta = weights[inv] - weights[inv, np.arange(n)][:, None]
-        v = np.zeros(n, dtype=float)
-        for _ in range(n):
-            v_next = np.minimum(v, (v[:, None] + delta).min(axis=0))
-            if np.all(v_next >= v - 1e-15):
-                v = v_next
-                break
-            v = v_next
-        u = np.empty(n, dtype=float)
-        u[rows] = weights[rows, cols] - v[cols]
-        reduced = weights - u[:, None] - v[None, :]
-        allowed = allowed & (reduced <= tol)
-        allowed[rows, cols] = True
-        settled |= in_tier
-
-    keep = rows < m
-    r, c = rows[keep], cols[keep]
-    return (c, r) if transposed else (r, c)
-
-
 def _gospa(estimates, truths, cutoff, order):
     """GOSPA with alpha = 2 between position arrays, split into its parts.
 
     Returns (distance, localisation, missed, false). distance**order equals
-    localisation**order + cutoff**order / 2 * (missed + false). Everything is computed
-    from distances divided by a scale, so a large order cannot overflow. Among assignments
+    localisation**order + cutoff**order / 2 * (missed + false). Assignment costs are
+    (min(d, cutoff) / cutoff) ** order in float64 and solved once with linear_sum_assignment.
+    With order in [1, 10], a cost only underflows to 0 when d < cutoff * 1e-30, so any
+    mis-ordering among such pairs changes localisation by under cutoff * 1e-30 and cannot
+    change missed or false counts (all such pairs lie inside the cut-off). Among assignments
     with the same total distance, which one is chosen is arbitrary; for ordinary orders that
     can change the localisation and the missed and false counts (for example matching two
     pairs at 5 and 5.5 m ties matching one at 0.5 m and leaving the other unmatched at a
     10 m cut-off).
     """
+    if not isfinite(order) or not 1 <= order <= MAX_GOSPA_ORDER:
+        raise ValueError(f"gospa_order must be finite and between 1 and {MAX_GOSPA_ORDER:g}")
     m, n = len(estimates), len(truths)
     pairs = np.zeros(0)
     if m and n:
         distances = cdist(estimates, truths)
-        rows, cols = _assign(distances, cutoff, order)
+        cost = (np.minimum(distances, cutoff) / cutoff) ** order
+        rows, cols = linear_sum_assignment(cost)
         pairs = distances[rows, cols]
         pairs = pairs[pairs < cutoff]
     matched = pairs.size
@@ -189,46 +130,71 @@ def _moments(state):
     return state.state_vector, state.covar
 
 
-# A pivot is refused unless its squared value exceeds this fraction of the variance it started from,
-# that is, unless the variable keeps more than 1e-12 of its own variance after conditioning on the
-# earlier ones. That is scale-free, so it accepts diag(1e30, 1) and refuses [[2, 2], [2, 2 - 2e-16]],
-# where rounding leaves a spurious positive pivot of about 1e-16 of the variance. For float32 data
-# it never triggers beyond exact singularity (the smallest step off it is about 1e-7). It must match
+# Unpivoted float64 Cholesky rejects a matrix unless every pre-sqrt pivot d_k satisfies
+# d_k > PIVOT_RATIO * max_i A_ii (the largest diagonal entry of the whole matrix, not of the
+# current row). In float64 (eps = 2^-52 ~= 2.22e-16), backward error is O(n * eps * max_i A_ii)
+# and forward pivot error reaches O(n * eps * cond * max_i A_ii). For n <= 6 and well-conditioned
+# inputs (cond <= 1e3), n * eps * cond <= 1.3e-12; rejecting d_k <= 1e-12 * max_i A_ii catches
+# singular and indefinite matrices whose rounding leaves spurious positive pivots (such as R1's
+# 1e6-scaled 3x3 cases at ~1e-16 * max_i A_ii and k=4013 at ~6e-17 * max_i A_ii) while accepting
+# valid covariances up to cond ~ 1e8 (where n * eps * cond ~= 1e-7, matching the 1e-6 NIS
+# tolerance) and well-conditioned matrices at any scale from 1e-30 to 1e30. Must match
 # `pivotRatio` in frontend/consistency.ts, and the shared fixture checks that it does.
 PIVOT_RATIO = 1e-12
+
+
+def _cholesky(covar):
+    """Unpivoted float64 lower Cholesky factor of a symmetric matrix, or None.
+
+    Rejects any matrix with non-finite entries or any pre-sqrt pivot d_k <= PIVOT_RATIO * max_i A_ii.
+    Uses the same scalar column-by-column loop as `cholesky` in frontend/consistency.ts so Python
+    and TypeScript agree bit-for-bit on validity and factors.
+    """
+    arr = np.asarray(covar, dtype=float)
+    if arr.ndim != 2 or arr.shape[0] != arr.shape[1] or arr.shape[0] == 0:
+        return None
+    if not np.isfinite(arr).all():
+        return None
+    n = arr.shape[0]
+    rows = arr.tolist()
+    max_diag = max(rows[i][i] for i in range(n))
+    if not (max_diag > 0.0 and isfinite(max_diag)):
+        return None
+    limit = PIVOT_RATIO * max_diag
+    lower = [[0.0] * n for _ in range(n)]
+    for j in range(n):
+        col_j = rows[j]
+        for i in range(j, n):
+            x = col_j[i]  # Upper triangle in row order, matching SS01 wire packing.
+            row_i = lower[i]
+            row_j = lower[j]
+            for k in range(j):
+                x -= row_i[k] * row_j[k]
+            if i == j:
+                if not (x > limit and isfinite(x)):
+                    return None
+                row_j[j] = sqrt(x)
+            else:
+                v = x / row_j[j]
+                if not isfinite(v):
+                    return None
+                row_i[j] = v
+    return np.array(lower, dtype=float)
 
 
 def _factor_position(upper):
     """Cholesky factor [x, y, z, u, v, w] of the position block (xx, xy, xz, yy, yz, zz), or None.
 
-    This is the viewer's test (`factor` in frontend/frame.ts) and does the same binary64 sums
-    on the float32 values that are sent, so both sides accept the same covariances. Values
-    that are not finite as float32 and pivots that fail the PIVOT_RATIO test are invalid.
+    Rounds to float32 first (matching the wire bytes) and delegates to `_cholesky`, using the same
+    binary64 loop and PIVOT_RATIO * max_i A_ii check as `factor` in frontend/frame.ts.
     """
     with np.errstate(over="ignore"):
         a, b, c, d, e, f = (float(x) for x in np.asarray(upper, dtype=np.float32))
-    if not all(isfinite(x) for x in (a, b, c, d, e, f)) or a <= 0:
+    lower = _cholesky(((a, b, c), (b, d, e), (c, e, f)))
+    if lower is None:
         return None
-    x = sqrt(a)
-    y, z = b / x, c / x
-    second = d - y * y
-    if not second > PIVOT_RATIO * d:
-        return None
-    u = sqrt(second)
-    v = (e - y * z) / u
-    third = f - z * z - v * v
-    return (x, y, z, u, v, sqrt(third)) if third > PIVOT_RATIO * f and isfinite(third) else None
-
-
-def _cholesky(covar):
-    """Lower Cholesky factor of a symmetric float64 matrix whose pivots pass PIVOT_RATIO, or None."""
-    if not np.isfinite(covar).all():
-        return None
-    try:
-        factor = np.linalg.cholesky(covar)
-    except np.linalg.LinAlgError:
-        return None
-    return factor if (np.diag(factor) ** 2 > PIVOT_RATIO * np.diag(covar)).all() else None
+    return (float(lower[0, 0]), float(lower[1, 0]), float(lower[2, 0]),
+            float(lower[1, 1]), float(lower[2, 1]), float(lower[2, 2]))
 
 
 def _padded(covar):
@@ -295,7 +261,7 @@ def _drawable(covar):
     covar = (covar + covar.T) / 2
     if not np.isfinite(covar).all():
         return None
-    scale = max(float(np.max(np.diag(covar))), 1e-12)
+    scale = max(float(np.max(np.diag(_padded(covar)))), 1e-12)
     for epsilon in (0, 1e-9, 1e-6, 1e-3):
         trial = covar + epsilon * scale * np.eye(len(covar))
         if _viewable(np.zeros(len(covar)), trial) and _nees_available(trial):
@@ -655,7 +621,7 @@ def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allo
     association distance in metres for both trackers (default 200).
     Each tracker may encode up to 1,024 rows per scan.
     With truths and scene_metrics=True each scan also carries GOSPA (alpha 2,
-    cut-off gospa_cutoff metres, default truth_gate, and order gospa_order),
+    cut-off gospa_cutoff metres, default truth_gate, and order gospa_order in [1, 10]),
     missed truths, false tracks and ID switches in an SM01 trailer.
     """
     if not isfinite(truth_gate) or truth_gate <= 0:
@@ -667,8 +633,8 @@ def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allo
         raise ValueError("gospa_cutoff must be positive and finite")
     if scene_metrics and cutoff > MAX_GOSPA_CUTOFF:
         raise ValueError(f"gospa_cutoff must be at most {MAX_GOSPA_CUTOFF:g} so the trailer fits in float32")
-    if not isfinite(gospa_order) or gospa_order < 1:
-        raise ValueError("gospa_order must be finite and at least 1")
+    if not isfinite(gospa_order) or not 1 <= gospa_order <= MAX_GOSPA_ORDER:
+        raise ValueError(f"gospa_order must be finite and between 1 and {MAX_GOSPA_ORDER:g}")
     gospa = (float(cutoff), float(gospa_order)) if scene_metrics else None
     origin = _origin(origin)
     if compare is not None:

@@ -281,7 +281,7 @@ def test_gospa_matches_stone_soup():
     from stonesoup.metricgenerator.ospametric import GOSPAMetric
 
     rng = np.random.default_rng(7)
-    for order in (1., 2.):
+    for order in (1., 2., 10.):
         estimates, truths = rng.uniform(0, 300, (6, 3)), rng.uniform(0, 300, (4, 3))
         metric = GOSPAMetric(c=120., p=order, measure=Euclidean())
         result = metric.compute_gospa_metric([State(e.reshape(-1, 1)) for e in estimates],
@@ -289,8 +289,10 @@ def test_gospa_matches_stone_soup():
         value = (result[0] if isinstance(result, tuple) else result).value
         distance, local, missed, false = _gospa(estimates, truths, 120., order)
         assert distance == pytest.approx(value["distance"])
-        assert local ** order == pytest.approx(value["localisation"], abs=1e-9)
-        assert 120. ** order / 2 * (missed + false) == pytest.approx(value["missed"] + value["false"])
+        assert local ** order == pytest.approx(value["localisation"], rel=1e-9, abs=1e-9)
+        half_cp = 120. ** order / 2
+        assert missed == round(value["missed"] / half_cp)
+        assert false == round(value["false"] / half_cp)
 
 
 def test_scene_trailer_counts_misses_false_tracks_and_switches():
@@ -371,6 +373,8 @@ def test_monitor_validates_arguments():
         monitor(endless(), gospa_cutoff=-1, block=False)
     with pytest.raises(ValueError, match="gospa_order"):
         monitor(endless(), gospa_order=0.5, block=False)
+    with pytest.raises(ValueError, match="gospa_order"):
+        monitor(endless(), gospa_order=11, block=False)
     with pytest.raises(TypeError):
         monitor(endless(), compare=endless(), block=False)
 

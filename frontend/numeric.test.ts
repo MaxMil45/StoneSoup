@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { chiSquare, nees, nisBound, pivotRatio } from "./consistency.ts";
+import { cholesky, chiSquare, nees, nisBound, pivotRatio } from "./consistency.ts";
 import { decode, factor } from "./frame.ts";
 import { buffer, ss01 } from "./testing.ts";
 
@@ -35,14 +35,19 @@ describe("position covariance contract", () => {
 });
 
 describe("innovation contract", () => {
-  // Pad to six dimensions with zero residual and unit variance, which changes neither the
-  // quadratic form nor validity, then pack the upper triangle in row order as SS01 does.
+  // Factor the innovation covariance directly with the shared cholesky routine and solve Ly = delta.
   const score = (residual: number[], covariance: number[][]) => {
-    const full = Array.from({ length: 6 }, (_, i) =>
-      Array.from({ length: 6 }, (_, j) => (i < residual.length && j < residual.length ? covariance[i][j] : +(i === j))));
-    const upper = full.flatMap((r, i) => r.slice(i));
-    const delta = Array.from({ length: 6 }, (_, i) => residual[i] ?? 0);
-    return nees(delta, [0, 0, 0, 0, 0, 0], upper);
+    const n = residual.length;
+    const upper = covariance.flatMap((r, i) => r.slice(i));
+    const L = cholesky(upper, n);
+    if (!L) return NaN;
+    const y = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let v = residual[i];
+      for (let k = 0; k < i; k++) v -= L[i * n + k] * y[k];
+      y[i] = v / L[i * n + i];
+    }
+    return y.reduce((s, v) => s + v * v, 0);
   };
   it.each(fixture.innovations)("$name", (c) => {
     const value = score(c.residual, c.covariance);

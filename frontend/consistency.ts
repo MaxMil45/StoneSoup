@@ -1,27 +1,58 @@
-// Factor P = LLᵀ and solve Ly = estimate - truth in binary64.
-// Walking the lower triangle by column consumes the packed upper triangle in order.
-// A pivot must exceed this fraction of the variance it started from, so a covariance that is
-// singular to working precision is refused (the producer's PIVOT_RATIO in monitor.py).
+// Unpivoted float64 Cholesky rejects a matrix unless every pre-sqrt pivot d_k satisfies
+// d_k > pivotRatio * max_i A_ii (the largest diagonal entry of the whole matrix, not of the
+// current row). In float64 (eps = 2^-52 ~= 2.22e-16), backward error is O(n * eps * max_i A_ii)
+// and forward pivot error reaches O(n * eps * cond * max_i A_ii). For n <= 6 and well-conditioned
+// inputs (cond <= 1e3), n * eps * cond <= 1.3e-12; rejecting d_k <= 1e-12 * max_i A_ii catches
+// singular and indefinite matrices whose rounding leaves spurious positive pivots while accepting
+// valid covariances up to cond ~ 1e8 and well-conditioned matrices at any scale. Must match
+// `PIVOT_RATIO` and `_cholesky` in stonesoup_webgpu/monitor.py.
 export const pivotRatio = 1e-12;
-const L = new Float64Array(36), y = new Float64Array(6);
-export function nees(mean: ArrayLike<number>, truth: ArrayLike<number>, upper: ArrayLike<number>) {
-  for (let i = 0; i < 6; i++) y[i] = mean[i] - truth[i];
+
+// Factor a symmetric n x n matrix from its packed row-order upper triangle into a row-major
+// lower triangle L in binary64, returning null if any entry is non-finite or any pre-sqrt pivot
+// d_k fails d_k > pivotRatio * max_i A_ii.
+export function cholesky(upper: ArrayLike<number>, n: number, L = new Float64Array(n * n)) {
+  const len = (n * (n + 1)) / 2;
+  if (n <= 0 || upper.length < len) return null;
+  for (let i = 0; i < len; i++) {
+    if (!Number.isFinite(upper[i])) return null;
+  }
+  let maxDiag = -Infinity;
+  for (let j = 0, idx = 0; j < n; idx += n - j, j++) {
+    if (upper[idx] > maxDiag) maxDiag = upper[idx];
+  }
+  if (!(maxDiag > 0 && Number.isFinite(maxDiag))) return null;
+  const limit = pivotRatio * maxDiag;
   let next = 0;
-  for (let j = 0; j < 6; j++) {
-    for (let i = j; i < 6; i++) {
+  for (let j = 0; j < n; j++) {
+    for (let i = j; i < n; i++) {
       let x = upper[next++];
-      for (let k = 0; k < j; k++) x -= L[i * 6 + k] * L[j * 6 + k];
+      for (let k = 0; k < j; k++) x -= L[i * n + k] * L[j * n + k];
       if (i === j) {
-        if (!(x > pivotRatio * upper[next - 1])) return NaN;
-        L[j * 6 + j] = Math.sqrt(x);
-        y[j] /= L[j * 6 + j];
+        if (!(x > limit && Number.isFinite(x))) return null;
+        L[j * n + j] = Math.sqrt(x);
       } else {
-        L[i * 6 + j] = x / L[j * 6 + j];
-        y[i] -= L[i * 6 + j] * y[j];
+        const v = x / L[j * n + j];
+        if (!Number.isFinite(v)) return null;
+        L[i * n + j] = v;
       }
     }
   }
-  return y.reduce((s, v) => s + v * v, 0);
+  return L;
+}
+
+const L6 = new Float64Array(36), y6 = new Float64Array(6);
+export function nees(mean: ArrayLike<number>, truth: ArrayLike<number>, upper: ArrayLike<number>) {
+  if (!cholesky(upper, 6, L6)) return NaN;
+  for (let i = 0; i < 6; i++) {
+    let v = mean[i] - truth[i];
+    if (!Number.isFinite(v)) return NaN;
+    for (let k = 0; k < i; k++) v -= L6[i * 6 + k] * y6[k];
+    y6[i] = v / L6[i * 6 + i];
+  }
+  let sum = 0;
+  for (let i = 0; i < 6; i++) sum += y6[i] * y6[i];
+  return Number.isFinite(sum) ? sum : NaN;
 }
 
 // The producer writes the DOF as a uint16, and this routine stays accurate to about 1e-10 there.
