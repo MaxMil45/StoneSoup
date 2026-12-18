@@ -6,13 +6,16 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from stonesoup.models.measurement.linear import LinearGaussian
+from stonesoup.types.array import StateVectors
 from stonesoup.types.detection import Detection
 from stonesoup.types.groundtruth import GroundTruthPath, GroundTruthState
 from stonesoup.types.hypothesis import SingleHypothesis
 from stonesoup.types.prediction import (
-    GaussianMeasurementPrediction, GaussianStatePrediction, ParticleMeasurementPrediction,
-    ParticleStatePrediction)
-from stonesoup.types.array import StateVectors
+    GaussianMeasurementPrediction,
+    GaussianStatePrediction,
+    ParticleMeasurementPrediction,
+    ParticleStatePrediction,
+)
 from stonesoup.types.state import GaussianState, State
 from stonesoup.types.update import GaussianStateUpdate, ParticleStateUpdate
 

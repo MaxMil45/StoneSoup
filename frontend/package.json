@@ -4,7 +4,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "lint": "eslint .",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "smoke": "npm run build && node smoke.mjs",
     "benchmark": "node benchmark.mjs"
   },
@@ -12,11 +14,16 @@
   "type": "module",
   "description": "",
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^24.19.5",
+    "@vitest/coverage-v8": "^5.1.2",
     "@webgpu/types": "^0.1.74",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
     "playwright-core": "^1.66.0",
     "prettier": "^3.10.3",
     "typescript": "^5.8.3",
+    "typescript-eslint": "^8.76.0",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"
   }

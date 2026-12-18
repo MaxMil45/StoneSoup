@@ -8,3 +8,7 @@ dist/
 frontend/smoke.png
 *.egg-info/
 build/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage/

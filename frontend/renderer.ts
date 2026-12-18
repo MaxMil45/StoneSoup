@@ -1,7 +1,7 @@
 import shader from "./gaussian.wgsl?raw";
 import { cam, cameraAxes, fit, pos, reset } from "./camera.ts";
 import { connect } from "./connection.ts";
-import { button, canvas, el, showFailure, slider } from "./dom.ts";
+import { button, canvas, el, showFailure } from "./dom.ts";
 import { type Frame, review } from "./history.ts";
 import { inspect } from "./inspector.ts";
 import { isDemo, nameOf } from "./metadata.ts";

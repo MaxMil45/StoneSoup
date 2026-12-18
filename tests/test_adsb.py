@@ -38,7 +38,8 @@ def test_aircraft_without_altitude_use_two_dof_and_mixed_anis():
     polls[2]["ac"][1]["alt_baro"] = 3000
     info = {}
     rows = [unpack_frame(p)[2] for p, _, _ in _frames(scans(polls, (51, 0)), metadata=info)]
-    by_name = lambda group, name: next(r for r in group if info["labels"][str(r[0])] == name)
+    def by_name(group, name):
+        return next(r for r in group if info["labels"][str(r[0])] == name)
     assert [by_name(g, "FULL")[3] for g in rows] == [3, 3, 3]
     assert [by_name(g, "FLAT")[3] for g in rows] == [2, 2, 3]
     bounds = [by_name(g, "FLAT")[-1] for g in rows]

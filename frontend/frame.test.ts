@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { decode, eigen, factor, openSession, saveSession } from "./frame.ts";
-import { buffer, join, paired, row, sceneBytes, ss01, ssp1, ssr1, ssr2, truthBytes, type Row } from "./testing.ts";
+import { buffer, join, paired, sceneBytes, ss01, ssp1, ssr1, ssr2, truthBytes, type Row } from "./testing.ts";
 
 const rows = (n: number, extra: Partial<Row> = {}): Row[] =>
   Array.from({ length: n }, (_, i) => ({ id: i + 1, ...extra }));

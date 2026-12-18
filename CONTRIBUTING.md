@@ -36,9 +36,11 @@ Run all four before you open a pull request. CI runs the same ones.
 
 | Where | Command | What it covers |
 |---|---|---|
-| repository root | `pytest` | the producer, the monitor, the wire formats and the pinned packet hashes |
+| repository root | `pytest` | the producer, the monitor, the wire formats and the pinned packet hashes (`--cov=stonesoup_webgpu` reports coverage) |
+| repository root | `ruff check stonesoup_webgpu tests`, `ruff format --check stonesoup_webgpu`, `mypy stonesoup_webgpu` | Python lint, formatting and static type checks (after `pip install -e ".[test,lint]"`) |
+| `frontend` | `npm run lint` | ESLint on top of strict TypeScript |
 | `frontend` | `npm run build` | `tsc --noEmit`, then the production bundle |
-| `frontend` | `npm test` | frame decoding, sessions, consistency maths, history and the bundled samples |
+| `frontend` | `npm test` | frame decoding, sessions, consistency maths, history and the bundled samples (`npm run test:coverage` reports coverage) |
 | `frontend` | `npm run smoke` | builds, starts a producer and a static server, then drives Chrome through playback, the inspector, CSV export and rendering failures |
 
 `npm run smoke` starts the producer with `backend/.venv/Scripts/python.exe` or `backend/.venv/bin/python` if either exists (the `start` scripts create them), and otherwise with the first `python` on your PATH. Without `backend/.venv`, run it in the shell where your virtual environment is active, or it stops with "Producer exited". It needs port 8765 free (stop any running demo) and an installed Chrome. It writes `frontend/smoke.png`, which git ignores. On a machine with no GPU, set `CI=1` first so that it uses SwiftShader (`CI=1 npm run smoke`, or `$env:CI=1` in PowerShell).
