@@ -1,5 +1,8 @@
 // Factor P = LLᵀ and solve Ly = estimate - truth in binary64.
 // Walking the lower triangle by column consumes the packed upper triangle in order.
+// A pivot must exceed this fraction of the variance it started from, so a covariance that is
+// singular to working precision is refused (the producer's PIVOT_RATIO in monitor.py).
+export const pivotRatio = 1e-12;
 const L = new Float64Array(36), y = new Float64Array(6);
 export function nees(mean: ArrayLike<number>, truth: ArrayLike<number>, upper: ArrayLike<number>) {
   for (let i = 0; i < 6; i++) y[i] = mean[i] - truth[i];
@@ -9,7 +12,7 @@ export function nees(mean: ArrayLike<number>, truth: ArrayLike<number>, upper: A
       let x = upper[next++];
       for (let k = 0; k < j; k++) x -= L[i * 6 + k] * L[j * 6 + k];
       if (i === j) {
-        if (!(x > 0)) return NaN;
+        if (!(x > pivotRatio * upper[next - 1])) return NaN;
         L[j * 6 + j] = Math.sqrt(x);
         y[j] /= L[j * 6 + j];
       } else {

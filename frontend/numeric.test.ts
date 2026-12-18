@@ -1,12 +1,14 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { chiSquare, nees, nisBound } from "./consistency.ts";
+import { chiSquare, nees, nisBound, pivotRatio } from "./consistency.ts";
 import { decode, factor } from "./frame.ts";
 import { buffer, ss01 } from "./testing.ts";
 
 // tests/test_numeric_contract.py reads the same file, so the producer and the viewer are held to
 // the same validity and reference values.
 type Fixture = {
+  pivotRatio: number;
+  states: { name: string; mean: number[]; covariance: number[][]; viewable: boolean; nees: boolean }[];
   tolerance: { factor: number; nis: number; chiSquare: number };
   positionCovariances: { name: string; upper: number[]; valid: boolean; factor: number[] | null }[];
   innovations: { name: string; residual: number[]; covariance: number[][]; valid: boolean; nis: number | null }[];
@@ -77,5 +79,19 @@ describe("decode", () => {
 
   it("still rejects the block when the second pivot is negative", () => {
     expect(() => decode(buffer(ss01(0, 0, [{ id: 1, upper: withBlock(0.11, 0.3, 0.8181) }])))).toThrow("Invalid SS01 state");
+  });
+});
+
+describe("full state contract", () => {
+  it("uses the same pivot ratio as the producer", () => expect(pivotRatio).toBe(fixture.pivotRatio));
+
+  // The decoder draws a state when its values are finite and its position block factors. NEES
+  // additionally needs the whole 6x6 matrix to pass, and the viewer shows it as unavailable otherwise.
+  it.each(fixture.states)("$name", (c) => {
+    const upper = c.covariance.flatMap((r, i) => r.slice(i));
+    const bytes = () => decode(buffer(ss01(0, 0, [{ id: 1, mean: c.mean, upper }], [[0, 0, 0, 0, 0, 0]])));
+    if (!c.viewable) return expect(bytes).toThrow("Invalid SS01 state");
+    const frame = bytes();
+    expect(Number.isNaN(frame.tracks[0].nees)).toBe(!c.nees);
   });
 });

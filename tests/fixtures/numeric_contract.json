@@ -1,5 +1,6 @@
 {
- "about": "Shared by tests/test_numeric_contract.py and frontend/numeric.test.ts. A covariance is valid when its float32 values are finite and a float64 Cholesky factorisation has positive pivots. Reference values come from numpy and scipy in float64.",
+ "about": "Shared by tests/test_numeric_contract.py and frontend/numeric.test.ts. A covariance is valid when its float32 values are finite and a float64 Cholesky factorisation has every pivot squared above pivotRatio times its own variance. The viewer draws a state when its values are finite float32 and its position block is valid. NEES also needs the whole 6x6 matrix valid. Reference values come from numpy and scipy in float64.",
+ "pivotRatio": 1e-12,
  "tolerance": {
   "factor": 1e-09,
   "nis": 1e-06,
@@ -410,6 +411,670 @@
    ],
    "valid": true,
    "nis": 0.8999999999999999
+  },
+  {
+   "name": "disparate scales, condition 1e30",
+   "residual": [
+    1000000000000000.0,
+    1
+   ],
+   "covariance": [
+    [
+     1e+30,
+     0
+    ],
+    [
+     0,
+     1
+    ]
+   ],
+   "valid": true,
+   "nis": 2.0
+  },
+  {
+   "name": "rounding leaves a spurious positive pivot",
+   "residual": [
+    1.4142135623730951,
+    1.4142135623730951
+   ],
+   "covariance": [
+    [
+     2,
+     2
+    ],
+    [
+     2,
+     1.9999999999999998
+    ]
+   ],
+   "valid": false,
+   "nis": null
+  },
+  {
+   "name": "rank one",
+   "residual": [
+    1.4142135623730951,
+    1.4142135623730951
+   ],
+   "covariance": [
+    [
+     2,
+     2
+    ],
+    [
+     2,
+     2
+    ]
+   ],
+   "valid": false,
+   "nis": null
+  },
+  {
+   "name": "correlation within 1e-15 of one",
+   "residual": [
+    1,
+    -1
+   ],
+   "covariance": [
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1.000000000000001
+    ]
+   ],
+   "valid": false,
+   "nis": null
+  },
+  {
+   "name": "correlation within 1e-8 of one",
+   "residual": [
+    1,
+    -1
+   ],
+   "covariance": [
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1.00000001
+    ]
+   ],
+   "valid": true,
+   "nis": 400000003.4309884
+  }
+ ],
+ "states": [
+  {
+   "name": "identity",
+   "mean": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "covariance": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "viewable": true,
+   "nees": true
+  },
+  {
+   "name": "zero velocity variance: drawn, NEES unavailable",
+   "mean": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "covariance": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "viewable": true,
+   "nees": false
+  },
+  {
+   "name": "negative velocity variance: drawn, NEES unavailable",
+   "mean": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "covariance": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     -1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "viewable": true,
+   "nees": false
+  },
+  {
+   "name": "indefinite velocity block: drawn, NEES unavailable",
+   "mean": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "covariance": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     2.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     2.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "viewable": true,
+   "nees": false
+  },
+  {
+   "name": "zero east variance: rejected",
+   "mean": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "covariance": [
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "viewable": false,
+   "nees": false
+  },
+  {
+   "name": "negative north variance: rejected",
+   "mean": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "covariance": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "viewable": false,
+   "nees": false
+  },
+  {
+   "name": "covariance beyond float32: rejected",
+   "mean": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "covariance": [
+    [
+     1e+39,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "viewable": false,
+   "nees": false
+  },
+  {
+   "name": "mean beyond float32 (2**130): rejected",
+   "mean": [
+    1.361129467683754e+39,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "covariance": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "viewable": false,
+   "nees": false
+  },
+  {
+   "name": "east north block: drawn, NEES available",
+   "mean": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "covariance": [
+    [
+     0.11,
+     0.0,
+     0.3,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.3,
+     0.0,
+     0.81818193,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "viewable": true,
+   "nees": true
   }
  ],
  "chiSquare": [

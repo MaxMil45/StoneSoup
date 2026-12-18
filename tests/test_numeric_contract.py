@@ -6,9 +6,10 @@ import numpy as np
 import pytest
 from stonesoup.types.hypothesis import SingleHypothesis
 
-from stonesoup_webgpu.monitor import _drawable, _factor_position, _gospa, _innovation_score, monitor
+from stonesoup_webgpu.monitor import (
+    PIVOT_RATIO, _drawable, _factor_position, _frames, _gospa, _innovation_score, _nees_available, _viewable, monitor)
 from stonesoup_webgpu.stream import _bound
-from test_monitor import COVAR, NIS, NO_SCORE, at, cloud, endless, one, track, update
+from test_monitor import COVAR, NIS, NO_SCORE, at, cloud, endless, one, path, track, update
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "numeric_contract.json").read_text())
 TOLERANCE = FIXTURE["tolerance"]
@@ -141,3 +142,73 @@ def test_gospa_cutoff_must_fit_float32():
 def test_dof_range_agrees_with_the_viewer():
     # The viewer's chi-square quantile covers 1 to 65,535, the whole uint16 range the producer accepts.
     assert np.isfinite(_bound(65535, 1)) and np.isfinite(_bound(1, 1))
+
+
+def test_pivot_ratio_matches_the_fixture():
+    assert PIVOT_RATIO == FIXTURE["pivotRatio"]
+
+
+@pytest.mark.parametrize("case", FIXTURE["states"], ids=lambda c: c["name"])
+def test_state_admission_agrees_with_the_viewer_fixture(case):
+    covariance = np.array(case["covariance"])
+    assert _viewable(case["mean"], covariance) == case["viewable"]
+    if case["viewable"]:
+        assert _nees_available(covariance) == case["nees"]
+
+
+def test_a_gaussian_track_with_zero_velocity_variance_is_drawn():
+    # The viewer only factors the position block. NEES is unavailable for this state, not the frame.
+    state = update(0)
+    state.covar[1, 1] = 0.
+    (rows, n), = one([(at(0), [track("g", state)])])
+    assert n == 1 and rows[0][COVAR][6] == 0
+
+
+def test_a_non_finite_residual_is_an_error_for_gaussian_and_unscored_for_particles():
+    state = gaussian_with_innovation(np.eye(2) * 4, residual=(float("nan"), 0.))
+    with pytest.raises(ValueError, match="Invalid NIS"):
+        one([(at(0), [track("g", state)])])
+    particle = cloud(0)
+    particle.hypothesis.measurement.state_vector[:] = np.array([[np.inf], [0.]])
+    (rows, n), = one([(at(0), [track("p", particle)])])
+    assert n == 1 and rows[0][2] == NO_SCORE and np.isnan(rows[0][NIS])
+
+
+def test_a_particle_mean_beyond_float32_is_not_drawn():
+    state = cloud(0)
+    state.state_vector[0, :] = state.state_vector[0, :] + 2.0 ** 130
+    (rows, n), = one([(at(0), [track("p", state)])])
+    assert n == 0
+
+
+def test_reversed_identical_sets_have_zero_gospa():
+    # Every cost used to underflow to 0 and the assignment picked the wrong pairing.
+    a, b = [(0., 0., 0.), (0.1, 0., 0.)], [(0.1, 0., 0.), (0., 0., 0.)]
+    for order in (1., 2., 50., 100., 1000., 1e5):
+        distance, local, missed, false = _gospa(a, b, 1000., order)
+        assert (distance, local, missed, false) == (0., 0., 0, 0), order
+
+
+def test_gospa_is_invariant_under_permuting_either_set():
+    rng = np.random.default_rng(3)
+    for order in (1., 2., 20., 100., 1000.):
+        for scale in (1e-3, 1., 400.):
+            base = rng.uniform(0, scale, (6, 3))
+            other = np.vstack([base[:4] + rng.normal(0, scale * 1e-3, (4, 3)), rng.uniform(0, scale, (2, 3))])
+            reference = _gospa(base, other, 1000., order)
+            for _ in range(5):
+                got = _gospa(base[rng.permutation(6)], other[rng.permutation(6)], 1000., order)
+                assert got[2:] == reference[2:]
+                assert got[0] == pytest.approx(reference[0], rel=1e-9) and got[1] == pytest.approx(reference[1], rel=1e-9)
+    same = rng.uniform(0, 1, (5, 3))
+    for order in (1., 100., 1000.):
+        assert _gospa(same, same[::-1], 1000., order)[:2] == (0., 0.)
+
+
+def test_gospa_that_does_not_fit_float32_is_refused_before_packing():
+    scans = [(at(0), [])]
+    truths = [path(k, [0], x) for k, x in (("a", 0.), ("b", 1e3), ("c", 2e3))]
+    with pytest.raises(ValueError, match="float32"):
+        list(_frames(scans, truths=truths, gospa=(3e38, 1.)))
+    with pytest.raises(ValueError, match="gospa_cutoff"):
+        monitor(endless(), gospa_cutoff=3e38, block=False)

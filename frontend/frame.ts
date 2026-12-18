@@ -1,4 +1,4 @@
-import { nees } from "./consistency.ts";
+import { nees, pivotRatio } from "./consistency.ts";
 
 // Factor the transmitted float32 values in binary64 and keep L in column order for GPU upload.
 // The producer (`_factor_position` in monitor.py) does the same sums, so both sides accept the
@@ -7,10 +7,11 @@ export function factor([a, b, c, d, e, f]: number[]) {
   const x = Math.sqrt(a);
   const y = b / x,
     z = c / x;
-  const u = Math.sqrt(d - y * y);
+  const second = d - y * y;
+  const u = Math.sqrt(second);
   const v = (e - y * z) / u;
   const w = f - z * z - v * v;
-  if (![x, y, z, u, v, w].every(Number.isFinite) || !(x > 0 && u > 0 && w > 0))
+  if (![x, y, z, u, v, w].every(Number.isFinite) || !(x > 0 && second > pivotRatio * d && w > pivotRatio * f))
     throw Error("Invalid SS01 state");
   return [x, y, z, u, v, Math.sqrt(w)];
 }
