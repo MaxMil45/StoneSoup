@@ -1,4 +1,4 @@
-import { button, el, slider } from "./dom.ts";
+import { button, el, slider, viewerMode } from "./dom.ts";
 import { openSession, saveSession } from "./frame.ts";
 import { showSource } from "./metadata.ts";
 import { seek } from "./playback.ts";
@@ -17,7 +17,7 @@ const loader = new SessionLoadGuard();
 
 function hideLoadingNotice() {
   if (state.renderFailed) return;
-  if (state.recorded || state.connected) el("notice").hidden = true;
+  el("notice").hidden = true;
 }
 
 function showLoadingNotice(label: string) {
@@ -82,7 +82,10 @@ export function initSession() {
     } catch (e) {
       if (!loader.isCurrent(token) || isAbortError(e)) return;
       hideLoadingNotice();
-      alert("Cannot open session. " + e);
+      if (viewerMode === "widget") {
+        el("notice").textContent = "Cannot open session. " + e;
+        el("notice").hidden = false;
+      } else alert("Cannot open session. " + e);
     } finally {
       loader.finish(token);
     }
@@ -131,7 +134,16 @@ export function initSession() {
   }
 
   // ?recording=<url> opens a shared session on load, e.g. a raw GitHub file.
-  const shared = new URLSearchParams(location.search).get("recording");
+  if (viewerMode === "widget") {
+    const receive = (event: MessageEvent) => {
+      if (event.source !== window.parent || !(event.data instanceof ArrayBuffer)) return;
+      window.removeEventListener("message", receive);
+      void loadSession(new Blob([event.data]));
+    };
+    window.addEventListener("message", receive);
+  }
+  const shared = viewerMode === "file"
+    ? "/recording.ssr" : new URLSearchParams(location.search).get("recording");
   if (shared)
     openRecording(new URL(shared, location.href)).catch((e) =>
       alert("Cannot open shared recording. " + e),

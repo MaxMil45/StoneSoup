@@ -22,6 +22,16 @@ function selectedSamples() {
 
 const bundled = selectedSamples();
 
+// Only production HTML gets a policy. Vite development uses injected styles and HMR.
+const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self' http: https: ws: wss:; manifest-src 'self'; worker-src 'self'";
+const csp = {
+  name: "viewer-csp",
+  apply: "build",
+  transformIndexHtml(html) {
+    return html.replace("<head>", '<head>\n    <meta http-equiv="Content-Security-Policy" content="' + policy + '">');
+  },
+};
+
 const samples = {
   name: "ssr-samples",
   configureServer(server) {
@@ -44,5 +54,5 @@ export default {
   define: {
     __BUNDLED_SAMPLES__: JSON.stringify(bundled),
   },
-  plugins: [samples],
+  plugins: [samples, csp],
 };
