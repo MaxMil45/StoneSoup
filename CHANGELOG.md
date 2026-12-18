@@ -6,6 +6,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
+- **Scene metrics:** with ground truth, `monitor()` appends an SM01 trailer to each frame with GOSPA, its localisation part, missed truths, false tracks and ID switches. The viewer shows the counts, adds a **GOSPA** plot mode and adds four columns to the track CSV. Options: `scene_metrics`, `gospa_cutoff`, `gospa_order`. Older viewers reject frames with the trailer, so pass `scene_metrics=False` for them.
 - **Order-independent transparency:** overlapping covariance volumes now blend with weighted blended OIT (accumulation and revealage layers plus a composite pass), so draw order no longer matters. `?oit=0` restores the sorted blending. The benchmark reports both paths.
 - **Particle filters:** `monitor()` draws `ParticleState` tracks as their weighted mean and covariance and scores them from the predicted measurement's sample covariance. Example: `examples/particle_tracker.py`.
 - **No-score rows:** SS01 flags bit 2 marks a row without a NIS (NaN scores). The viewer shows dashes, draws no plot point and raises no alert. Rows that never carry this bit are unchanged.

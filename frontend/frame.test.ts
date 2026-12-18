@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { decode, eigen, factor, openSession, saveSession } from "./frame.ts";
-import { buffer, paired, row, ss01, ssp1, ssr1, ssr2, truthBytes, type Row } from "./testing.ts";
+import { buffer, join, paired, row, sceneBytes, ss01, ssp1, ssr1, ssr2, truthBytes, type Row } from "./testing.ts";
 
 const rows = (n: number, extra: Partial<Row> = {}): Row[] =>
   Array.from({ length: n }, (_, i) => ({ id: i + 1, ...extra }));
@@ -155,6 +155,47 @@ describe("decode SS01", () => {
     expect(invalid(ss01(0, 0, [{ id: 1, sd: [1, 1, 0, 1, 1, 1] }]))).toThrow("Invalid SS01 state");
     // Rows and columns 0, 2 and 4 feed the renderer, so all three must be positive.
     expect(invalid(ss01(0, 0, [{ id: 1, sd: [1, 1, 1, 1, 0, 1] }]))).toThrow("Invalid SS01 state");
+  });
+});
+
+describe("SM01 scene trailer", () => {
+  const truth = [[0, 0, 0, 0, 0, 0], Array(6).fill(NaN)];
+  const framed = (values: number[], magic?: string) =>
+    join(ss01(3, 0.15, rows(2), truth), sceneBytes(values, magic));
+
+  it("reads the trailer after the truth rows", () => {
+    const f = decode(buffer(framed([103.5, 3.5, 1, 0, 2])));
+    expect(f.scene).toEqual({ gospa: 103.5, localisation: 3.5, missed: 1, false: 0, switches: 2 });
+    expect(f.truth![1]).toBeUndefined();
+    expect(decode(buffer(ss01(3, 0.15, rows(2), truth))).scene).toBeUndefined();
+  });
+
+  it("reads a trailer on a frame with no tracks", () => {
+    const f = decode(buffer(join(ss01(0, 0, []), sceneBytes([100, 0, 1, 0, 0]))));
+    expect(f.tracks).toHaveLength(0);
+    expect(f.scene!.missed).toBe(1);
+  });
+
+  it("rejects a bad magic, negative or fractional values and a trailer without truth", () => {
+    expect(invalid(framed([1, 0, 0, 0, 0], "SM02"))).toThrow("Invalid scene trailer");
+    expect(invalid(framed([-1, 0, 0, 0, 0]))).toThrow("Invalid scene trailer");
+    expect(invalid(framed([NaN, 0, 0, 0, 0]))).toThrow("Invalid scene trailer");
+    expect(invalid(framed([1, 0, 0.5, 0, 0]))).toThrow("Invalid scene trailer");
+    expect(invalid(join(ss01(0, 0, rows(2)), sceneBytes([1, 0, 0, 0, 0])))).toThrow("Invalid frame size");
+  });
+
+  it("keeps each tracker's trailer in SSP1", () => {
+    const a = framed([10, 0, 0, 0, 0]);
+    const f = decode(buffer(ssp1(a, ss01(3, 0.15, []))));
+    expect(f.scene!.gospa).toBe(10);
+    expect(f.pair![1].scene).toBeUndefined();
+    expect(decode(buffer(ssp1(a, ss01(3, 0.15, []))), true).scene).toBeUndefined();
+  });
+
+  it("survives an SSR2 round trip unchanged", async () => {
+    const f = decode(buffer(framed([7, 1, 2, 3, 4])));
+    const { frames } = openSession(await saveSession([f], {}, "file").arrayBuffer());
+    expect(frames[0].scene).toEqual(f.scene);
   });
 });
 

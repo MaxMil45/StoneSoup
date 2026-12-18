@@ -4,7 +4,7 @@ Written 2026-12-18 against `main` at `bf1b0a0` (v0.1.0 is the only release, so e
 
 Do the tasks in order, one branch and one PR each, the same way PRs #1 to #15 were done.
 
-**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6, 7 and 8 are done (PRs #21, #22 and this one). Task 9 needs owner approval first.
+**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6, 7 and 8 are done (PRs #21, #22 and #23). Task 9 is done (this PR) with the design recorded below. Task 10 is next.
 
 ## Rules for every task
 
@@ -119,7 +119,7 @@ The README admits that "intersecting volumes can show blending artifacts" becaus
 - Rerun `npm run benchmark` and update `benchmark-results.json` and the README numbers. If 1,024 instances get more than about 20% slower, say so in the PR.
 - Add a smoke step that renders two overlapping tracks and checks that a pixel in the overlap has non-zero alpha, so the composite pass is known to run.
 
-### 9. Scene-level tracking metrics: needs a design decision before you code (`scene-metrics`)
+### 9. (Done) Scene-level tracking metrics (`scene-metrics`)
 
 At the moment the viewer only scores matched tracks. Missed targets, false tracks and ID swaps don't appear anywhere, and the viewer can't work them out because unmatched truths are never sent.
 
@@ -128,7 +128,7 @@ Suggested design (confirm with the owner first):
 - Carry them in an optional SS01 trailer, signalled by a header flag or a length check: for example ASCII `SM01` followed by 5 float32 values. Old viewers have to ignore it. Note that `decode` currently checks exact sizes, so this needs a version-tolerance change first.
 - Viewer: add a **GOSPA** plot mode next to ANIS, NEES and Error, and show the counts in the inspector. CSV and SSR2 carry the values through.
 
-Don't start this until the owner has agreed the trailer format.
+**Decision (owner asked for the recommended option, 2026-12-18):** a length-detected trailer after the truth rows: ASCII `SM01` and five float32 values (GOSPA, localisation, missed, false, switches), only on single SS01 frames that have truth. The header has no spare field and a new magic would break every frame, while a trailer is only present when truths are given. Old viewers can't ignore it (their size check is exact), so `monitor(scene_metrics=False)` turns it off. The demo producer and its pinned hashes are unchanged.
 
 ### 10. Smaller items (pick up any time after Phase 1)
 
@@ -154,3 +154,5 @@ Don't start this until the owner has agreed the trailer format.
 - Task 7: flag bit 2 is not fully backwards compatible. Old viewers ignore the bit, but they throw on the NaN scores and drop the frame, so the formats page says to use matching versions. Only particle tracks without a usable measurement prediction produce such rows.
 - Task 7: ANIS alerts are frequent on the example's 300-particle tracks because the sample covariance is noisy. More particles help.
 - Task 8: the viewer no longer sorts instances when OIT is on (the default). `gaussian.wgsl` keeps `shade()` shared by the sorted `gaussian` and the `gaussianOit` entry points. The OIT weight uses `cam.forward.w` (the camera range, now uploaded in `uniforms[15]`) to normalise distance. The sorted path stays behind `?oit=0`. Benchmark (Intel gen-12lp, 1,024 instances): 6.1 ms sorted, 6.5 ms OIT median, about 7% slower, under the 20% threshold. Run-to-run noise on this machine is large (an earlier sorted run gave 4.0 ms at 1,024), so compare the two columns from one run. The smoke test checks the canvas centre pixel with two overlapping tracks in both modes.
+- Task 9: GOSPA is computed in `monitor.py` with `linear_sum_assignment` rather than through Stone Soup's `GOSPAMetric`, because the trailer needs counts and that class reports missed and false costs in powers of c. A test checks the distance and parts against `GOSPAMetric.compute_gospa_metric`. ID switches use the monitor's own truth association (`truth_gate`, sticky links), so they agree with the truth overlay; missed and false counts use the GOSPA assignment and cut-off, which defaults to the same distance.
+- Task 9: the old roadmap text said old viewers "have to ignore" the trailer. That isn't possible with the shipped decoder, which rejects any unexpected length. The docs and CHANGELOG say so and point to `scene_metrics=False`.

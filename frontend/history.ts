@@ -80,11 +80,19 @@ function decimal(value: number) {
   return String(f);
 }
 
+function sceneColumns(scene: Frame["scene"]) {
+  if (!scene) return ["", "", "", ""];
+  return [scene.gospa, scene.missed, scene.false, scene.switches].map(decimal);
+}
+
 export function csv(frames: Frame[], id: number) {
   const independent = frames.some((f) => f.pair);
+  // Scene metrics belong to the frame, so each row repeats its frame's values.
+  const scened = frames.some((f) => f.scene);
   const header =
     "sequence,time_s,track_id,east_m,ve_mps,north_m,vn_mps,up_m,vu_mps,nis,anis,anis_upper,alert," +
-    (independent ? "nees" : "nees_ekf,nees_ukf");
+    (independent ? "nees" : "nees_ekf,nees_ukf") +
+    (scened ? ",gospa_m,missed_truths,false_tracks,id_switches" : "");
   const rows = review(frames, id).samples.flatMap((t, i) =>
     t
       ? [
@@ -98,6 +106,7 @@ export function csv(frames: Frame[], id: number) {
               const value = tracks?.find((v) => v.id === id)?.nees;
               return Number.isFinite(value) ? String(value) : "";
             }),
+            ...(scened ? sceneColumns(frames[i].scene) : []),
           ].join(","),
         ]
       : [],

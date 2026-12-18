@@ -19,7 +19,10 @@ from stonesoup.types.update import GaussianStateUpdate, ParticleStateUpdate
 from .stream import HEADER, SharedFeed, StoneSoupWebGPUStream, frame_server, radar_residual
 
 
-def _truth_rows(source, stamp, states, links, gate):
+SCENE = struct.Struct("<4s5f")  # SM01 trailer: GOSPA, localisation, missed, false, switches
+
+
+def _truth_vectors(source, stamp):
     if isinstance(source, GroundTruthReader):
         paths = source.groundtruth_paths  # Never advance the detector's simulator.
     else:
@@ -38,7 +41,10 @@ def _truth_rows(source, stamp, states, links, gate):
             padded[:4] = v
             v = padded
         vectors[path.id] = v
+    return vectors
 
+
+def _truth_rows(vectors, states, links, gate):
     rows = np.full((len(states), 6), np.nan, dtype="<f4")
     keys, ids = list(states), list(vectors)
     previous = links.copy()
@@ -70,6 +76,27 @@ def _truth_rows(source, stamp, states, links, gate):
             links[keys[i]] = ids[j]
             rows[i] = vectors[ids[j]]
     return rows.tobytes()
+
+
+def _gospa(estimates, truths, cutoff, order):
+    """GOSPA with alpha = 2 between position arrays, split into its parts.
+
+    Returns (distance, localisation, missed, false). distance**order equals
+    localisation**order + cutoff**order / 2 * (missed + false).
+    """
+    m, n = len(estimates), len(truths)
+    matched = 0
+    local = 0.0
+    if m and n:
+        distances = cdist(estimates, truths)
+        rows, cols = linear_sum_assignment(np.minimum(distances, cutoff) ** order)
+        pairs = distances[rows, cols]
+        pairs = pairs[pairs < cutoff]
+        matched = pairs.size
+        local = float(np.sum(pairs ** order))
+    missed, false = n - matched, m - matched
+    total = local + cutoff ** order / 2 * (missed + false)
+    return total ** (1 / order), local ** (1 / order), missed, false
 
 
 def _moments(state):
@@ -106,8 +133,10 @@ def _label(track):
 
 
 class _Encoder:
-    def __init__(self, truth_gate, coast, label):
+    def __init__(self, truth_gate, coast, label, gospa=None):
         self.previous = None
+        self.gospa = gospa  # (cutoff, order) adds the SM01 trailer when truths are given
+        self.owners = {}  # Truth ID -> track key it was last linked to
         self.coast = coast
         self.label = label or _label
         self.labels = {}
@@ -217,8 +246,24 @@ class _Encoder:
         else:
             packet = stream.plot_tracks(states, scores, seconds, coasting=coasting, unscored=unscored)
         if truths is not None:
-            packet += _truth_rows(truths, stamp, states, self.links, self.truth_gate)
+            vectors = _truth_vectors(truths, stamp)
+            packet += _truth_rows(vectors, states, self.links, self.truth_gate)
+            if self.gospa is not None:
+                packet += self.scene(states, vectors)
         return packet, len(states), len(ids)
+
+
+    def scene(self, states, vectors):
+        # A switch is a truth now linked to a different track than last time it was linked.
+        switches = 0
+        for key, truth in self.links.items():
+            if self.owners.get(truth, key) != key:
+                switches += 1
+            self.owners[truth] = key
+        estimates = [np.asarray(s.state_vector, dtype=float).ravel()[::2] for s in states.values()]
+        truths = [v[::2].astype(float) for v in vectors.values()]
+        distance, local, missed, false = _gospa(estimates, truths, *self.gospa)
+        return SCENE.pack(b"SM01", distance, local, missed, false, switches)
 
 
 def _validate_pair(tracker, compare):
@@ -244,11 +289,12 @@ def _scans(tracker, compare):
                       for _, rows in outputs]
 
 
-def _frames(tracker, truths=None, compare=None, truth_gate=200.0, *, coast=False, label=None, metadata=None):
+def _frames(tracker, truths=None, compare=None, truth_gate=200.0, *, coast=False, label=None, metadata=None,
+            gospa=None):
     if truths is not None and not callable(truths) and not isinstance(truths, GroundTruthReader):
         if iter(truths) is truths:
             truths = tuple(truths)
-    a, b = _Encoder(truth_gate, coast, label), _Encoder(truth_gate, coast, label)
+    a, b = (_Encoder(truth_gate, coast, label, gospa) for _ in range(2))
     for tick, (stamp, groups) in enumerate(_scans(tracker, compare)):
         if not tick:
             start = stamp
@@ -329,7 +375,8 @@ class MonitorHandle:
                 'allow="local-network-access; fullscreen"></iframe>')
 
 
-async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, truth_gate, coast, label, attribution, handle=None):
+async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, truth_gate, coast, label, attribution,
+               gospa, handle=None):
     info = {"format_version": 1, "mode": "live", "scenario": name,
             "truth_gate_m": truth_gate, "rate_hz": rate_hz, "filters": [name], "producer": {"name": name}}
     feed = SharedFeed()
@@ -340,7 +387,11 @@ async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, com
                     scenario=" vs ".join(labels))
     if attribution:
         info["attribution"] = attribution
-    frames = _frames(tracker, truths, compare, truth_gate, coast=coast, label=label, metadata=info)
+    if truths is None:
+        gospa = None
+    if gospa is not None:
+        info["gospa"] = {"cutoff_m": gospa[0], "order": gospa[1], "alpha": 2}
+    frames = _frames(tracker, truths, compare, truth_gate, coast=coast, label=label, metadata=info, gospa=gospa)
     loop = asyncio.get_running_loop()
     stopping = asyncio.Event()
     try:
@@ -380,7 +431,8 @@ async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, com
 
 def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allow_origins=(),
             block=True, compare=None, compare_name="B", truth_gate: float = 200.0,
-            coast=True, label=None, attribution=None):
+            coast=True, label=None, attribution=None, scene_metrics=True,
+            gospa_cutoff: float | None = None, gospa_order: float = 1.0):
     """Broadcast one scan per tick on loopback until the tracker ends.
 
     By default this blocks. In Jupyter, pass block=False for a MonitorHandle
@@ -399,14 +451,23 @@ def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allo
     or a function returning paths for a timestamp. truth_gate sets the maximum
     association distance in metres for both trackers (default 200).
     Each tracker may encode up to 1,024 rows per scan.
+    With truths and scene_metrics=True each scan also carries GOSPA (alpha 2,
+    cut-off gospa_cutoff metres, default truth_gate, and order gospa_order),
+    missed truths, false tracks and ID switches in an SM01 trailer.
     """
     if not isfinite(truth_gate) or truth_gate <= 0:
         raise ValueError("truth_gate must be positive and finite")
     if not isfinite(rate_hz) or rate_hz <= 0:
         raise ValueError("rate_hz must be positive and finite")
+    cutoff = truth_gate if gospa_cutoff is None else gospa_cutoff
+    if not isfinite(cutoff) or cutoff <= 0:
+        raise ValueError("gospa_cutoff must be positive and finite")
+    if not isfinite(gospa_order) or gospa_order < 1:
+        raise ValueError("gospa_order must be finite and at least 1")
+    gospa = (float(cutoff), float(gospa_order)) if scene_metrics else None
     if compare is not None:
         _validate_pair(tracker, compare)
-    args = tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, truth_gate, coast, label, attribution
+    args = tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, truth_gate, coast, label, attribution, gospa
     if not block:
         return MonitorHandle(*args)
     try:

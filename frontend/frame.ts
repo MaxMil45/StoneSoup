@@ -55,9 +55,12 @@ function decodeSS01(buf: ArrayBuffer, ukf = false, singleOnly = false) {
     n = d.getUint32(8, true),
     size = 16 + 128 * n;
   const paired = buf.byteLength === 2 * size + 24 * n;
-  const singleTruth = buf.byteLength === size + 24 * n;
+  // A single frame with truth may end with an SM01 scene trailer.
+  const scened = buf.byteLength === size + 24 * n + 24;
+  const singleTruth = scened || buf.byteLength === size + 24 * n;
   if ((singleOnly && paired) || n > 1024 || (!paired && !singleTruth && buf.byteLength !== size))
     throw Error("Invalid frame size");
+  const scene = scened ? unpackScene(buf, size + 24 * n) : undefined;
   const base = unpack(buf, 0, size);
   const other = paired ? unpack(buf, size, size) : undefined;
   if (
@@ -91,11 +94,35 @@ function decodeSS01(buf: ArrayBuffer, ukf = false, singleOnly = false) {
     ekf,
     sigma,
     truth,
+    scene,
     raw: buf,
   };
 }
 
-type Single = Pick<ReturnType<typeof decodeSS01>, "tracks" | "truth">;
+export type Scene = {
+  gospa: number;
+  localisation: number;
+  missed: number;
+  false: number;
+  switches: number;
+};
+
+// SM01 then five float32: GOSPA, localisation, missed truths, false tracks, ID switches.
+function unpackScene(buf: ArrayBuffer, offset: number): Scene {
+  const d = new DataView(buf, offset, 24);
+  if (d.getUint32(0, true) !== 0x31304d53) throw Error("Invalid scene trailer");
+  const [gospa, localisation, missed, falseTracks, switches] = [4, 8, 12, 16, 20].map(
+    (o) => d.getFloat32(o, true),
+  );
+  if (
+    ![gospa, localisation].every((x) => Number.isFinite(x) && x >= 0) ||
+    ![missed, falseTracks, switches].every((x) => Number.isInteger(x) && x >= 0 && x <= 2 ** 24)
+  )
+    throw Error("Invalid scene trailer");
+  return { gospa, localisation, missed, false: falseTracks, switches };
+}
+
+type Single = Pick<ReturnType<typeof decodeSS01>, "tracks" | "truth" | "scene">;
 type Frame = ReturnType<typeof decodeSS01> & { pair?: Single[] };
 
 export function decode(buf: ArrayBuffer, ukf = false): Frame {
@@ -110,7 +137,7 @@ export function decode(buf: ArrayBuffer, ukf = false): Frame {
   const b = decodeSS01(buf.slice(end + 4), false, true);
   if (a.seq !== b.seq || a.time !== b.time)
     throw Error("Unmatched tracker frames");
-  const pair = [a, b].map(({ tracks, truth }) => ({ tracks, truth }));
+  const pair = [a, b].map(({ tracks, truth, scene }) => ({ tracks, truth, scene }));
   return { ...a, ...pair[Number(ukf)], pair, raw: buf };
 }
 
