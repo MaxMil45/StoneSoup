@@ -2,17 +2,18 @@
 
 Written 2026-12-18 against `main` at `bf1b0a0` (v0.1.0 is the only release, so everything from #7 onward is unreleased).
 
-Do the tasks in order, one branch and one PR each, the same way PRs #1 to #15 were done. Phase 1 has to come first because the later tasks change code that currently has no test coverage beyond `backend/check.py` and a local-only smoke run.
+Do the tasks in order, one branch and one PR each, the same way PRs #1 to #15 were done.
+
+**Status (2026-12-18):** tasks 1 to 5 are done (PRs #16 to #20). Task 6 is next.
 
 ## Rules for every task
 
 - Branch from up-to-date `main`. Use the branch name given with the task.
-- Don't change the wire formats (SS01, SSP1, SSR1, SSR2) or the pinned packet hashes in `backend/check.py` unless the task says so. If a hash changes when it shouldn't, stop and work out why. Don't just update the hash.
+- Don't change the wire formats (SS01, SSP1, SSR1, SSR2) or the pinned packet hashes in `tests/test_packets.py` unless the task says so. If a hash changes when it shouldn't, stop and work out why. Don't just update the hash.
 - Before opening the PR, run everything below and make sure it passes:
-  - `python backend/check.py` (pytest instead once task 1 lands)
-  - `npm run build` in `frontend`
+  - `pytest` from the repo root (after `pip install -e ".[test]"`)
+  - `npm run build` and `npm test` in `frontend`
   - `npm run smoke` in `frontend` (needs port 8765 free and Chrome installed)
-  - the frontend unit tests, once task 2 lands
 - Keep the README accurate. It is precise and full of numbers. If behaviour changes, change the sentence that describes it, and don't add marketing language.
 - Stay inside the task. If you find something else, add it to "Found along the way" at the bottom of this file.
 
@@ -20,7 +21,7 @@ Do the tasks in order, one branch and one PR each, the same way PRs #1 to #15 we
 
 ## Phase 1: tests and safety net
 
-### 1. Move the backend checks to pytest and cover `monitor.py` (`tests-pytest`)
+### 1. (Done) Move the backend checks to pytest and cover `monitor.py` (`tests-pytest`)
 
 Right now `backend/check.py` is one script that checks everything with plain asserts, and nothing tests `stonesoup_webgpu/monitor.py` directly apart from the ADS-B and comparison paths.
 
@@ -38,7 +39,7 @@ Right now `backend/check.py` is one script that checks everything with plain ass
 
 **Done when:** CI runs pytest, every old assertion still exists somewhere, and `test_monitor.py` has at least the cases above.
 
-### 2. Frontend unit tests (`tests-vitest`)
+### 2. (Done) Frontend unit tests (`tests-vitest`)
 
 `frame.ts`, `consistency.ts` and `history.ts` are pure functions with no tests.
 
@@ -56,7 +57,7 @@ Right now `backend/check.py` is one script that checks everything with plain ass
 
 **Done when:** `npm test` passes locally and in CI.
 
-### 3. Run the Chrome smoke test in CI (`ci-smoke`)
+### 3. (Done) Run the Chrome smoke test in CI (`ci-smoke`)
 
 `smoke.mjs` launches `channel: "chrome"` with SwiftShader. `ubuntu-latest` runners already have Google Chrome installed.
 
@@ -66,7 +67,7 @@ Right now `backend/check.py` is one script that checks everything with plain ass
 
 **Done when:** the smoke job either passes in CI or is marked continue-on-error with the reason written down.
 
-### 4. Split `frontend/main.ts` (`split-main`)
+### 4. (Done) Split `frontend/main.ts` (`split-main`)
 
 `main.ts` is about 40 KB in one module. Do this as a pure refactor with no behaviour change, and only after tasks 2 and 3, so the smoke test can catch regressions.
 
@@ -80,7 +81,7 @@ Right now `backend/check.py` is one script that checks everything with plain ass
 
 ## Phase 2: release
 
-### 5. Publish v0.2.0 to PyPI (`release-0.2`)
+### 5. (Done) Publish v0.2.0 to PyPI (`release-0.2`)
 
 `stonesoup-webgpu` isn't taken on PyPI yet (checked 2026-12-18). Right now the only install route is `pip install git+https://...`.
 
@@ -141,6 +142,9 @@ Don't start this until the owner has agreed the trailer format.
 
 - Task 1: the brief says `label(track)` wins and metadata comes next. In `monitor.py` a `label` callable *replaces* the metadata lookup (returning None means no label). README matches the code, so the tests follow the code.
 - Task 1: `backend/check.py` was deleted. The backend tests import the `backend/stream.py` shim, so it stays covered. Later references to `python backend/check.py` mean `pytest`.
-- Task 3: `smoke` runs in CI with `continue-on-error: true`. On `ubuntu-latest` Chrome starts and `navigator.gpu` exists, but the viewer usually ends OFFLINE with "WebGPU device lost (destroyed) Device was destroyed". One run did reach the rendering stage before failing. Tried without success: `--use-webgpu-adapter=swiftshader`, `--enable-features=Vulkan`, `--ignore-gpu-blocklist`, `--disable-gpu-sandbox`, `--no-sandbox`, `--disable-gpu-watchdog` and an 800 x 520 viewport. Untried ideas: a different runner image, `xvfb-run` with headed Chrome, or Playwright's bundled Chromium instead of `channel: "chrome"`.
+- Task 3: on `ubuntu-latest` Chrome has no GPU and destroyed the WebGPU device ("WebGPU device lost (destroyed)") before the first frame. A probe of six browser setups found the fix: `--enable-features=Vulkan --use-vulkan=swiftshader --use-webgpu-adapter=swiftshader --disable-vulkan-surface`, which `smoke.mjs` adds when `CI` is set. Headed Chrome under `xvfb-run` also passed with those flags. Without them, headless Chrome, headed Chrome under `xvfb-run` and Playwright's Chromium all failed. The smoke job now gates merges.
 - Task 3: the smoke test now waits up to 60 s for the first connection (the cold producer cache computes the loop on demand) and prints `#status`, `#state`, `#time`, `#notice` and `#count` on any failure.
 - Task 4: `main.ts` is now 15 lines. The split is `dom.ts`, `state.ts` (shared mutable `state` object and the history buffer), `metadata.ts` (labels and source text), `camera.ts`, `scene.ts` (line and label building), `renderer.ts`, `connection.ts`, `session.ts`, `playback.ts` and `inspector.ts`. Module-level `let` variables that several modules touch became fields on `state` and `cam`, so those lines changed by prefix only. The production bundle grew from 30.85 kB to 32.90 kB (+6.7%, gzip 13.54 to 13.95 kB) because exported names and property prefixes don't minify. Smoke screenshots before and after are identical apart from the frame-time readout.
+- Task 5: PyPI renders the README, where relative links are dead, so the README's links to `examples/` and `frontend/` files are now absolute GitHub URLs. Keep new README links absolute, including in task 6. In-page `#anchor` links only work on GitHub.
+- Task 5: the roadmap's first changelog list wrongly included Jupyter and ground truth with NEES. Both were already in v0.1.0, so the 0.2.0 entry leaves them out.
+- Task 5: the changelog is dated 2026-12-18. Change the date if the tag is pushed on another day.

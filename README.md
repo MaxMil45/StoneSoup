@@ -10,13 +10,13 @@ A live, GPU-rendered consistency monitor for [Stone Soup](https://github.com/dst
 
 **Share a session as a link:** put the `.ssr` anywhere served over HTTPS with CORS, such as a file in a GitHub repo, and add it as `?recording=`. For example, this link opens the radar sample: [maxmil45.github.io/StoneSoup/?recording=…radar.ssr](https://maxmil45.github.io/StoneSoup/?recording=https%3A%2F%2Fraw.githubusercontent.com%2FMaxMil45%2FStoneSoup%2Fmain%2Fexamples%2Fradar.ssr). The recording is fetched by the viewer's browser and nothing is uploaded.
 
-**Monitor your tracker:** `pip install git+https://github.com/MaxMil45/StoneSoup`, then `monitor(tracker)`. See [Monitor your own Stone Soup tracker](#monitor-your-own-stone-soup-tracker).
+**Monitor your tracker:** `pip install stonesoup-webgpu`, then `monitor(tracker)`. See [Monitor your own Stone Soup tracker](#monitor-your-own-stone-soup-tracker).
 
 The bundled demo renders a deterministic 40-second Stone Soup simulation on a loop or opens a local recording. Each WebSocket client starts at zero with its own playback clock. The default demo computes the 800 paired frames once on demand in a worker thread and shares the cached packets across clients and loops. The UI uses WebGPU only.
 
 ## Inspect the example without Python
 
-Open the [hosted viewer](https://maxmil45.github.io/StoneSoup/) and choose **Samples → Linear · unmodelled turn**, or locally run `npm ci` and `npm run dev` in frontend and open [turn.ssr](examples/turn.ssr) with **Open session** or by dropping it on the page. **Samples → Radar · EKF vs UKF** is [radar.ssr](examples/radar.ssr), a full radar loop recorded as SSR2 with its scenario metadata. Press Play or scrub to 19.15 s. Select T-01 and click **Follow**. The violet cross and trail show the simulated position and true path. The connecting segment shows the displacement from the estimate. Toggle **Truth** to hide the overlay.
+Open the [hosted viewer](https://maxmil45.github.io/StoneSoup/) and choose **Samples → Linear · unmodelled turn**, or locally run `npm ci` and `npm run dev` in frontend and open [turn.ssr](https://github.com/MaxMil45/StoneSoup/blob/main/examples/turn.ssr) with **Open session** or by dropping it on the page. **Samples → Radar · EKF vs UKF** is [radar.ssr](https://github.com/MaxMil45/StoneSoup/blob/main/examples/radar.ssr), a full radar loop recorded as SSR2 with its scenario metadata. Press Play or scrub to 19.15 s. Select T-01 and click **Follow**. The violet cross and trail show the simulated position and true path. The connecting segment shows the displacement from the estimate. Toggle **Truth** to hide the overlay.
 
 The inspector compares instantaneous Euclidean position errors in metres. Click **EKF** or **UKF** to switch all estimates, covariance shells, alerts, history and CSV output. Both filters receive the same observations and prior. The constant-velocity and Cartesian measurement models are linear, so the extended and unscented filters agree within floating-point precision. The unmodeled turn affects both. At 19.15 s the position error is about 355.47 m.
 
@@ -50,8 +50,10 @@ Data: adsb.lol (ODbL)
 Install with Python 3.11 or newer:
 
 ```bash
-pip install git+https://github.com/MaxMil45/StoneSoup
+pip install stonesoup-webgpu
 ```
+
+To try changes that are not released yet, install from the repository instead: `pip install git+https://github.com/MaxMil45/StoneSoup`.
 
 Pass an existing Stone Soup tracker (anything yielding `(time, tracks)`, such as `MultiTargetTracker`) to the monitor, then open the [hosted viewer](https://maxmil45.github.io/StoneSoup/) or a local one:
 
@@ -94,11 +96,11 @@ The monitor iterates `tracker_a.detector` once and calls both trackers' `update_
 
 The root feed carries tracker A. Open `/compare` (the viewer default) for both. The inspector compares track and alert counts, plus matched counts, ANEES with its 95% interval and mean position error when truth is available. Select a tracker to switch the scene, history and CSV, which has one `nees` column in this mode. Metadata reports `comparison: "trackers"` and lists `filters`, `active_tracks` and `total_tracks_created` in A, B order.
 
-Run `python examples/compare_trackers.py` or choose **Samples → Two trackers · process noise** to open [compare.ssr](examples/compare.ssr). Both trackers use GNN assignment. High Q assumes more process noise and requires five hits for confirmation instead of three. Run `python examples/compare_trackers.py --record` to regenerate the 240-scan sample with seed 42.
+Run `python examples/compare_trackers.py` or choose **Samples → Two trackers · process noise** to open [compare.ssr](https://github.com/MaxMil45/StoneSoup/blob/main/examples/compare.ssr). Both trackers use GNN assignment. High Q assumes more process noise and requires five hits for confirmation instead of three. Run `python examples/compare_trackers.py --record` to regenerate the 240-scan sample with seed 42.
 
 ### In Jupyter
 
-Run the [example notebook](examples/notebook.ipynb) with a local kernel.
+Run the [example notebook](https://github.com/MaxMil45/StoneSoup/blob/main/examples/notebook.ipynb) with a local kernel.
 Display the handle to see the viewer. If the browser blocks the embed, use the **Open viewer** link.
 In a later cell, call `handle.stop()` to release the port or `handle.wait()` to wait for completion.
 Both methods re-raise tracker errors.
@@ -226,7 +228,7 @@ An SSR1 recording starts with the four ASCII bytes SSR1, followed by repeated li
 
 ## Benchmark
 
-From frontend run `npm run benchmark` with Chrome installed. The script requests a high-performance adapter, reports the actual adapter, and writes [benchmark-results.json](frontend/benchmark-results.json). It renders 25, 100, 400 and 1,024 synthetic instances at 1280 × 720 using the production Gaussian shader. The CPU computes the Cholesky factor before timing, as the viewer does when decoding a frame. Each case uses ten warmups and 100 timed submissions. Wall time covers state upload, encoding, offscreen draw and queue completion. It excludes the grid, browser presentation, HUD, simulation and socket. These timings measure neither isolated GPU execution nor end-to-end FPS.
+From frontend run `npm run benchmark` with Chrome installed. The script requests a high-performance adapter, reports the actual adapter, and writes [benchmark-results.json](https://github.com/MaxMil45/StoneSoup/blob/main/frontend/benchmark-results.json). It renders 25, 100, 400 and 1,024 synthetic instances at 1280 × 720 using the production Gaussian shader. The CPU computes the Cholesky factor before timing, as the viewer does when decoding a frame. Each case uses ten warmups and 100 timed submissions. Wall time covers state upload, encoding, offscreen draw and queue completion. It excludes the grid, browser presentation, HUD, simulation and socket. These timings measure neither isolated GPU execution nor end-to-end FPS.
 
 ## CI
 
