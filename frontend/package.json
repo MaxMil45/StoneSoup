@@ -7,6 +7,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "budget": "node budget.mjs",
     "visual": "node visual.mjs",
     "smoke": "npm run build && node smoke.mjs",
     "benchmark": "node benchmark.mjs"

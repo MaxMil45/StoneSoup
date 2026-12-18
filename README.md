@@ -75,6 +75,8 @@ For a remote producer with bundled assets on port 8765, run `ssh -N -L 127.0.0.1
 
 For the Canvas 2D regression test, run `npx playwright-core install --only-shell chromium`, `npm run build` and `npm run visual` in frontend. The comparison isolates the radar canvas at frame 383. Review the PNGs in `visual-results/` before regenerating the baseline with `npm run visual -- --update`.
 
+Run `npm run budget` in frontend after the hosted build. CI allows 10% growth over each reviewed `budget.json` baseline for gzip JS, gzip CSS and raw sample bytes. It reports the median of nine radar recording decodes after two warmups. Throughput is informational because runner speeds vary.
+
 Published wheels and source distributions (`sdist`) bundle the built static viewer assets (`index.html`, JS and CSS, about 64 KiB compressed inside the wheel) under `stonesoup_webgpu._viewer` (`stonesoup_webgpu.viewer_dir()`), so rebuilding from an sdist needs no Node. To keep the wheel small, the 9.3 MiB of example `.ssr` recordings are omitted from the bundled wheel and its **Samples** menu is hidden accordingly; the hosted viewer at https://maxmil45.github.io/StoneSoup/ keeps all three samples. From a Git checkout or editable install (`pip install -e .`), run `python scripts/stage_viewer.py` (requires Node 24+) if you want to populate `stonesoup_webgpu/_viewer` locally.
 
 Pass an existing Stone Soup tracker (anything yielding `(time, tracks)`, such as `MultiTargetTracker`) to the monitor, then open the [hosted viewer](https://maxmil45.github.io/StoneSoup/) or a local one:
