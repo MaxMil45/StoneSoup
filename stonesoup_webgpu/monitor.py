@@ -29,7 +29,7 @@ MAX_GOSPA_ORDER = 10.0
 SCENE = struct.Struct("<4s5f")  # SM01 trailer: GOSPA, localisation, missed, false, switches
 
 
-def _truth_vectors(source, stamp):
+def _truth_vectors(source, stamp, dimensions=None):
     if isinstance(source, GroundTruthReader):
         paths = source.groundtruth_paths  # Never advance the detector's simulator.
     else:
@@ -43,6 +43,8 @@ def _truth_vectors(source, stamp):
         v = np.asarray(state.state_vector, dtype="<f4").ravel()
         if v.size not in (4, 6) or not np.isfinite(v).all():
             raise ValueError("Expected a finite 4D or 6D ground truth state")
+        if dimensions is not None:
+            dimensions[path.id] = v.size
         if v.size == 4:
             padded = np.zeros(6, dtype="<f4")
             padded[:4] = v
@@ -332,6 +334,8 @@ class _Encoder:
     def encode(self, tick, stamp, seconds, tracks, truths):
         previous, self.previous = self.previous, stamp
         ids, stream = self.ids, self.stream
+        dimensions = {}
+        truth_dims: dict = {}
         states, scores, coasting, unscored = {}, {}, set(), set()
         for track in tracks:
             state = track.state
@@ -393,8 +397,10 @@ class _Encoder:
                 else:
                     scores[key] = score
                     self.noscore.discard(key)
+            jitter = 0.0
             if particle:
                 mean, covar = _moments(state)
+                original = covar
                 covar = _drawable(covar)
                 with np.errstate(over="ignore"):
                     mean_ok = np.isfinite(np.asarray(mean, dtype=float).astype(np.float32)).all()
@@ -403,7 +409,9 @@ class _Encoder:
                     unscored.discard(key)
                     scores.pop(key, None)
                     continue
+                jitter = float(np.max(np.diag(covar - original)))
                 state = GaussianState(mean, covar, timestamp=state.timestamp)
+            dimensions[key] = state.ndim, jitter
             if state.ndim == 4:
                 # The viewer requires a positive definite position covariance.
                 covar = np.pad(state.covar, ((0, 2), (0, 2)))
@@ -442,11 +450,20 @@ class _Encoder:
                 dofs={k: self.dofs[k] for k in states if k in self.dofs},
             )
         if truths is not None:
-            vectors = _truth_vectors(truths, stamp)
+            vectors = _truth_vectors(truths, stamp, truth_dims)
             packet += _truth_rows(vectors, states, self.links, self.truth_gate, stamp)
             # Keep scan-level GOSPA on a common epoch: withhold SM01 if any emitted row is off-stamp.
             if self.gospa is not None and all(state.timestamp == stamp for state in states.values()):
                 packet += self.scene(states, vectors)
+        self.dims = b"".join(
+            struct.pack(
+                "<BBd",
+                dimensions[k][0],
+                truth_dims[self.links[k]] if k in self.links and truths is not None else 0,
+                dimensions[k][1],
+            )
+            for k in states
+        )
         return packet, len(states), len(ids)
 
     def scene(self, states, vectors):
@@ -489,8 +506,19 @@ def _scans(tracker, compare):
 
 
 def _frames(
-    tracker, truths=None, compare=None, truth_gate=200.0, *, coast=False, label=None, metadata=None, gospa=None
+    tracker,
+    truths=None,
+    compare=None,
+    truth_gate=200.0,
+    *,
+    coast=False,
+    label=None,
+    metadata=None,
+    gospa=None,
+    extensions=False,
 ):
+    from .envelope import envelope
+
     if truths is not None and not callable(truths) and not isinstance(truths, GroundTruthReader):
         if iter(truths) is truths:
             truths = tuple(truths)
@@ -510,13 +538,15 @@ def _frames(
         if metadata is not None:
             metadata["labels"] = a.labels.copy()
         if compare is None:
-            yield first
+            yield (envelope(first[0], DIMS=a.dims), first[1], first[2]) if extensions else first
             continue
         second = b.encode(tick, stamp, seconds, groups[1], paths)
         if metadata is not None:
             metadata["compare_labels"] = b.labels.copy()
         left, right = first[0], second[0]
         packet = b"SSP1" + struct.pack("<I", len(left)) + left + struct.pack("<I", len(right)) + right
+        if extensions:
+            packet = envelope(packet, DIMS=a.dims + b.dims)
         yield packet, [first[1], second[1]], [first[2], second[2]]
 
 
@@ -624,11 +654,12 @@ async def _run(
     attribution,
     gospa,
     origin=None,
+    extensions=False,
     *,
     handle=None,
 ):
     info = {
-        "format_version": 1,
+        "format_version": 2 if extensions else 1,
         "mode": "live",
         "scenario": name,
         "truth_gate_m": truth_gate,
@@ -651,7 +682,17 @@ async def _run(
         gospa = None
     if gospa is not None:
         info["gospa"] = {"cutoff_m": gospa[0], "order": gospa[1], "alpha": 2}
-    frames = _frames(tracker, truths, compare, truth_gate, coast=coast, label=label, metadata=info, gospa=gospa)
+    frames = _frames(
+        tracker,
+        truths,
+        compare,
+        truth_gate,
+        coast=coast,
+        label=label,
+        metadata=info,
+        gospa=gospa,
+        extensions=extensions,
+    )
     loop = asyncio.get_running_loop()
     stopping = asyncio.Event()
     try:
@@ -689,7 +730,14 @@ async def _run(
                 total_tracks_created=total,
                 lag_ms=round(max(0, loop.time() - deadline) * 1000, 2),
             )
-            single = packet if compare is None else packet[8 : 8 + struct.unpack_from("<I", packet, 4)[0]]
+            single = packet
+            if compare is not None:
+                from .envelope import envelope, unwrap
+
+                message, blocks = unwrap(packet)
+                single = message[8 : 8 + struct.unpack_from("<I", message, 4)[0]]
+                if extensions:
+                    single = envelope(single, DIMS=blocks["DIMS"][: 10 * active[0]])
             feed.publish(single, packet)
             if handle is not None:
                 import json
@@ -741,9 +789,11 @@ def monitor(
     gospa_cutoff: float | None = None,
     gospa_order: float = 1.0,
     origin=None,
+    extensions=False,
 ):
     """Broadcast one scan per tick on loopback until the tracker ends.
 
+    Set extensions=True to wrap each complete stream message in SSX1.
     By default this blocks. In Jupyter, pass block=False for a MonitorHandle
     with url, viewer_url, running, stop() and wait().
 
@@ -806,6 +856,7 @@ def monitor(
         attribution,
         gospa,
         origin,
+        extensions,
     )
     if not block:
         return MonitorHandle(*args)

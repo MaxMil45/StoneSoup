@@ -1,5 +1,5 @@
 import { type PlotMode, summarizePlot } from "./a11y.ts";
-import { interval, nisBound } from "./consistency.ts";
+import { band, ensemble, nisBound } from "./consistency.ts";
 import { lostFramesBefore } from "./controller.ts";
 import { pos } from "./camera.ts";
 import { button, el, pick, slider } from "./dom.ts";
@@ -48,16 +48,17 @@ function trackerSummary(pair: NonNullable<Frame["pair"]>) {
     const column = document.createElement("div");
     const lines = [tracks.length + " tracks", tracks.filter(t => t.flags & 1).length + " alerts"];
     if (withTruth) {
-      let count = 0, score = 0, distance = 0;
+      const stats = ensemble(tracks,truth);
+      let count = 0, distance = 0;
       truth?.forEach((row, j) => {
         if (!row) return;
         count++;
-        score += tracks[j].nees;
+
         distance += Math.hypot(...pos(tracks[j].mean).map((x, k) => x - row[k * 2]));
       });
       lines.push(count + " matched",
-        "ANEES " + (count && Number.isFinite(score) ? (score / count).toFixed(2) : "-"),
-        "95% " + (count ? interval(count).map(x => x.toFixed(2)).join("-") : "-"),
+        "ANEES " + (Number.isFinite(stats.mean) ? stats.mean.toFixed(2) : "-"),
+        "95% " + (stats.count ? stats.bounds.map(x => x.toFixed(2)).join("-") : "-"),
         "Mean " + (count ? (distance / count).toFixed(1) + " m" : "-"));
     }
     if (scene)
@@ -120,16 +121,16 @@ export function inspect(frame: Frame) {
   }
   if (matched) {
     const format = (x: number) => Number.isFinite(x) ? x.toFixed(2) : "\u2014";
-    const average = (rows: typeof tracks) =>
-      format(rows.reduce((sum, row, j) =>
-        sum + (frame.truth?.[j] ? row.nees : 0), 0) / matched);
-    el("nees").textContent = "NEES " + format(t.nees) + " (95% 1.24-14.45)";
+    const stats = ensemble(tracks,frame.truth);
+    const average = (rows: typeof tracks) => format(ensemble(rows,frame.truth).mean);
+    el("nees").textContent = "NEES " + format(t.nees) + " (95% " + band(t).map(format).join("-") + ")" +
+      (t.legacy ? " illustrative 6D" : t.jitter ? " regularised" : t.stateDim!==t.truthDim ? " dimension mismatch" : "");
     el("anees").textContent = frame.sigma
       ? "ANEES  EKF " + average(frame.ekf) + " / UKF " + average(frame.sigma)
       : "ANEES " + average(tracks);
     el("bounds").textContent =
-      "95% " + matched + (frame.sigma ? " TRACKS  " : " MATCHED  ") +
-      interval(matched).map(format).join("-");
+      "95% " + stats.count + (frame.sigma ? " TRACKS  " : " MATCHED  ") +
+      stats.bounds.map(format).join("-");
   }
   if (actual && frame.sigma) {
     const error = (mean: ArrayLike<number>) =>
@@ -388,7 +389,10 @@ function drawPlot(frame: Frame) {
       })()
     : "";
   const reference = mode === "NEES"
-    ? `<rect width="220" y="${y(14.449)}" height="${y(1.237)-y(14.449)}" fill="${alertStroke}22" stroke="${alertStroke}88"/>`
+    ? samples.map(({track},i)=>{
+        const [lo,hi]=band(track);
+        return Number.isFinite(hi) ? `<rect x="${(100-samples.length+i)*2.2}" width="2.2" y="${y(hi)}" height="${y(lo)-y(hi)}" fill="${alertStroke}33"/>` : "";
+      }).join("")
     : path(limits, `stroke="${alertStroke}" stroke-dasharray="4 4"`);
   el("plot").innerHTML = reference + path(secondary, `stroke="${otherStroke}" opacity=".55"`) +
     path(primary, `stroke="${accent}"`) + peakMarker;

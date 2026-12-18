@@ -37,6 +37,11 @@ export function connect() {
       if (ws.readyState === WebSocket.OPEN && data && typeof data === "object" && !Array.isArray(data)) {
         for (const key of ["labels", "compare_labels"])
           if (data[key] || state.liveMetadata[key]) data[key] = mergeLabels(state.liveMetadata[key], data[key]);
+        if (Number(data.format_version) > 2) {
+          el("notice").textContent = "Newer format, update the viewer";
+          el("notice").hidden = false;
+          return;
+        }
         state.liveMetadata = data;
         if (!state.recorded) state.revision++;
         if (data.status === "computing" && !state.connected && !state.recorded && !state.renderFailed)
