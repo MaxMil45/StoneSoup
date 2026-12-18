@@ -376,7 +376,7 @@ class MonitorHandle:
 
 
 async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, truth_gate, coast, label, attribution,
-               gospa, handle=None):
+               gospa, origin=None, handle=None):
     info = {"format_version": 1, "mode": "live", "scenario": name,
             "truth_gate_m": truth_gate, "rate_hz": rate_hz, "filters": [name], "producer": {"name": name}}
     feed = SharedFeed()
@@ -387,6 +387,8 @@ async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, com
                     scenario=" vs ".join(labels))
     if attribution:
         info["attribution"] = attribution
+    if origin is not None:
+        info["origin"] = origin
     if truths is None:
         gospa = None
     if gospa is not None:
@@ -429,10 +431,26 @@ async def _run(tracker, truths, port, rate_hz, name, allow_origins, compare, com
                     pass
 
 
+def _origin(origin):
+    if origin is None:
+        return None
+    try:
+        lat, lon, *rest = origin
+        lat, lon = float(lat), float(lon)
+        if len(rest) > 1 or not (isfinite(lat) and isfinite(lon) and abs(lat) <= 90 and abs(lon) <= 180):
+            raise ValueError
+        name = rest[0] if rest else None
+        if name is not None and not isinstance(name, str):
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ValueError("origin must be (lat, lon) or (lat, lon, name) with lat in [-90, 90] and lon in [-180, 180]") from None
+    return {"lat": lat, "lon": lon, **({"name": name} if name else {})}
+
+
 def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allow_origins=(),
             block=True, compare=None, compare_name="B", truth_gate: float = 200.0,
             coast=True, label=None, attribution=None, scene_metrics=True,
-            gospa_cutoff: float | None = None, gospa_order: float = 1.0):
+            gospa_cutoff: float | None = None, gospa_order: float = 1.0, origin=None):
     """Broadcast one scan per tick on loopback until the tracker ends.
 
     By default this blocks. In Jupyter, pass block=False for a MonitorHandle
@@ -443,6 +461,8 @@ def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allo
     this scan are drawn at their own update time. With coast=True a Gaussian
     prediction at the scan stamp preserves ANIS.
     label(track) overrides metadata labels. attribution credits the source.
+    origin=(lat, lon) or (lat, lon, name) places the scene's ENU origin on Earth. It is
+    sent as metadata and the viewer draws a lat/lon graticule and a marker there.
     States are interleaved ENU position/velocity pairs (2D adds zero z/vz with unit variances).
     By default both endpoints receive the same stream. With compare set,
     /compare sends both trackers. Each receives the same scan via update_tracker
@@ -465,9 +485,10 @@ def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allo
     if not isfinite(gospa_order) or gospa_order < 1:
         raise ValueError("gospa_order must be finite and at least 1")
     gospa = (float(cutoff), float(gospa_order)) if scene_metrics else None
+    origin = _origin(origin)
     if compare is not None:
         _validate_pair(tracker, compare)
-    args = tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, truth_gate, coast, label, attribution, gospa
+    args = tracker, truths, port, rate_hz, name, allow_origins, compare, compare_name, truth_gate, coast, label, attribution, gospa, origin
     if not block:
         return MonitorHandle(*args)
     try:

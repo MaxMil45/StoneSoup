@@ -180,20 +180,22 @@ def main():
         parser.error("Use interval >= 1 and a positive radius")
     origin = AIRPORTS[args.airport]
     name = "ADS-B " + args.airport
+    place = {"lat": origin[0], "lon": origin[1], "name": args.airport}
     if args.lat is not None or args.lon is not None:
         if None in (args.lat, args.lon) or not (-90 <= args.lat <= 90 and -180 <= args.lon <= 180):
             parser.error("Supply valid --lat and --lon together")
         origin = args.lat, args.lon
         name = f"ADS-B {args.lat:g}, {args.lon:g}"
+        place = {"lat": args.lat, "lon": args.lon}
     tracker = scans(feed(origin, args.radius, args.interval), origin, args.interval, args.ground)
     if args.record is None:
         monitor(tracker, name=name, coast=True, attribution=CREDIT, port=args.port,
-                rate_hz=1/args.interval)
+                rate_hz=1/args.interval, origin=(place["lat"], place["lon"], place.get("name")))
         return
     if not 1 <= args.record <= 1600:
         parser.error("Record between 1 and 1600 ticks for the viewer")
     info = dict(format_version=1, scenario=name, attribution=CREDIT,
-                rate_hz=1/args.interval, frame_count=args.record)
+                rate_hz=1/args.interval, frame_count=args.record, origin=place)
     frames = _frames(tracker, coast=True, metadata=info)
     with tempfile.TemporaryFile() as body:
         for packet, _, _ in islice(frames, args.record):

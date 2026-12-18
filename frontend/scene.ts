@@ -2,10 +2,11 @@ import { cam, dot, picks, pos } from "./camera.ts";
 import { button, el } from "./dom.ts";
 import { eigen } from "./frame.ts";
 import type { Frame } from "./history.ts";
-import { isDemo, nameOf, trackLabels } from "./metadata.ts";
+import { clean, isDemo, nameOf, trackLabels } from "./metadata.ts";
+import { graticule, graticuleStep, parseOrigin, type Origin, type Tick } from "./ground.ts";
 import { history, state } from "./state.ts";
 
-// 18,724 segments cover the grid (1,830), 1,024 drops + diamonds + ticks (6,144) and selection (<700).
+// 18,724 segments cover the grid (1,830), the origin graticule and marker (<800), 1,024 drops + diamonds + ticks (6,144) and selection (<700).
 export const lines = new Float32Array(1024 * 1024 / 4);
 // lineSize counts floats in lines. The first fixed floats are the grid.
 export const scene = { lineSize: 0, fixed: 0 };
@@ -95,25 +96,31 @@ function motion(t: Frame["tracks"][number]) {
     last = point;
   }
 }
-function circle(x: number, y: number, z: number, r: number, alpha: number) {
+function circle(x: number, y: number, z: number, r: number, alpha: number, color = blue) {
   const start = [x + r, y, z], end = [0, 0, z];
   for (let i = 1; i <= 192; i++) {
     end[0] = x + r * Math.cos((i * Math.PI) / 96);
     end[1] = y + r * Math.sin((i * Math.PI) / 96);
-    line(start, end, alpha);
+    line(start, end, alpha, color);
     start[0] = end[0];
     start[1] = end[1];
   }
 }
 let step = 0, gridOrigin = cam.origin;
+// Graticule labels and the origin marker, rebuilt together with the grid.
+let reference: { origin: Origin; ticks: Tick[] } | undefined, groundRaw: unknown;
+const graticuleColor = [0.52, 0.66, 0.74], markerColor = [0.85, 0.96, 1];
 function updateGrid() {
+  const rawOrigin = (state.recorded ? state.fileMetadata : state.liveMetadata).origin;
+  const changed = rawOrigin !== groundRaw;
+  groundRaw = rawOrigin;
   const raw = cam.range / 65.5;
   const unit = 10 ** Math.floor(Math.log10(raw));
   const next = unit * (raw < 1.5 * unit ? 1 : raw < 3.5 * unit ? 2 : raw < 7.5 * unit ? 5 : 10);
   // Keep a stable grid while panning until the focus approaches its edge.
   if (Math.max(Math.abs(cam.target[0] - cam.origin[0]), Math.abs(cam.target[1] - cam.origin[1])) > 20 * next)
     cam.origin = [cam.target[0], cam.target[1], 0];
-  if (next === step && gridOrigin === cam.origin) return false;
+  if (next === step && gridOrigin === cam.origin && !changed) return false;
   step = next;
   gridOrigin = cam.origin;
   const [x, y] = cam.origin, half = 25 * step;
@@ -125,6 +132,19 @@ function updateGrid() {
   }
   for (let i = 1; i <= 4; i++) circle(x, y, i * 2.5 * step, 5 * step, 0.15);
   for (let i = 1; i <= 5; i++) circle(x, y, 0, i * 5 * step, 0.22);
+  const origin = parseOrigin(rawOrigin);
+  reference = undefined;
+  if (origin) {
+    const box = { xmin: x - half, xmax: x + half, ymin: y - half, ymax: y + half };
+    const { segments, ticks } = graticule(origin, box, graticuleStep(box, origin.lat));
+    for (const [x0, y0, x1, y1] of segments) line([x0, y0, 0], [x1, y1, 0], 0.2, graticuleColor);
+    // A cross inside a ring marks the origin, sized from the grid so it stays visible at any zoom.
+    const r = 0.4 * step;
+    line([-r, 0, 0], [r, 0, 0], 0.8, markerColor);
+    line([0, -r, 0], [0, r, 0], 0.8, markerColor);
+    circle(0, 0, 0, r / 2, 0.8, markerColor);
+    reference = { origin, ticks };
+  }
   scene.fixed = scene.lineSize;
   const km = half >= 500, width = +(2 * half / (km ? 1000 : 1)).toPrecision(3);
   el("extent").textContent = `${width} × ${width} ${km ? "KM" : "M"}`;
@@ -158,7 +178,7 @@ export function buildScene(frame: Frame, focus: Frame["tracks"][number] | undefi
   const showLabels = state.labelChoice ?? (!!trackLabels() && tracks.length <= 80);
   button("labels").ariaPressed = String(showLabels);
   occupied.clear();
-  function label(p: number[], text: string, id?: number, radius = 0, secondary = false) {
+  function label(p: number[], text: string, id?: number, radius = 0, secondary = false, always = false) {
     for (let i = 0; i < 3; i++) v[i] = p[i] - eye[i];
     const z = dot(v, forward);
     if (z <= 0) return;
@@ -171,7 +191,7 @@ export function buildScene(frame: Frame, focus: Frame["tracks"][number] | undefi
     }
     if (!text) return;
     const top = y - 18 - (radius * focal) / z;
-    if (showLabels && x > -300 && x < w && top > -30 && top < h) {
+    if ((showLabels || always) && x > -300 && x < w && top > -30 && top < h) {
       // Reserve small cells for the selected tag and scene annotations first.
       const left = Math.floor((x + 10) / 16);
       const end = Math.ceil((x + 10 + text.length * 7 + (secondary ? 0 : 28)) / 16);
@@ -196,6 +216,7 @@ export function buildScene(frame: Frame, focus: Frame["tracks"][number] | undefi
   }
   label([cam.origin[0], cam.origin[1] + 25 * step, 0], "N ↑");
   label([cam.origin[0] + 25 * step, cam.origin[1], 0], "E →");
+  if (reference) label([0, 0, 0], clean(reference.origin.name ?? "") || "ORIGIN");
   const actual = focus && frame.truth?.[frame.tracks.indexOf(focus)];
   if (state.showTruth && actual) {
     const truth = pos(actual);
@@ -220,6 +241,8 @@ export function buildScene(frame: Frame, focus: Frame["tracks"][number] | undefi
     if (showMarkers) marker(t, p, (depth(t.mean) - eyeDepth) / focal);
     if (!active) label(p, showLabels ? nameOf(t.id) : "", t.id, 0, true);
   }
+  // Graticule labels yield to track labels and don't depend on the Labels toggle.
+  if (reference) for (const t of reference.ticks) label([t.x, t.y, 0], t.text, undefined, 0, true, true);
   if (tags !== lastTags) el("tags").innerHTML = lastTags = tags;
   return { offset, gridChanged };
 }

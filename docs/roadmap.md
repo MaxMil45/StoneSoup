@@ -4,7 +4,7 @@ Written 2026-12-18 against `main` at `bf1b0a0` (v0.1.0 is the only release, so e
 
 Do the tasks in order, one branch and one PR each, the same way PRs #1 to #15 were done.
 
-**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6, 7 and 8 are done (PRs #21, #22 and #23). Task 9 is done (this PR) with the design recorded below. Task 10 is next.
+**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6, 7 and 8 are done (PRs #21, #22 and #23). Task 9 is done (PR #24) with the design recorded below. Task 10 is in progress: the ADS-B ground reference is done, and the other two bullets are open.
 
 ## Rules for every task
 
@@ -132,7 +132,7 @@ Suggested design (confirm with the owner first):
 
 ### 10. Smaller items (pick up any time after Phase 1)
 
-- **ADS-B ground reference:** when metadata has a lat/lon `origin`, draw a lat/lon graticule and an airport marker so the scene has a sense of scale. Don't add map tiles, because of tile usage policies and the "nothing is uploaded" promise.
+- **ADS-B ground reference (done):** when metadata has a lat/lon `origin`, draw a lat/lon graticule and an airport marker so the scene has a sense of scale. Don't add map tiles, because of tile usage policies and the "nothing is uploaded" promise.
 - **Measurement DOF per track:** the bounds already come per row (`u16` DOF). Check whether `monitor()` really needs DOF fixed for the whole stream, and relax it if not, so ADS-B rows without altitude can use 2 DOF.
 - **Recording size limit:** test a 1,600-frame, 1,024-track recording against the 32 MiB cap and the 128 MiB review budget, and record what actually happens.
 
@@ -156,3 +156,4 @@ Suggested design (confirm with the owner first):
 - Task 8: the viewer no longer sorts instances when OIT is on (the default). `gaussian.wgsl` keeps `shade()` shared by the sorted `gaussian` and the `gaussianOit` entry points. The OIT weight uses `cam.forward.w` (the camera range, now uploaded in `uniforms[15]`) to normalise distance. The sorted path stays behind `?oit=0`. Benchmark (Intel gen-12lp, 1,024 instances): 6.1 ms sorted, 6.5 ms OIT median, about 7% slower, under the 20% threshold. Run-to-run noise on this machine is large (an earlier sorted run gave 4.0 ms at 1,024), so compare the two columns from one run. The smoke test checks the canvas centre pixel with two overlapping tracks in both modes.
 - Task 9: GOSPA is computed in `monitor.py` with `linear_sum_assignment` rather than through Stone Soup's `GOSPAMetric`, because the trailer needs counts and that class reports missed and false costs in powers of c. A test checks the distance and parts against `GOSPAMetric.compute_gospa_metric`. ID switches use the monitor's own truth association (`truth_gate`, sticky links), so they agree with the truth overlay; missed and false counts use the GOSPA assignment and cut-off, which defaults to the same distance.
 - Task 9: the old roadmap text said old viewers "have to ignore" the trailer. That isn't possible with the shipped decoder, which rejects any unexpected length. The docs and CHANGELOG say so and point to `scene_metrics=False`.
+- Task 10: the ADS-B example sent no position before, so `origin` is new metadata (`{lat, lon, name?}`) and `monitor()` has a new `origin` argument. No wire format changed. The viewer converts lat/lon with the same WGS-84 ECEF to ENU formula as `examples/adsb_live.py` (`frontend/ground.ts`, tested against values from the Python function), but drops the up component, so the graticule lies in z = 0 while a real parallel 50 km out sits about 200 m below the tangent plane. The step is the smallest of 1, 2, 5 times a power of ten (0.001 to 10 degrees) with at most 10 intervals across the grid box, using the larger of the latitude and longitude spans. At LHR with a 50 km grid that is 0.2 degrees. Lines don't handle the antimeridian specially. The smoke test loads an SSR2 with an origin and checks for the airport label and coordinate labels. The bundle grew from 37.27 kB to 40.13 kB (gzip 15.48 to 16.67 kB). The graticule's labels use the collision grid below track labels and ignore the Labels toggle, so they stay when a busy scene turns track labels off.
