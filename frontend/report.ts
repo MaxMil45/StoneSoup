@@ -35,7 +35,7 @@ function plot(name: string, series: number[][]) {
   return (
     "<h3>" +
     name +
-    " ? 0 to " +
+    " - 0 to " +
     fmt(max) +
     '</h3><svg role="img" aria-label="' +
     name +
@@ -74,7 +74,7 @@ export function report(frames: Frame[], meta: Metadata) {
   let html =
     '<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><title>Tracking report</title><style>body{font:16px system-ui;color:#14334a;margin:auto;padding:2rem;max-width:75rem}table{border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:.45rem;border-bottom:1px solid #ccd;text-align:right}th,svg{background:#eef5f5}svg{width:100%}h2{border-top:3px solid teal;padding-top:1rem}</style><h1>Tracking report</h1><p>' +
     escape(meta.scenario ?? "Unknown source") +
-    " ? " +
+    " - " +
     frames.length +
     " scans</p><p>Plots follow scan order. Orange lines show reference bounds. Legacy NEES assumes six dimensions. Gates can bias the sample. Regularised scores are approximate.</p>";
   const groups = new Map<

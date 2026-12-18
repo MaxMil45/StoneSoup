@@ -286,6 +286,10 @@ try {
   assert.match(await page.textContent("#scene"), /1 MISSED.*1 FALSE.*2 ID SWITCHES/);
   await page.click("#modes button:has-text('GOSPA')");
   await page.waitForFunction(() => document.querySelector("#plotKey").textContent.startsWith("GOSPA (m)"));
+  const selection = await page.inputValue("#pick");
+  await page.click("#switches");
+  await page.locator("#switches").press("Home");
+  assert.equal(await page.inputValue("#pick"), selection);
   // Empty scene (0 tracks) axe check.
   const emptyFrame = Buffer.alloc(20);
   emptyFrame.writeUInt32LE(16, 0);
