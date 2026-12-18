@@ -529,3 +529,26 @@ def test_stream_writes_nan_scores_for_unscored_rows():
     assert row[2] == NO_SCORE and all(np.isnan(row[NIS:BOUND + 1])) and 1 not in stream.history
     with pytest.raises(ValueError, match="Missing NIS"):
         stream.plot_tracks({1: gaussian}, {}, 0.05)
+
+
+def test_origin_is_validated_and_sent_as_metadata():
+    from stonesoup_webgpu.monitor import _origin
+    assert _origin(None) is None
+    assert _origin((51.47, -0.4543)) == {"lat": 51.47, "lon": -0.4543}
+    assert _origin((51.47, -0.4543, "LHR")) == {"lat": 51.47, "lon": -0.4543, "name": "LHR"}
+    for bad in [(91, 0), (0, -181), (float("nan"), 0), (1,), (1, 2, 3), (1, 2, "x", 4), "ab", 5]:
+        with pytest.raises(ValueError, match="origin"):
+            _origin(bad)
+    with pytest.raises(ValueError, match="origin"):
+        monitor(endless(), origin=(0, 200), block=False)
+
+
+def test_origin_appears_in_served_metadata():
+    import json
+    from urllib.request import urlopen
+    handle = monitor(endless(), port=0, rate_hz=1000, block=False, origin=(51.47, -0.4543, "LHR"))
+    try:
+        with urlopen(handle.url.replace("ws://", "http://") + "/metadata", timeout=5) as response:
+            assert json.load(response)["origin"] == {"lat": 51.47, "lon": -0.4543, "name": "LHR"}
+    finally:
+        handle.stop()

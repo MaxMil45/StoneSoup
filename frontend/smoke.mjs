@@ -169,6 +169,16 @@ try {
     buffer: Buffer.concat([header, meta, packet]) });
   await page.waitForFunction(() => document.querySelector("#state").textContent.includes("NO SCORE"));
   assert.match(await page.textContent("#metrics"), /NIS\u2014 \/ [0-9.]+ANIS\u2014 \/ \u2014/);
+  // With a lat/lon origin in the metadata the scene gets a graticule and an origin marker.
+  const grounded = Buffer.from(JSON.stringify({ scenario: "ADS-B TEST", origin: { lat: 51.47, lon: -0.4543, name: "LHR" } }));
+  const groundHeader = Buffer.from(header);
+  groundHeader.writeUInt32LE(grounded.length, 4);
+  await page.setInputFiles("#file", { name: "ground.ssr", mimeType: "application/octet-stream",
+    buffer: Buffer.concat([groundHeader, grounded, packet]) });
+  await page.waitForFunction(() => document.querySelector("#tags").textContent.includes("LHR"));
+  await page.waitForFunction(() => /\d\u00b0N/.test(document.querySelector("#tags").textContent)
+    && /\d\u00b0[EW]/.test(document.querySelector("#tags").textContent));
+  if (process.env.GROUND_SHOT) await page.screenshot({ path: process.env.GROUND_SHOT });
   // Two tracks at one spot overlap, so the centre pixel must differ from the empty scene
   // after the order-independent composite pass (and the sorted fallback with ?oit=0).
   const fresh = readFileSync("../examples/turn.ssr");
