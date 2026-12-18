@@ -23,6 +23,9 @@ classifiers = [
 requires-python = ">=3.11"
 dependencies = ["stonesoup>=1.9,<2", "websockets>=14,<18", "numpy>=1.26", "scipy>=1.11"]
 
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
 [project.urls]
 Homepage = "https://maxmil45.github.io/StoneSoup/"
 Source = "https://github.com/MaxMil45/StoneSoup"
@@ -33,3 +36,8 @@ stonesoup-webgpu-demo = "stonesoup_webgpu.demo:cli"
 
 [tool.setuptools]
 packages = ["stonesoup_webgpu"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The repo root exposes examples/, backend/ exposes the stream.py shim used by start scripts.
+pythonpath = [".", "backend"]
