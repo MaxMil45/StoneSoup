@@ -10,7 +10,7 @@ A live, GPU-rendered consistency monitor for [Stone Soup](https://github.com/dst
 
 **Share a session as a link:** put the `.ssr` anywhere served over HTTPS with CORS, such as a file in a GitHub repo, and add it as `?recording=`. For example, this link opens the radar sample: [maxmil45.github.io/StoneSoup/?recording=…radar.ssr](https://maxmil45.github.io/StoneSoup/?recording=https%3A%2F%2Fraw.githubusercontent.com%2FMaxMil45%2FStoneSoup%2Fmain%2Fexamples%2Fradar.ssr). The recording is fetched by the viewer's browser and nothing is uploaded.
 
-**Monitor your tracker:** `pip install stonesoup-webgpu`, then `monitor(tracker)`. See [Monitor your own Stone Soup tracker](#monitor-your-own-stone-soup-tracker).
+**Monitor your tracker:** install with `pip install git+https://github.com/MaxMil45/StoneSoup` (`pip install stonesoup-webgpu` works once 0.2.0 is on PyPI), then `monitor(tracker)`. See [Monitor your own Stone Soup tracker](#monitor-your-own-stone-soup-tracker).
 
 The bundled demo renders a deterministic 40-second Stone Soup simulation on a loop or opens a local recording. Each WebSocket client starts at zero with its own playback clock. The default demo computes the 800 paired frames once on demand in a worker thread and shares the cached packets across clients and loops. The UI uses WebGPU only.
 
@@ -52,10 +52,10 @@ Data: adsb.lol (ODbL)
 Install with Python 3.11 or newer:
 
 ```bash
-pip install stonesoup-webgpu
+pip install git+https://github.com/MaxMil45/StoneSoup
 ```
 
-To try changes that are not released yet, install from the repository instead: `pip install git+https://github.com/MaxMil45/StoneSoup`.
+This installs the current `main` and works today. `pip install stonesoup-webgpu` works once 0.2.0 is on PyPI.
 
 Pass an existing Stone Soup tracker (anything yielding `(time, tracks)`, such as `MultiTargetTracker`) to the monitor, then open the [hosted viewer](https://maxmil45.github.io/StoneSoup/) or a local one:
 
@@ -81,7 +81,7 @@ For a complete runnable example with clutter, GNN association, initiation and de
 - **Endpoints:** With one tracker, `/` and `/compare` receive the same single-filter frames.
 - **Ground truth:** pass `monitor(tracker, truths=truth)` with the same ground-truth simulator used by the detector. The monitor reads its current paths without advancing it. A collection of `GroundTruthPath` objects or a callable `truths(timestamp)` returning paths also works. Use the same state order and dimensions as the tracker.
 - **Association:** only exact timestamp matches qualify. Consecutive updates keep their previous path within the association gate (default 200 m). Set `truth_gate` to a positive, finite distance in metres for both trackers. The monitor reports it as `truth_gate_m` in `/metadata`. Remaining tracks and paths are matched one-to-one within that gate, maximizing match count then minimizing total Euclidean position distance. Coasting retains eligibility. An omitted track releases its match.
-- **Scene metrics:** with `truths`, each scan also reports GOSPA (alpha 2, cut-off `gospa_cutoff` metres, default `truth_gate`, order `gospa_order`, default 1) over 3-D positions, plus missed truths, false tracks and ID switches. An ID switch is a truth linked to a different track than the last track it was linked to. The inspector shows the counts, the **GOSPA** plot mode draws the last 100 scans and the track CSV adds the four values. Pass `scene_metrics=False` to send frames that viewers older than 0.3 can still read. The monitor reports the settings as `gospa` in `/metadata`.
+- **Scene metrics:** with `truths`, each scan also reports GOSPA (alpha 2, cut-off `gospa_cutoff` metres, default `truth_gate`, order `gospa_order`, default 1) over 3-D positions, plus missed truths, false tracks and ID switches. An ID switch is a truth linked to a different track than the last track it was linked to. The inspector shows the counts, the **GOSPA** plot mode draws the last 100 scans and the track CSV adds the four values. Pass `scene_metrics=False` to send frames that viewers older than 0.2.0 can still read. Rows that carry no NIS (flag bit 2) still hold NaN scores, which those viewers reject. The monitor reports the settings as `gospa` in `/metadata`.
 - **NEES:** matched tracks gain a truth overlay and NEES. ANEES and its 95% interval use the matched count. Association and gating can bias scores. The six-dimensional reference limits are illustrative for padded 2D states.
 - **Origins:** browser access is limited to loopback origins and the hosted viewer at `https://maxmil45.github.io`. Pass `allow_origins=("https://your-viewer.example",)` to permit another one.
 - **Chrome:** the hosted page reaches your local producer at `127.0.0.1`, so Chrome may ask once for permission to access devices on your local network.

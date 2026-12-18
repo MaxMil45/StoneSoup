@@ -4,6 +4,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.2.0] - date set when tagged
+
 ### Added
 
 - **Measurement DOF per row:** `monitor()` no longer requires one measurement dimension for the whole stream. Each row carries the DOF of its own update, so for example ADS-B aircraft without altitude use 2 DOF beside 3-DOF aircraft. An ANIS window that spans a DOF change averages NIS as sum(NIS)/n against chi-square(0.95, sum of the DOFs)/n. `StoneSoupWebGPUStream.plot_tracks` takes an optional `dofs` mapping, and the inspector's NIS limit follows the row's DOF instead of always using 3. `examples/adsb_live.py` tracks aircraft with a position but no altitude as 2-DOF. Streams with a constant DOF produce the same bytes as before.
@@ -12,11 +16,6 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - **Order-independent transparency:** overlapping covariance volumes now blend with weighted blended OIT (accumulation and revealage layers plus a composite pass), so draw order no longer matters. `?oit=0` restores the sorted blending. The benchmark reports both paths.
 - **Particle filters:** `monitor()` draws `ParticleState` tracks as their weighted mean and covariance and scores them from the predicted measurement's sample covariance. Example: `examples/particle_tracker.py`.
 - **No-score rows:** SS01 flags bit 2 marks a row without a NIS (NaN scores). The viewer shows dashes, draws no plot point and raises no alert. Rows that never carry this bit are unchanged.
-
-## [0.2.0] - 2026-12-18
-
-### Added
-
 - **`truth_gate`:** the truth association gate in metres for `monitor(..., truths=...)` (default 200), reported as `truth_gate_m` in `/metadata`.
 - **Compare two trackers:** `monitor(tracker_a, compare=tracker_b, ...)` feeds both trackers the same detections and shows them side by side. This uses the new SSP1 message and the matching `examples/compare_trackers.py` and `examples/compare.ssr`.
 - **Share links:** `?recording=<url>` opens a recording served over HTTP or HTTPS with CORS. The Samples menu uses the same loader.
@@ -43,8 +42,11 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Wire formats
 
-- SS01, SSR1 and SSR2 are unchanged apart from the coasting flag (bit 1) and optional `labels`, `compare_labels` and `attribution` metadata. Existing recordings still open.
 - SSP1 (two independent trackers) is new.
+- SS01 flags bit 1 marks a coasting row and bit 2 marks a row without a NIS. A row that never sets either bit is encoded as before.
+- Flag bit 2 rows carry NaN in the current NIS, average NIS and bound fields. Viewers older than 0.2.0 ignore the bit but reject the NaN scores and drop the frame, so use matching versions. Only particle tracks without a usable predicted measurement produce such rows.
+- A single SS01 frame with ground truth now ends with a 24-byte SM01 scene-metrics trailer by default. Viewers older than 0.2.0 reject it as an invalid size. Pass `scene_metrics=False` to send frames without the trailer. That does not remove NaN scores, so rows with flag bit 2 still need a 0.2.0 viewer.
+- SSR1 and SSR2 keep their layouts, with optional `labels`, `compare_labels`, `attribution` and `origin` metadata, and existing recordings still open.
 
 ## [0.1.0] - 2026-12-16
 
