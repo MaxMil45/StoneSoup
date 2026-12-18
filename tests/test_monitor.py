@@ -812,3 +812,12 @@ def test_origin_appears_in_served_metadata():
             assert json.load(response)["origin"] == {"lat": 51.47, "lon": -0.4543, "name": "LHR"}
     finally:
         handle.stop()
+
+
+def test_slow_notebook_subscriber():
+    handle = monitor([(at(i), []) for i in range(5)], port=0, rate_hz=1000, block=False)
+    handle.wait()
+    assert [handle._poll()[0]["metadata"]["tick"] for _ in range(2)] == [3, 4]
+    assert handle._poll()[0]["ended"] == "Monitor stopped"
+    handle._error = ValueError("tracker failure")
+    assert handle._poll()[0]["ended"] == "tracker failure"

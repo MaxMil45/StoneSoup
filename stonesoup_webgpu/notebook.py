@@ -90,3 +90,53 @@ def show(path: str | Path):
         recording = traitlets.Bytes().tag(sync=True)
 
     return RecordingWidget(viewer=_document(), recording=data)
+
+
+_LIVE = """
+export default {
+  render({model, el}) {
+    const frame = document.createElement("iframe");
+    frame.title = "Stone Soup live";
+    frame.sandbox = "allow-scripts allow-downloads";
+    frame.width = "100%";
+    frame.height = "560";
+    let timer;
+    const poll = () => model.send({poll:true});
+    const receive = (message, buffers) => {
+      const view = buffers[0];
+      const data = view && view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength);
+      frame.contentWindow?.postMessage({...message, data}, "*", data ? [data] : []);
+      if (!message.ended) timer = setTimeout(poll, data ? 0 : 40);
+    };
+    model.on("msg:custom", receive);
+    frame.onload = poll;
+    frame.srcdoc = model.get("viewer");
+    el.append(frame);
+    return () => {
+      clearTimeout(timer);
+      model.off("msg:custom", receive);
+      frame.remove();
+    };
+  }
+};
+"""
+
+
+def live_widget(handle):
+    """Pull one frame per acknowledgement so the comm cannot accumulate sends."""
+    import anywidget
+    import traitlets
+
+    class LiveWidget(anywidget.AnyWidget):
+        _esm = _LIVE
+        viewer = traitlets.Unicode().tag(sync=True)
+
+    widget = LiveWidget(viewer=_document().replace('content="widget"', 'content="kernel"'))
+
+    def receive(sender, message, buffers):
+        if sender is handle._widget and message.get("poll"):
+            info, data = handle._poll()
+            sender.send(info, buffers=[memoryview(data)] if data is not None else [])
+
+    widget.on_msg(receive)
+    return widget

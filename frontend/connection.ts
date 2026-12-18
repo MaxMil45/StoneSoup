@@ -54,11 +54,25 @@ export function connect() {
   };
   ws.binaryType = "arraybuffer";
   ws.onmessage = (e) => {
+    acceptFrame(e.data);
+  };
+  ws.onclose = () => {
+    state.connected = false;
+    if (!state.renderFailed && !state.recorded) {
+      el("notice").textContent = "No producer at " + new URL(ws.url).host +
+        " - retrying. Open a sample, drop an .ssr recording, or start a producer";
+      el("notice").hidden = false;
+    }
+    setTimeout(connect, 1500);
+  };
+}
+
+function acceptFrame(data: unknown) {
     let frame: Frame;
     try {
-      if (!(e.data instanceof ArrayBuffer))
+      if (!(data instanceof ArrayBuffer))
         throw Error("Expected binary frame");
-      frame = decode(e.data, state.ukf);
+      frame = decode(data, state.ukf);
     } catch (error) {
       const notice = decodeTracker.recordError(error);
       console.warn("Skipping invalid telemetry", error);
@@ -73,14 +87,21 @@ export function connect() {
     if (!state.renderFailed && !state.recorded) el("notice").hidden = true;
     history.push(frame);
     slider.max = String(history.frames.length - 1);
-  };
-  ws.onclose = () => {
-    state.connected = false;
-    if (!state.renderFailed && !state.recorded) {
-      el("notice").textContent = "No producer at " + new URL(ws.url).host +
-        " - retrying. Open a sample, drop an .ssr recording, or start a producer";
+}
+
+export function kernel() {
+  window.addEventListener("message", event => {
+    if (event.source !== window.parent || !event.data) return;
+    const {metadata, data, ended} = event.data;
+    if (ended) {
+      state.connected = false;
+      el("notice").textContent = ended;
       el("notice").hidden = false;
+    } else if (metadata && data) {
+      state.liveMetadata = metadata;
+      state.metadataPending = false;
+      showSource();
+      acceptFrame(data);
     }
-    setTimeout(connect, 1500);
-  };
+  });
 }

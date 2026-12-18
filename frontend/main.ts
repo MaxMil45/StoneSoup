@@ -1,6 +1,6 @@
 import { cam, fit, initCamera, reset } from "./camera.ts";
 import { createCanvas2DRenderer } from "./canvas2d.ts";
-import { connect } from "./connection.ts";
+import { connect, kernel } from "./connection.ts";
 import { ViewerController, type ViewerRenderer } from "./controller.ts";
 import { button, el, replaceCanvas, showFailure, viewerMode } from "./dom.ts";
 import { initInspector, inspect } from "./inspector.ts";
@@ -14,6 +14,7 @@ initCamera();
 initInspector();
 initPlayback();
 initSession();
+if (viewerMode === "kernel") kernel();
 
 function showFallbackBanner(badge: string, reason: string) {
   el("rendererBadge").textContent = badge;
@@ -66,7 +67,7 @@ async function boot() {
 
   active.controller = new ViewerController(renderer, {
     connect: () => {
-      if (viewerMode !== "file" && viewerMode !== "widget" &&
+      if (viewerMode !== "kernel" && viewerMode !== "file" && viewerMode !== "widget" &&
           !new URLSearchParams(location.search).get("recording")) connect();
     },
     inspect,
