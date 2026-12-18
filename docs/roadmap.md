@@ -4,7 +4,7 @@ Written 2026-12-18 against `main` at `bf1b0a0` (v0.1.0 is the only release, so e
 
 Do the tasks in order, one branch and one PR each, the same way PRs #1 to #15 were done.
 
-**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6, 7 and 8 are done (PRs #21, #22 and #23). Task 9 is done (PR #24) with the design recorded below. Task 10 is done (PRs #25, #26 and #27), and PRs #21 to #27 are merged. Phases 4 to 7 (tasks 11 onward) were drafted on 2026-12-18 and revised after an independent review by GPT-6.3 Astra, which rated the first draft 6.5/10. The revision was then re-checked (8.5/10) and corrected. Task 11 is done as a PR. Publishing 0.2.0 is tracked as task 11b: the PyPI publisher and GitHub environment are set up, and the changelog date, tag, verification and README install line remain. Task 12 is done (branch `contributor-guide`). Task 13 is done (branch `remote-access`). Task 14 is done (branch `numeric-contract`). Task 15 is done (branch `truth-time`). Task 16 is done (branch `quality-gates`). Task 17 is done (branch `compat-matrix`). Task 18 is done (branch `format-extensions`). Task 19 is done (branch `codec-properties`). Task 20 is done (branch `recording-input`). Task 21 is done (branch `browser-reach`). Task 22 is done (branch `recording-clock`). Task 23 is done (branch `a11y`). Task 24 is done (branch `canvas-fallback`). Task 25 is done (branch `mobile-pwa`). Task 26 is done (branch `accessible-tracks`). Task 27 is done (branch `bundled-viewer`). Task 28 is done (branch `local-viewer-cli`). Task 29 is done (branch `viewer-csp-tunnel`). Task 30 is done (branch `regressions`). Task 31 is done (branch `bundle-decode-budget`). Task 32 is done (branch `offline-shell`). Task 33 is done (branch `notebook-widget`). Task 34 is done. Task 35 is next.
+**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6, 7 and 8 are done (PRs #21, #22 and #23). Task 9 is done (PR #24) with the design recorded below. Task 10 is done (PRs #25, #26 and #27), and PRs #21 to #27 are merged. Phases 4 to 7 (tasks 11 onward) were drafted on 2026-12-18 and revised after an independent review by GPT-6.3 Astra, which rated the first draft 6.5/10. The revision was then re-checked (8.5/10) and corrected. Task 11 is done as a PR. Publishing 0.2.0 is tracked as task 11b: the PyPI publisher and GitHub environment are set up, and the changelog date, tag, verification and README install line remain. Task 12 is done (branch `contributor-guide`). Task 13 is done (branch `remote-access`). Task 14 is done (branch `numeric-contract`). Task 15 is done (branch `truth-time`). Task 16 is done (branch `quality-gates`). Task 17 is done (branch `compat-matrix`). Task 18 is done (branch `format-extensions`). Task 19 is done (branch `codec-properties`). Task 20 is done (branch `recording-input`). Task 21 is done (branch `browser-reach`). Task 22 is done (branch `recording-clock`). Task 23 is done (branch `a11y`). Task 24 is done (branch `canvas-fallback`). Task 25 is done (branch `mobile-pwa`). Task 26 is done (branch `accessible-tracks`). Task 27 is done (branch `bundled-viewer`). Task 28 is done (branch `local-viewer-cli`). Task 29 is done (branch `viewer-csp-tunnel`). Task 30 is done (branch `regressions`). Task 31 is done (branch `bundle-decode-budget`). Task 32 is done (branch `offline-shell`). Task 33 is done (branch `notebook-widget`). Task 34 is done. Task 35 is done. Task 36 is done. Task 37 is done. Task 38 is next.
 
 ## Rules for every task
 
@@ -409,14 +409,14 @@ In Colab or a remote JupyterHub the browser can't reach the kernel's loopback po
 
 Goal: the published numbers can be reproduced, the documentation is published with the viewer, and the project can be cited and introduced to Stone Soup users. This is also where the envelope lands.
 
-### 35. Reproduce the published results (`reproduce-results`)
+### 35. (Done) Reproduce the published results (`reproduce-results`)
 
 - Regenerate the radar table in `docs/performance.md` from transmitted values. Record the input digest, versions, seed, windows and the exclusion of T-01, and explain why the inspector's population differs.
 - Check nominal coverage on independent seeded Gaussian runs with fixed tolerances. Keep time-correlated NEES and overlapping ANIS windows out of the independent-trial counts.
 
 **Done when:** one command reproduces every rounded table entry or reports the differing cell, and a deliberately mis-scaled covariance fails the calibration check.
 
-### 36. Publish the guides (`docs-site`)
+### 36. (Done) Publish the guides (`docs-site`)
 
 `.github/workflows/pages.yml` uploads only `frontend/dist`, so docs can't be published next to the viewer yet. Fix the stale docstrings and deployment paths first: "fixed measurement dimension" in `stonesoup_webgpu/monitor.py` (wrong since task 10), and the checkout-only import and "minimum one row" statement in `docs/producers.md`.
 
@@ -424,7 +424,7 @@ Goal: the published numbers can be reproduced, the documentation is published wi
 
 **Done when:** a project-prefix link check reaches the viewer, samples and guides, and the quickstarts run from an installed wheel.
 
-### 37. Publish the API reference (`docs-api`)
+### 37. (Done) Publish the API reference (`docs-api`)
 
 - Generate the API reference from docstrings and add it to the same Pages artifact.
 

@@ -12,6 +12,8 @@ The viewer draws every track and labels the selection. Each live or detached rev
 
 ## Radar comparison results
 
+Run `python scripts/check_radar.py` after installing the test dependencies. The script reads `examples/radar.ssr` (SHA-256 `265faf3e8db3c7fd60df8ae5eb09506a0e32626aa86b5b47176039066ee08fa8`), prints runtime versions and checks each rounded cell. Verified on Python 3.13.5, Stone Soup 1.9.1, NumPy 2.5.5 and SciPy 1.18.1. Windows are half-open at 0, 5, 15 and 40 seconds. The inspector includes T-01, whose manoeuvre violates the nominal model. Separate calibration uses 20,000 independent Gaussian residuals per dimension with seed 42 and a fixed 0.008 coverage tolerance. Neither consecutive radar states nor overlapping innovation windows count as independent trials.
+
 Seed 42 produced these results for the 24 non-turning tracks from the transmitted float32 values over all 800 ticks. The ANEES columns give the fraction of ticks above the two-sided 95% upper limit for 24 tracks, 7.463. A consistent filter exceeds it about 2.5% of the time.
 
 | Filter | NEES, 0–5 s | NEES, 5–15 s | NEES, all | ANEES above limit, 0–5 s | ANEES above limit, all | NIS | Position error, 0–5 s |
