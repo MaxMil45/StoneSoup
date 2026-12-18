@@ -148,7 +148,7 @@ The kernel reads up to 32 MiB and sends the recording through the widget channel
 For live monitoring, use the handle below. Its `hosted_url` remains available when the embedded local viewer cannot be displayed.
 
 Run the [example notebook](https://github.com/MaxMil45/StoneSoup/blob/main/examples/notebook.ipynb) with a local kernel.
-With the notebook extra and bundled assets, display `handle.show()` for live binary frames through the kernel. One view per handle is supported. Rerunning replaces the comm. Slow views retain the newest two scans, then display stop or error after draining. Live widget compatibility in JupyterLab, VS Code and Colab is untested.
+With the notebook extra and bundled assets, display `handle.show()` for live binary frames through the kernel. One view per handle is supported. Rerunning replaces the comm. Slow views retain the newest two scans, then display stop or error after draining. JupyterLab 4.7.0 with anywidget 0.11.0 on Windows passed live delivery, replacement (the prior comm closed) and stop notification in Chromium with only the Jupyter server reachable. VS Code and Colab are untested.
 
 Display the handle to see the viewer. If the browser blocks the embed, use the **Open viewer** link.
 In a later cell, call `handle.stop()` to release the port or `handle.wait()` to wait for completion.
@@ -181,7 +181,9 @@ Seed 42 results for both filters (NEES, ANEES, NIS and position error) are in [R
 
 When truth is present, the inspector shows the selected filter's instantaneous normalized estimation error squared (NEES). For six-component state error e and posterior covariance P = LL^T, solve Ly = e and compute y^T y. The viewer uses float64 arithmetic on float32 states, truth and packed covariance. A non-positive-definite full covariance makes the score and corresponding ensemble mean unavailable. CSV appends `nees_ekf` and `nees_ukf` for the selected track, leaving unavailable values blank.
 
-For consistent Gaussian errors the two-sided 95% reference interval is [1.237, 14.449] for one track. ANEES averages NEES across N independent tracks at one tick. Its limits are the 2.5% and 97.5% chi-square quantiles with 6N degrees of freedom divided by N. The inspector includes T-01, whose unmodelled turn inflates ANEES after 15 s. The linear demo starts exactly at truth and omits truth process noise, so its scores are illustrative. Unlike ideal white innovations used for ANIS, successive state errors are correlated. A chi-square bound treating a time window of NEES values as independent would be invalid.
+With `monitor(..., extensions=True)`, SSX1 preserves the original dimensions. NEES uses the matching 4D or 6D state subspace. Mismatched dimensions are excluded. Ensemble limits divide chi-square quantiles for the summed state dimensions by the number of scored matches. A singular matched covariance makes the ensemble mean unavailable. Gating biases the sample and particle regularisation changes its interpretation. See [extension details](docs/formats.md#dims).
+
+For legacy 6D Gaussian errors the two-sided 95% reference interval is [1.237, 14.449] for one track. ANEES averages NEES across N independent tracks at one tick. Its limits are the 2.5% and 97.5% chi-square quantiles with 6N degrees of freedom divided by N. The inspector includes T-01, whose unmodelled turn inflates ANEES after 15 s. The linear demo starts exactly at truth and omits truth process noise, so its scores are illustrative. Unlike ideal white innovations used for ANIS, successive state errors are correlated. A chi-square bound treating a time window of NEES values as independent would be invalid.
 
 ## Review a track
 

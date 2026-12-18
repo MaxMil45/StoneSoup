@@ -379,6 +379,25 @@ try {
   assert.equal(csv2d, csvGpu);
   assert.ok(painted(await centre()), "Canvas 2D drew nothing for rotated ellipse");
 
+  // Exercise the same state dimensions in the inspector and the plot.
+  const headerX = Buffer.alloc(12);
+  headerX.write("SSX1");
+  headerX.writeUInt32LE(1, 4);
+  headerX.writeUInt32LE(rotHead.length - 4 + rotRow.length + rotTruth.length, 8);
+  const dims = Buffer.alloc(18);
+  dims.write("DIMS");
+  dims.writeUInt32LE(10, 4);
+  dims[8] = dims[9] = 4;
+  const extended = Buffer.concat([headerX, rotHead.subarray(4), rotRow, rotTruth, dims]);
+  const prefix = Buffer.alloc(8);
+  prefix.write("SSR1");
+  prefix.writeUInt32LE(extended.length, 4);
+  await page.setInputFiles("#file", {...rotatedFixture, buffer: Buffer.concat([prefix, extended])});
+  await page.waitForFunction(() => document.querySelector("#nees").textContent.includes("0.48-11.14"));
+  await page.click("#modes button:text-is('NEES')");
+  await page.waitForFunction(() => document.querySelector("#plot rect"));
+  assert.match(await page.textContent("#bounds"), /0.48-11.14/);
+
   await page.setInputFiles("#file", labelled);
   await page.waitForFunction(() => document.querySelector("#tags").textContent.includes("<b>TEST</b>"));
   assert.equal(await page.locator("#tags b").count(), 0);
