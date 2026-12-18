@@ -14,5 +14,10 @@ def packets():
 
 
 @pytest.fixture(scope="session")
+def linear_packets(packets):
+    return list(packets("linear"))
+
+
+@pytest.fixture(scope="session")
 def radar_packets(packets):
     return list(islice(packets("radar"), 100))
