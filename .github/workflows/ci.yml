@@ -46,6 +46,8 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
+      - run: pip install markdown
+      - run: python scripts/pages.py
       - run: npm run budget
         working-directory: frontend
       - run: npm run test:coverage
