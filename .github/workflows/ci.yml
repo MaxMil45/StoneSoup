@@ -27,6 +27,10 @@ jobs:
 
   smoke:
     runs-on: ubuntu-latest
+    # Chrome on the runner has no GPU. With SwiftShader the WebGPU device is often destroyed
+    # before the viewer connects ("WebGPU device lost (destroyed)"), so this cannot gate merges yet.
+    # The failure output prints the viewer's status. Run the smoke test locally before releasing.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
