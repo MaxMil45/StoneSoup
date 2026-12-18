@@ -41,6 +41,9 @@ class TrackRow:
     avg: float
     limit: float
     nees: float = math.nan
+    state_dim: int = 6
+    truth_dim: int = 6
+    jitter: float = 0
 
 
 @dataclass
@@ -196,6 +199,27 @@ def decode_message(buf: bytes) -> Frame:
     frame = _legacy(message)
     frame.raw = buf
     frame.blocks = blocks
+    if "DIMS" in blocks:
+        data = blocks["DIMS"]
+        sides = [(s.tracks, s.truth) for s in frame.pair] if frame.pair else [(frame.ekf, frame.truth)]
+        if frame.sigma is not None:
+            sides.append((frame.sigma, frame.truth))
+        if len(data) != sum(len(rows) * 10 for rows, _ in sides):
+            raise ValueError("Invalid DIMS length")
+        dims = struct.iter_unpack("<BBd", data)
+        for rows, truth in sides:
+            for i, t in enumerate(rows):
+                n, m, jitter = next(dims)
+                y = truth[i] if truth else None
+                if n not in (4, 6) or m not in ((4, 6) if y else (0,)) or not math.isfinite(jitter) or jitter < 0:
+                    raise ValueError("Invalid DIMS row")
+                t.state_dim, t.truth_dim, t.jitter = n, m, jitter
+                t.nees = math.nan
+                if n == m and y:
+                    L = _cholesky(_upper_to_matrix(t.upper)[:n, :n])
+                    if L is not None:
+                        z = solve_triangular(L, np.subtract(t.mean, y)[:n], lower=True)
+                        t.nees = float(z @ z)
     return frame
 
 
