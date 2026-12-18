@@ -1,5 +1,7 @@
 # Stone Soup viewer guides
 
+[Python API reference](api.html)
+
 [Open the viewer](../) or download [radar](../samples/radar.ssr), [comparison](../samples/compare.ssr) and [turn](../samples/turn.ssr) recordings. For Python examples install the wheel, then download the linked scripts into one directory.
 
 ## First tracker
