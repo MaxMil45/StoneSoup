@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
+import { createServer, connect } from "node:net";
+import { once } from "node:events";
+
 const browser = await chromium.launch({ channel: "chrome" });
 const bin = process.argv[2];
 const fixture = fileURLToPath(new URL("../examples/radar.ssr", import.meta.url));
@@ -17,6 +20,11 @@ async function run(command, args, expected) {
   }
   const child = spawn(bin + "/" + command, args, { cwd: tmpdir(), stdio: ["ignore","pipe","inherit"] });
   const page = await browser.newPage();
+  let tunnel;
+  await page.addInitScript(() => {
+    window.violations = [];
+    document.addEventListener("securitypolicyviolation", e => window.violations.push(e.violatedDirective));
+  });
   try {
     const lines = createInterface({input: child.stdout});
     const timer = setTimeout(() => child.kill(), 30000);
@@ -27,6 +35,19 @@ async function run(command, args, expected) {
     }
     clearTimeout(timer);
     assert.ok(url, command);
+    // A TCP relay changes the browser-facing port just like ssh -L.
+    if (expected === "LIVE" && !args.includes("--scenario")) {
+      const port = Number(new URL(url).port);
+      tunnel = createServer(client => {
+        const remote = connect(port, "127.0.0.1");
+        client.on("error", () => remote.destroy());
+        remote.on("error", () => client.destroy());
+        client.pipe(remote).pipe(client);
+      });
+      tunnel.listen(0, "127.0.0.1");
+      await once(tunnel, "listening");
+      url = "http://127.0.0.1:" + tunnel.address().port + "/";
+    }
     const unexpected = [];
     await page.route("**/*", route => {
       if (route.request().url().startsWith(url)) return route.continue();
@@ -44,10 +65,13 @@ async function run(command, args, expected) {
       assert.equal(sockets[0], url.replace("http:", "ws:") + (args.includes("--scenario") ? "compare" : ""));
       await page.waitForFunction(() => performance.getEntriesByType("resource").some(r => r.name.endsWith("/metadata")));
     }
+    assert.deepEqual(await page.evaluate(() => window.violations), []);
+    assert.ok(await page.locator('meta[http-equiv="Content-Security-Policy"]').count());
     assert.deepEqual(unexpected, []);
     console.log(command, expected, url);
   } finally {
     await page.close();
+    tunnel?.close();
     child.kill();
   }
 }

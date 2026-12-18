@@ -43,7 +43,19 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   site = await preview({ preview: { host: "127.0.0.1", port: 4173 } });
-  await page.goto(site.resolvedUrls.local[0]);
+  await page.addInitScript(() => {
+    window.violations = [];
+    document.addEventListener("securitypolicyviolation", e => window.violations.push(e.violatedDirective));
+  });
+  const root = site.resolvedUrls.local[0];
+  await page.route("https://shared.example/demo.ssr", route => route.fulfill({
+    path: "../examples/radar.ssr", headers: { "Access-Control-Allow-Origin": "*" },
+  }));
+  await page.goto(root + "?recording=https://shared.example/demo.ssr");
+  await page.waitForFunction(() => document.querySelector("#count").textContent === "25");
+  assert.deepEqual(await page.evaluate(() => window.violations), []);
+  assert.ok(await page.locator('meta[http-equiv="Content-Security-Policy"]').count());
+  await page.goto(root + "?producer=ws://localhost:8765/compare");
   // The first run computes the 800-frame loop on demand, which is slow on a cold CI cache.
   await page.waitForFunction(
     () => document.querySelector("#count").textContent === "25",
@@ -112,7 +124,7 @@ try {
   assert.equal(await page.getAttribute("#palette", "aria-pressed"), "true");
   await page.click("#palette");
   const runAxe = async (label) => {
-    if (!(await page.evaluate(() => Boolean(window.axe)))) await page.addScriptTag({ path: axePath });
+    if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(readFileSync(axePath, "utf8"));
     const results = await page.evaluate(() => window.axe.run());
     const bad = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     assert.deepEqual(bad, [], `axe ${label} violations: ` + JSON.stringify(bad.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.map((n) => n.html) }))));
@@ -173,6 +185,7 @@ try {
   await page.click("#fit");
   await page.click("#modes button:text-is('NEES')");
   assert.match(await page.textContent("#plotKey"), /NEES/);
+  assert.deepEqual(await page.evaluate(() => window.violations), []);
   await page.selectOption("#samples", "compare.ssr");
   await page.waitForFunction(() => document.querySelector("#ekf").textContent === "Nominal");
   await page.locator("input[type=range]").fill("2");
@@ -428,7 +441,7 @@ try {
   pMobile.on("pageerror", (e) => mobileErrors.push(e.message));
   const runAxeOn = async (targetPage, label) => {
     if (!(await targetPage.evaluate(() => Boolean(window.axe))))
-      await targetPage.addScriptTag({ path: axePath });
+      await targetPage.evaluate(readFileSync(axePath, "utf8"));
     const results = await targetPage.evaluate(() => window.axe.run());
     const bad = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     assert.deepEqual(
