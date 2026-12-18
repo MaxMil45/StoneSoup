@@ -51,35 +51,38 @@ def _truth_vectors(source, stamp):
     return vectors
 
 
-def _truth_rows(vectors, states, links, gate):
+def _truth_rows(vectors, states, links, gate, stamp):
     rows = np.full((len(states), 6), np.nan, dtype="<f4")
     keys, ids = list(states), list(vectors)
     previous = links.copy()
     links.clear()
-    if not keys or not ids:
+    # Only states stamped at the scan time can be scored against truth at that scan time.
+    eligible = [i for i, key in enumerate(keys) if states[key].timestamp == stamp]
+    if not eligible or not ids:
         return rows.tobytes()
-    estimates = [np.asarray(s.state_vector).ravel()[::2] for s in states.values()]
+    estimates = [np.asarray(states[keys[i]].state_vector).ravel()[::2] for i in eligible]
     distances = cdist(estimates, np.asarray(list(vectors.values()))[:, ::2])
     columns = {key: j for j, key in enumerate(ids)}
     free = []
-    for i, key in enumerate(keys):
+    for pos, i in enumerate(eligible):
+        key = keys[i]
         j = columns.get(previous.get(key))
-        if j is not None and distances[i, j] <= gate:
+        if j is not None and distances[pos, j] <= gate:
             links[key] = ids[j]
             rows[i] = vectors[ids[j]]
             distances[:, j] = np.inf
         else:
-            free.append(i)
+            free.append((pos, i))
 
     if not free:
         return rows.tobytes()
 
     # One forbidden edge costs more than all feasible edges combined.
-    cost = distances[free]
+    cost = distances[[pos for pos, _ in free]]
     cost[cost > gate] = gate * (len(free) + 1)
     for r, j in zip(*linear_sum_assignment(cost)):
         if cost[r, j] <= gate:
-            i = free[r]
+            i = free[r][1]
             links[keys[i]] = ids[j]
             rows[i] = vectors[ids[j]]
     return rows.tobytes()
@@ -391,7 +394,8 @@ class _Encoder:
                 # The viewer requires a positive definite position covariance.
                 covar = np.pad(state.covar, ((0, 2), (0, 2)))
                 covar[4:, 4:] = np.eye(2)
-                state = GaussianState(np.pad(state.state_vector, ((0, 2), (0, 0))), covar)
+                state = GaussianState(np.pad(state.state_vector, ((0, 2), (0, 0))), covar,
+                                      timestamp=state.timestamp)
             elif state.ndim != 6:
                 raise ValueError("Expected [x, vx, y, vy] or [x, vx, y, vy, z, vz]")
             if not particle and not _viewable(state.state_vector, state.covar):
@@ -420,8 +424,9 @@ class _Encoder:
                                          dofs={k: self.dofs[k] for k in states if k in self.dofs})
         if truths is not None:
             vectors = _truth_vectors(truths, stamp)
-            packet += _truth_rows(vectors, states, self.links, self.truth_gate)
-            if self.gospa is not None:
+            packet += _truth_rows(vectors, states, self.links, self.truth_gate, stamp)
+            # Keep scan-level GOSPA on a common epoch: withhold SM01 if any emitted row is off-stamp.
+            if self.gospa is not None and all(state.timestamp == stamp for state in states.values()):
                 packet += self.scene(states, vectors)
         return packet, len(states), len(ids)
 
@@ -470,9 +475,13 @@ def _frames(tracker, truths=None, compare=None, truth_gate=200.0, *, coast=False
         if iter(truths) is truths:
             truths = tuple(truths)
     a, b = (_Encoder(truth_gate, coast, label, gospa) for _ in range(2))
+    previous = None
     for tick, (stamp, groups) in enumerate(_scans(tracker, compare)):
         if not tick:
             start = stamp
+        elif stamp < previous:
+            raise ValueError("Scan timestamps must not move backwards")
+        previous = stamp
         seconds = (stamp - start).total_seconds()
         paths = truths
         if compare is not None and callable(truths) and not isinstance(truths, GroundTruthReader):
@@ -631,10 +640,14 @@ def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allo
     By default this blocks. In Jupyter, pass block=False for a MonitorHandle
     with url, viewer_url, running, stop() and wait().
 
-    Supply datetime-stamped Gaussian updates with a single predicted measurement
-    and fixed measurement dimension. Updates after the previous scan through
-    this scan are drawn at their own update time. With coast=True a Gaussian
-    prediction at the scan stamp preserves ANIS.
+    Supply datetime-stamped Gaussian or particle updates. Each frame's
+    transmitted timestamp is the scan time (elapsed seconds from the first
+    scan); scan timestamps must not move backwards. Updates after the previous
+    scan and up to and including the current scan (or up to the first scan) are
+    emitted in that scan's frame with their state, covariance and NIS/ANIS from
+    state.timestamp, without extrapolating to the scan time. Delayed updates at
+    or before the previous scan, future states and untimestamped states are
+    skipped. With coast=True a prediction at the scan stamp preserves ANIS.
     label(track) overrides metadata labels. attribution credits the source.
     origin=(lat, lon) or (lat, lon, name) places the scene's ENU origin on Earth. It is
     sent as metadata and the viewer draws a lat/lon graticule and a marker there.
@@ -643,12 +656,17 @@ def monitor(tracker, *, truths=None, port=8765, rate_hz=20, name="tracker", allo
     /compare sends both trackers. Each receives the same scan via update_tracker
     from the first detector. The second detector is ignored.
     truths accepts the detector's GroundTruthReader, an iterable of paths,
-    or a function returning paths for a timestamp. truth_gate sets the maximum
-    association distance in metres for both trackers (default 200).
+    or a function returning paths for a timestamp. Only tracks stamped at the
+    scan time (exact updates and coasting predictions) are matched to truth at
+    that timestamp for NEES; between-scan updates are left unmatched and
+    release any previous sticky link. truth_gate sets the maximum association
+    distance in metres for both trackers (default 200).
     Each tracker may encode up to 1,024 rows per scan.
-    With truths and scene_metrics=True each scan also carries GOSPA (alpha 2,
-    cut-off gospa_cutoff metres, default truth_gate, and order gospa_order in [1, 10]),
-    missed truths, false tracks and ID switches in an SM01 trailer.
+    With truths and scene_metrics=True each scan whose emitted rows are all at
+    the scan time also carries GOSPA (alpha 2, cut-off gospa_cutoff metres,
+    default truth_gate, and order gospa_order in [1, 10]), missed truths, false
+    tracks and ID switches in an SM01 trailer; scans with any between-scan
+    update withhold the trailer instead of scoring across time.
     """
     if not isfinite(truth_gate) or truth_gate <= 0:
         raise ValueError("truth_gate must be positive and finite")

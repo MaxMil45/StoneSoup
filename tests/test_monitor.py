@@ -322,6 +322,187 @@ def test_scene_trailer_needs_truths_and_gospa():
     assert n == 0 and scene_of(packet, 0) == pytest.approx([100., 0., 1, 0, 0])
 
 
+# State, truth and scan time alignment
+
+def moving_path(key, samples):
+    """A 4-D GroundTruthPath from (seconds, x, vx) tuples."""
+    return GroundTruthPath(
+        [GroundTruthState([x, vx, 0., 0.], timestamp=at(s)) for s, x, vx in samples],
+        id=key,
+    )
+
+
+def frame_time(packet):
+    return struct.unpack_from("<4sIIf", packet, 0)[3]
+
+
+def test_between_scan_update_gets_no_cross_time_truth_or_scene_score():
+    # Truth is far away at 0.5 s (outside the 200 m gate) and moves onto the track's
+    # 0.5 s position by 1.0 s. The 0.5 s update inside the 1.0 s frame must not match
+    # the 1.0 s truth or produce a cross-time scene score.
+    truth = moving_path("x", [(0.0, 500., 0.), (0.5, 500., -1000.), (1.0, 0., -1000.)])
+    first_only = [(at(1), [track("a", update(0.5, (0., 0., 0., 0.)))])]
+    (p_first, n_first, _), = _frames(first_only, truths=[truth], gospa=(200., 1.))
+    assert n_first == 1 and frame_time(p_first) == pytest.approx(0.0)
+    assert decode(p_first, n_first)[0][NIS] == pytest.approx(1.0)
+    assert np.isnan(truth_rows(p_first, n_first)).all()
+    assert scene_of(p_first, n_first) is None
+
+    after_zero = [(at(0), []), (at(1), [track("a", update(0.5, (0., 0., 0., 0.)))])]
+    (_, _), (p1, n1) = [(p, n) for p, n, _ in _frames(after_zero, truths=[truth], gospa=(200., 1.))]
+    assert n1 == 1 and frame_time(p1) == pytest.approx(1.0)
+    assert np.isnan(truth_rows(p1, n1)).all()
+    assert scene_of(p1, n1) is None
+
+
+def test_moving_truth_exact_between_scan_coast_and_delayed_update():
+    truth = moving_path("x", [(s, 100. * s, 100.) for s in (0., 0.5, 1., 2., 3., 4.)])
+    coast_at_2 = GaussianStatePrediction(np.array([[200.], [100.], [0.], [0.]]), np.eye(4), timestamp=at(2))
+    scans = [
+        (at(0), [track("a", update(0., (0., 100., 0., 0.), miss=2.))]),      # Exact update
+        (at(1), [track("a", update(0.5, (50., 100., 0., 0.), miss=4.))]),    # Between-scan update
+        (at(2), [track("a", coast_at_2)]),                                    # Coast at scan stamp
+        (at(3), [track("a", update(1.5, (150., 100., 0., 0.), miss=2.))]),   # Delayed <= previous (2 s)
+        (at(4), [track("a", update(4., (400., 100., 0., 0.), miss=2.))]),    # Exact update
+    ]
+    frames = [(p, n) for p, n, _ in _frames(scans, truths=[truth], coast=True, gospa=(200., 1.))]
+    (p0, n0), (p1, n1), (p2, n2), (p3, n3), (p4, n4) = frames
+
+    # Transmitted frame timestamps are always elapsed scan times.
+    assert [frame_time(p) for p, _ in frames] == pytest.approx([0., 1., 2., 3., 4.])
+
+    # Scan 0: exact update matches truth at 0 s and emits SM01.
+    assert n0 == 1
+    assert truth_rows(p0, n0)[0] == pytest.approx([0., 100., 0., 0., 0., 0.])
+    assert scene_of(p0, n0) == pytest.approx([0., 0., 0, 0, 0])
+
+    # Scan 1: between-scan update at 0.5 s is drawn with its NIS/ANIS, gets no truth, withholds SM01.
+    assert n1 == 1
+    row1 = decode(p1, n1)[0]
+    assert not row1[2] & COASTING
+    assert row1[NIS] == pytest.approx(4.0)
+    assert row1[AVG] == pytest.approx(2.5)
+    assert np.isnan(truth_rows(p1, n1)).all()
+    assert scene_of(p1, n1) is None
+
+    # Scan 2: coasting prediction at 2.0 s is on-epoch, matches truth at 2 s, and emits SM01 with 0 switches.
+    assert n2 == 1
+    row2 = decode(p2, n2)[0]
+    assert row2[2] & COASTING
+    assert row2[NIS:BOUND + 1] == row1[NIS:BOUND + 1]
+    assert truth_rows(p2, n2)[0] == pytest.approx([200., 100., 0., 0., 0., 0.])
+    assert scene_of(p2, n2) == pytest.approx([0., 0., 0, 0, 0])
+
+    # Scan 3: delayed update at 1.5 s (<= previous scan 2 s) is skipped; SM01 counts truth as missed.
+    assert n3 == 0
+    assert scene_of(p3, n3) == pytest.approx([100., 0., 1, 0, 0])
+
+    # Scan 4: exact update resumes matching and restarts ANIS after the omitted scan.
+    assert n4 == 1
+    assert decode(p4, n4)[0][AVG] == pytest.approx(1.0)
+    assert truth_rows(p4, n4)[0] == pytest.approx([400., 100., 0., 0., 0., 0.])
+    assert scene_of(p4, n4) == pytest.approx([0., 0., 0, 0, 0])
+
+
+def test_mixed_scan_matches_exact_track_and_withholds_scene_score():
+    X = moving_path("x", [(0., 0., 100.), (0.5, 50., 100.), (1., 100., 100.)])
+    Y = moving_path("y", [(0., 1000., 0.), (1., 1000., 0.)])
+    scans = [
+        (at(0), []),
+        (at(1), [
+            track("a", update(0.5, (50., 100., 0., 0.))),     # Off-stamp, within 200 m gate of X(1) = 100
+            track("b", update(1.0, (1005., 0., 0., 0.))),     # Exact at 1 s, matches Y(1) = 1000
+        ]),
+    ]
+    (_, _), (p1, n1) = [(p, n) for p, n, _ in _frames(scans, truths=[X, Y], gospa=(200., 1.))]
+    assert n1 == 2
+    assert np.isnan(truth_rows(p1, n1)[0]).all()
+    assert truth_rows(p1, n1)[1] == pytest.approx([1000., 0., 0., 0., 0., 0.])
+    # Withholding SM01 avoids both cross-time scoring of track a and a false missed count on X.
+    assert scene_of(p1, n1) is None
+
+
+def test_between_scan_update_releases_sticky_link_without_losing_id_switches():
+    X, Y = path("x", [0, 1, 2], 0.), path("y", [0, 1, 2], 1000.)
+    scans = [
+        (at(0), [track("a", update(0., (0., 1., 0., 2.))), track("b", update(0., (1000., 1., 0., 2.)))]),
+        # a is off-stamp so it releases X; b moves onto X at 1 s and matches X; SM01 is withheld.
+        (at(1), [track("a", update(0.5, (0., 1., 0., 2.))), track("b", update(1., (5., 1., 0., 2.)))]),
+        # Both are on-stamp at 2 s with swapped truths: both switches are still reported.
+        (at(2), [track("a", update(2., (1000., 1., 0., 2.))), track("b", update(2., (0., 1., 0., 2.)))]),
+    ]
+    (p0, n0), (p1, n1), (p2, n2) = [(p, n) for p, n, _ in _frames(scans, truths=[X, Y], gospa=(200., 1.))]
+    assert scene_of(p0, n0) == pytest.approx([0., 0., 0, 0, 0])
+    assert np.isnan(truth_rows(p1, n1)[0]).all()
+    assert truth_rows(p1, n1)[1] == pytest.approx(expected(0))
+    assert scene_of(p1, n1) is None
+    assert scene_of(p2, n2) == pytest.approx([0., 0., 0, 0, 2])
+
+
+def test_six_dimensional_and_particle_between_scan_updates_align_with_scan_time():
+    truth_6d = GroundTruthPath(
+        [GroundTruthState([10., 1., 20., 2., 300., 0.], timestamp=at(s)) for s in (0., 1.)], id="x")
+    # 6-D Gaussian: off-stamp vs exact
+    (p_off, n_off, _), = _frames([(at(1), [track("g", update(0.5, (10., 1., 20., 2., 300., 0.)))])],
+                                 truths=[truth_6d], gospa=(200., 1.))
+    assert n_off == 1 and np.isnan(truth_rows(p_off, n_off)).all() and scene_of(p_off, n_off) is None
+    (p_ok, n_ok, _), = _frames([(at(1), [track("g", update(1.0, (10., 1., 20., 2., 300., 0.)))])],
+                               truths=[truth_6d], gospa=(200., 1.))
+    assert n_ok == 1 and np.isfinite(truth_rows(p_ok, n_ok)).all() and scene_of(p_ok, n_ok) is not None
+
+    # 4-D and 6-D Particle: off-stamp vs exact
+    truth_4d = GroundTruthPath([GroundTruthState([10., 1., 20., 2.], timestamp=at(s)) for s in (0., 1.)], id="x4")
+    for ndim, truth in ((4, truth_4d), (6, truth_6d)):
+        (p_off, n_off, _), = _frames([(at(1), [track("p", cloud(0.5, ndim=ndim))])],
+                                     truths=[truth], gospa=(200., 1.))
+        assert n_off == 1 and np.isnan(truth_rows(p_off, n_off)).all() and scene_of(p_off, n_off) is None
+        (p_ok, n_ok, _), = _frames([(at(1), [track("p", cloud(1.0, ndim=ndim))])],
+                                   truths=[truth], gospa=(200., 1.))
+        assert n_ok == 1 and np.isfinite(truth_rows(p_ok, n_ok)).all() and scene_of(p_ok, n_ok) is not None
+
+
+def test_off_stamp_prediction_future_state_and_backwards_scans():
+    # Off-stamp prediction is not coasted; future update is skipped.
+    scans = [
+        (at(0), [track("a", update(0))]),
+        (at(1), [track("a", prediction(0.5)), track("b", update(1.5))]),
+    ]
+    assert [n for _, n in one(scans, coast=True)] == [1, 0]
+
+    # Backwards scan timestamps raise ValueError instead of moving the clock backwards.
+    with pytest.raises(ValueError, match="backwards"):
+        list(_frames([(at(1), [track("a", update(1))]), (at(0), [track("a", update(0))])]))
+
+
+def test_compare_withholds_scene_trailer_only_for_off_stamp_side():
+    from stonesoup.types.track import Track
+
+    truth = moving_path("x", [(0., 0., 100.), (1., 100., 100.)])
+    tracker_a = SimpleNamespace(
+        detector=[(at(0), []), (at(1), [])],
+        update_tracker=lambda stamp, _det: (
+            stamp,
+            [Track([update(0. if stamp == at(0) else 0.5, (0. if stamp == at(0) else 50., 100., 0., 0.))], id="a")],
+        ),
+    )
+    tracker_b = SimpleNamespace(
+        update_tracker=lambda stamp, _det: (
+            stamp,
+            [Track([update(0. if stamp == at(0) else 1.0, (0. if stamp == at(0) else 100., 100., 0., 0.))], id="b")],
+        ),
+    )
+    (_, _, _), (packet, active, _) = list(_frames(tracker_a, truths=[truth], compare=tracker_b, gospa=(200., 1.)))
+    assert packet[:4] == b"SSP1" and active == [1, 1]
+    size_a, = struct.unpack_from("<I", packet, 4)
+    left = packet[8:8 + size_a]
+    size_b, = struct.unpack_from("<I", packet, 8 + size_a)
+    right = packet[12 + size_a:12 + size_a + size_b]
+    assert frame_time(left) == pytest.approx(1.0) and frame_time(right) == pytest.approx(1.0)
+    assert np.isnan(truth_rows(left, 1)).all() and scene_of(left, 1) is None
+    assert truth_rows(right, 1)[0] == pytest.approx([100., 100., 0., 0., 0., 0.])
+    assert scene_of(right, 1) == pytest.approx([0., 0., 0, 0, 0])
+
+
 # monitor() and MonitorHandle
 
 def endless(error=None):
