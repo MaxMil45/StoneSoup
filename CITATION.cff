@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "Please cite this software when using the viewer."
+title: stonesoup-webgpu
+authors:
+  - name: MaxMil45
+repository-code: "https://github.com/MaxMil45/StoneSoup"
+license: MIT
+version: "0.1.0"
+date-released: 2026-12-16
