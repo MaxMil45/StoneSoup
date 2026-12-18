@@ -10,7 +10,7 @@ A live, GPU-rendered consistency monitor for [Stone Soup](https://github.com/dst
 
 **Share a session as a link:** put the `.ssr` anywhere served over HTTPS with CORS, such as a file in a GitHub repo, and add it as `?recording=`. For example, this link opens the radar sample: [maxmil45.github.io/StoneSoup/?recording=…radar.ssr](https://maxmil45.github.io/StoneSoup/?recording=https%3A%2F%2Fraw.githubusercontent.com%2FMaxMil45%2FStoneSoup%2Fmain%2Fexamples%2Fradar.ssr). The recording is fetched by the viewer's browser and nothing is uploaded.
 
-**Monitor your tracker:** `pip install git+https://github.com/MaxMil45/StoneSoup`, then `monitor(tracker)`. See [Monitor your own Stone Soup tracker](#monitor-your-own-stone-soup-tracker).
+**Monitor your tracker:** `pip install stonesoup-webgpu`, then `monitor(tracker)`. See [Monitor your own Stone Soup tracker](#monitor-your-own-stone-soup-tracker).
 
 The bundled demo renders a deterministic 40-second Stone Soup simulation on a loop or opens a local recording. Each WebSocket client starts at zero with its own playback clock. The default demo computes the 800 paired frames once on demand in a worker thread and shares the cached packets across clients and loops. The UI uses WebGPU only.
 
@@ -50,8 +50,10 @@ Data: adsb.lol (ODbL)
 Install with Python 3.11 or newer:
 
 ```bash
-pip install git+https://github.com/MaxMil45/StoneSoup
+pip install stonesoup-webgpu
 ```
+
+To try changes that are not released yet, install from the repository instead: `pip install git+https://github.com/MaxMil45/StoneSoup`.
 
 Pass an existing Stone Soup tracker (anything yielding `(time, tracks)`, such as `MultiTargetTracker`) to the monitor, then open the [hosted viewer](https://maxmil45.github.io/StoneSoup/) or a local one:
 

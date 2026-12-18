@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/). Before 1.0, minor versions may change behaviour.
+
+## [0.2.0] - 2026-12-18
+
+### Added
+
+- **`truth_gate`:** the truth association gate in metres for `monitor(..., truths=...)` (default 200), reported as `truth_gate_m` in `/metadata`.
+- **Compare two trackers:** `monitor(tracker_a, compare=tracker_b, ...)` feeds both trackers the same detections and shows them side by side. This uses the new SSP1 message and the matching `examples/compare_trackers.py` and `examples/compare.ssr`.
+- **Share links:** `?recording=<url>` opens a recording served over HTTP or HTTPS with CORS. The Samples menu uses the same loader.
+- **Track labels:** `label(track)` or track metadata (`label`, `name`, `callsign`) names tracks in the viewer. Labels travel in `/metadata` and in saved SSR2 sessions together with an optional `attribution`.
+- **Coasting:** with `coast=True` (the default) a track that misses an update stays visible with its predicted covariance, drawn dim, without raising an ANIS alert. SS01 flags bit 1 marks these rows.
+- **Live ADS-B example:** `examples/adsb_live.py` follows aircraft around an airport using adsb.lol data.
+- **Viewer:** Fit view, a grid that scales with zoom, ANIS, NEES and Error plot modes, and a diamond marker with a heading tick for tracks too small to see at airspace scale.
+- A scan that would encode more than 1,024 tracks for a tracker raises a `ValueError` naming the count and the limit.
+
+### Fixed
+
+- The viewer showed a frozen scene when a scan had no tracks. It now shows an empty scene.
+
+### Changed
+
+- **Performance:** each covariance is factored once when a frame is decoded instead of in every shader invocation, the viewer reuses its buffers and rebuilds the scene only when something changes, and the demo producer caches fixed matrices. The 25-track live tick with both filters went from about 22.4 ms to 13.6 ms (linear) and from about 47.6 ms to 37.3 ms (radar) on the author's machine. Wire bytes, recordings and CSV output are unchanged.
+- The hosted viewer is deployed to GitHub Pages from a separate build job.
+
+### Wire formats
+
+- SS01, SSR1 and SSR2 are unchanged apart from the coasting flag (bit 1) and optional `labels`, `compare_labels` and `attribution` metadata. Existing recordings still open.
+- SSP1 (two independent trackers) is new.
+
+## [0.1.0] - 2026-12-16
+
+First release: the WebGPU viewer, the demo producer, the `monitor()` adapter for Stone Soup trackers with ground truth and NEES, Jupyter support (`block=False`) and the SS01 and SSR formats.
+
+[0.2.0]: https://github.com/MaxMil45/StoneSoup/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/MaxMil45/StoneSoup/releases/tag/v0.1.0
