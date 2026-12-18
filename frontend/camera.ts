@@ -1,7 +1,9 @@
-import { button, canvas, el } from "./dom.ts";
+import { KEYBOARD_SHORTCUTS } from "./a11y.ts";
+import { button, canvas, el, onCanvasChange } from "./dom.ts";
 import { eigen } from "./frame.ts";
 import type { Frame } from "./history.ts";
 import { isDemo } from "./metadata.ts";
+import { PointerTracker } from "./pointer.ts";
 import { history, state } from "./state.ts";
 
 // Orbit camera. The renderer reads it and writes right and up each frame.
@@ -17,8 +19,6 @@ export const cam = {
 };
 // Screen positions (x, y, id) of the drawn tracks. The scene writes them and clicks read them.
 export const picks = { points: new Float64Array(3 * 1024), size: 0 };
-let last = [0, 0],
-  move = 0;
 
 export function follow(on: boolean) {
   state.following = on;
@@ -92,44 +92,158 @@ export function initCamera() {
     const frame = history.frames[history.cursor];
     if (frame) fit(frame);
   };
-  canvas.oncontextmenu = (e) => e.preventDefault();
-  canvas.onpointerdown = (e) => {
-    canvas.setPointerCapture(e.pointerId);
-    last = [e.clientX, e.clientY];
-    move = 0;
+  const paletteBtn = button("palette");
+  paletteBtn.onclick = () => {
+    state.cvdPalette = !state.cvdPalette;
+    paletteBtn.ariaPressed = String(state.cvdPalette);
+    if (state.cvdPalette) document.documentElement.dataset.palette = "cvd";
+    else delete document.documentElement.dataset.palette;
+    state.revision++;
   };
-  canvas.onpointermove = (e) => {
-    if (!canvas.hasPointerCapture(e.pointerId)) return;
-    const dx = e.clientX - last[0],
-      dy = e.clientY - last[1];
-    last = [e.clientX, e.clientY];
-    if (dx || dy) state.autoFit = false;
-    move += Math.hypot(dx, dy);
-    if (e.shiftKey || e.buttons !== 1) {
+  const shortcuts = el("shortcuts");
+  const list = el("shortcutsList");
+  list.replaceChildren(
+    ...KEYBOARD_SHORTCUTS.flatMap(([key, desc]) => {
+      const dt = document.createElement("dt");
+      dt.textContent = key;
+      const dd = document.createElement("dd");
+      dd.textContent = desc;
+      return [dt, dd];
+    }),
+  );
+  const toggleHelp = (open?: boolean) => {
+    const show = open ?? shortcuts.hidden;
+    shortcuts.hidden = !show;
+    if (show) button("closeHelp").focus();
+    else button("helpBtn").focus();
+  };
+  button("helpBtn").onclick = () => toggleHelp();
+  button("closeHelp").onclick = () => toggleHelp(false);
+  shortcuts.onclick = (e) => {
+    if (e.target === shortcuts) toggleHelp(false);
+  };
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !shortcuts.hidden) {
+      e.preventDefault();
+      toggleHelp(false);
+      return;
+    }
+    if (
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      e.target instanceof HTMLSelectElement ||
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement
+    )
+      return;
+    if (e.key === "?") {
+      e.preventDefault();
+      toggleHelp();
+      return;
+    }
+    if (!shortcuts.hidden) return;
+    const k = e.key.toLowerCase();
+    if (k === "a" || k === "d") {
+      e.preventDefault();
+      state.autoFit = false;
+      cam.yaw += (k === "a" ? 1 : -1) * 0.12;
+    } else if (k === "w" || k === "s") {
+      e.preventDefault();
+      state.autoFit = false;
+      cam.pitch = Math.max(0.06, Math.min(1.56, cam.pitch + (k === "w" ? -0.1 : 0.1)));
+    } else if (k === "i" || k === "k" || k === "j" || k === "l") {
+      e.preventDefault();
+      state.autoFit = false;
       follow(false);
-      cam.target = cam.target.map(
-        (v, i) =>
-          v + ((dy * cam.up[i] - dx * cam.right[i]) * cam.range) / canvas.clientHeight,
-      );
-    } else {
-      cam.yaw -= dx * 0.006;
-      cam.pitch = Math.max(0.06, Math.min(1.56, cam.pitch + dy * 0.006));
+      const { horizontal, vertical } = cameraAxes();
+      const step = cam.range * 0.08;
+      const dx = k === "l" ? step : k === "j" ? -step : 0;
+      const dy = k === "i" ? step : k === "k" ? -step : 0;
+      cam.target = cam.target.map((v, idx) => v + dx * horizontal[idx] + dy * vertical[idx]);
+    } else if (k === "q" || k === "+" || k === "=" || k === "e" || k === "-") {
+      e.preventDefault();
+      state.autoFit = false;
+      const factor = k === "q" || k === "+" || k === "=" ? 0.85 : 1.18;
+      cam.range = Math.min(18000 * cam.baseScale, Math.max(140 * cam.baseScale, cam.range * factor));
+    } else if (k === "r") {
+      e.preventDefault();
+      state.autoFit = false;
+      reset();
+    } else if (k === "f") {
+      e.preventDefault();
+      state.autoFit = false;
+      const frame = history.frames[history.cursor];
+      if (frame) fit(frame);
+    } else if (k === "t") {
+      e.preventDefault();
+      button("truth").click();
     }
-  };
-  canvas.onpointerup = (e) => {
-    if (move > 5) return;
-    let best = 36;
-    for (let i = 0; i < picks.size; i += 3) {
-      const d = Math.hypot(e.offsetX - picks.points[i], e.offsetY - picks.points[i + 1]);
-      if (d < best) {
-        best = d;
-        state.selected = picks.points[i + 2];
+  });
+  function bindCanvas(target: HTMLCanvasElement) {
+    const pointers = new PointerTracker();
+    target.oncontextmenu = (e) => e.preventDefault();
+    target.onpointerdown = (e) => {
+      try {
+        target.setPointerCapture(e.pointerId);
+      } catch {
+        // Synthetic pointer events in tests may not have an active browser pointer.
       }
-    }
-  };
-  canvas.onwheel = (e) => {
-    e.preventDefault();
-    state.autoFit = false;
-    cam.range = Math.min(18000 * cam.baseScale, Math.max(140 * cam.baseScale, cam.range * Math.exp(0.001 * e.deltaY)));
-  };
+      pointers.down(e.pointerId, e.clientX, e.clientY);
+    };
+    target.onpointermove = (e) => {
+      const gesture = pointers.move(e.pointerId, e.clientX, e.clientY);
+      if (gesture.kind === "none") return;
+      if (gesture.kind === "drag") {
+        const { dx, dy } = gesture;
+        if (dx || dy) state.autoFit = false;
+        if (e.shiftKey || (e.pointerType === "mouse" && e.buttons !== 1)) {
+          follow(false);
+          cam.target = cam.target.map(
+            (v, i) =>
+              v + ((dy * cam.up[i] - dx * cam.right[i]) * cam.range) / Math.max(1, target.clientHeight),
+          );
+        } else {
+          cam.yaw -= dx * 0.006;
+          cam.pitch = Math.max(0.06, Math.min(1.56, cam.pitch + dy * 0.006));
+        }
+      } else {
+        // Two-finger pan + pinch zoom.
+        state.autoFit = false;
+        follow(false);
+        cam.target = cam.target.map(
+          (v, i) =>
+            v + ((gesture.dy * cam.up[i] - gesture.dx * cam.right[i]) * cam.range) / Math.max(1, target.clientHeight),
+        );
+        cam.range = Math.min(
+          18000 * cam.baseScale,
+          Math.max(140 * cam.baseScale, cam.range * gesture.scale),
+        );
+      }
+    };
+    target.onpointerup = (e) => {
+      const { tap } = pointers.up(e.pointerId);
+      if (!tap) return;
+      const rect = target.getBoundingClientRect();
+      const ox = e.clientX - rect.left;
+      const oy = e.clientY - rect.top;
+      let best = 36;
+      for (let i = 0; i < picks.size; i += 3) {
+        const d = Math.hypot(ox - picks.points[i], oy - picks.points[i + 1]);
+        if (d < best) {
+          best = d;
+          state.selected = picks.points[i + 2];
+        }
+      }
+    };
+    target.onpointercancel = (e) => pointers.cancel(e.pointerId);
+    target.onlostpointercapture = (e) => pointers.cancel(e.pointerId);
+    target.onwheel = (e) => {
+      e.preventDefault();
+      state.autoFit = false;
+      cam.range = Math.min(18000 * cam.baseScale, Math.max(140 * cam.baseScale, cam.range * Math.exp(0.001 * e.deltaY)));
+    };
+  }
+  bindCanvas(canvas);
+  onCanvasChange(bindCanvas);
 }

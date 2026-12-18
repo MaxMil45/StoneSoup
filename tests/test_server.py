@@ -78,3 +78,39 @@ def test_live_shared_clock():
                 await asyncio.gather(clock, return_exceptions=True)
 
     asyncio.run(run())
+
+
+def test_bundled_http_routes(tmp_path, monkeypatch):
+    from stonesoup_webgpu import viewer
+
+    monkeypatch.setattr(viewer, "VIEWER_DIR", tmp_path)
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets/app.js").write_bytes(b"app")
+    (tmp_path / "index.html").write_bytes(b"<head></head>")
+    (tmp_path / "private").write_bytes(b"secret")
+
+    async def run(recording):
+        async with frame_server(lambda compare: [b"live"], metadata={}, port=0, recording=recording) as server:
+            port = server.sockets[0].getsockname()[1]
+
+            def get(path, headers=None):
+                conn = HTTPConnection("127.0.0.1", port, timeout=5)
+                conn.request("GET", path, headers=headers or {})
+                with conn.getresponse() as response:
+                    return response.status, response.read()
+
+            fetch = asyncio.to_thread
+            assert (b"file" if recording else b"compare") in (await fetch(get, "/?x"))[1]
+            assert await fetch(get, "/assets/app.js") == (200, b"app")
+            assert (await fetch(get, "/", {"Origin": "https://bad.example"}))[0] == 403
+            for path in ("/private", "/assets/../private", "/assets/%2e%2e/private"):
+                assert (await fetch(get, path))[0] == 404
+            if recording:
+                assert await fetch(get, "/recording.ssr") == (200, recording)
+                assert (await fetch(get, "/metadata"))[0] == 404
+            else:
+                async with connect(f"ws://127.0.0.1:{port}/") as socket:
+                    assert await socket.recv() == b"live"
+
+    asyncio.run(run(None))
+    asyncio.run(run(b"SSR2"))

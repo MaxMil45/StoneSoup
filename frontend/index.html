@@ -16,11 +16,12 @@
         fill="none"
         stroke="currentColor"
         stroke-width="1.6"
+        aria-hidden="true"
       >
         <path d="M2 13 18 4 34 13 18 22Z M2 19 18 28 34 19 M2 25 18 34 34 25" />
         <circle cx="18" cy="13" r="2" fill="currentColor" />
       </svg>
-      <strong>Stone Soup</strong><small>WEBGPU</small
+      <h1>Stone Soup</h1><small id="rendererBadge">WEBGPU</small
       ><small id="scenario">UNKNOWN SOURCE</small><small id="ended" role="status"></small><span class="spacer"></span>
       <select id="samples" aria-label="Open a sample recording">
         <option value="">Samples</option>
@@ -29,10 +30,11 @@
         <option value="compare.ssr">Two trackers · process noise</option>
       </select>
       <button id="save" disabled>Save session</button
-      ><button id="open">Open session</button>
+      ><button id="open">Open session</button
+      ><button id="drawerBtn" type="button" aria-expanded="false" aria-controls="inspector" aria-label="Toggle inspector">Inspector</button>
       <input type="file" hidden id="file" accept=".ssr" />
-      <span id="status">Connecting</span><b id="count">—</b> TRACKS
-      <b id="perf">—</b> MS P95
+      <span id="status">Connecting</span><span class="stat"><b id="count">—</b> TRACKS</span>
+      <span class="stat"><b id="perf">—</b> MS P95</span>
     </header>
     <main>
       <canvas></canvas>
@@ -42,6 +44,7 @@
         LOCAL ENU &nbsp; / &nbsp; <span id="extent">5 × 5 KM</span><br /><i></i> 1σ &nbsp; ◎ 2σ &nbsp;
         <em>◌</em> ANIS ALERT
       </div>
+      <div id="fallbackInfo" role="status" hidden></div>
       <div id="notice">Waiting for telemetry…</div>
       <div class="tools">
         <button id="labels" aria-pressed="false">Labels</button>
@@ -50,10 +53,25 @@
         <button id="follow" aria-pressed="false">Follow</button>
         <button id="fit">Fit view</button>
         <button id="reset">Reset view</button>
+        <button id="palette" aria-pressed="false" title="Colour-vision-safe palette">CVD</button>
+        <button id="helpBtn" aria-label="Keyboard shortcuts" aria-haspopup="dialog" title="Keyboard shortcuts (?)">?</button>
       </div>
       <div id="motion"></div>
+      <div id="shortcuts" role="dialog" aria-modal="true" aria-labelledby="shortcutsTitle" hidden>
+        <div class="shortcuts-card">
+          <div class="shortcuts-head">
+            <h2 id="shortcutsTitle">Keyboard shortcuts</h2>
+            <button id="closeHelp" type="button" aria-label="Close shortcuts">×</button>
+          </div>
+          <dl id="shortcutsList"></dl>
+        </div>
+      </div>
     </main>
-    <aside>
+    <aside id="inspector" aria-label="Track inspector">
+      <div class="drawer-head">
+        <span>TRACK INSPECTOR</span>
+        <button id="closeDrawer" type="button" aria-label="Close inspector">×</button>
+      </div>
       <section>
         TRACK INSPECTOR<select aria-label="Track" id="pick"></select>
         <div id="state"></div>
@@ -75,12 +93,12 @@
       </section>
       <section>
         MEAN STATE
-        <table>
+        <table id="meanState" aria-label="Mean state in ENU coordinates">
           <thead>
             <tr>
-              <th>Axis</th>
-              <th>m</th>
-              <th>m/s</th>
+              <th scope="col">Axis</th>
+              <th scope="col">m</th>
+              <th scope="col">m/s</th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -99,11 +117,30 @@
           <button aria-pressed="false" disabled>Error</button>
           <button aria-pressed="false" disabled>GOSPA</button>
         </div>
-        <svg id="plot" viewBox="0 0 220 68"></svg>
+        <svg id="plot" viewBox="0 0 220 68" role="img" aria-labelledby="plotKey" aria-describedby="plotSummary"></svg>
         <div class="key" id="plotKey">ANIS</div>
+        <div class="key" id="plotSummary"></div>
+      </section>
+      <section id="trackTableSection">
+        TRACKS
+        <div class="track-table-wrap">
+          <table id="trackTable" aria-label="Tracked targets">
+            <thead>
+              <tr>
+                <th scope="col" aria-sort="ascending"><button type="button" data-sort="id">ID</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="label">Label</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="nis">NIS</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="anis">ANIS</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="nees">NEES</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="alert">State</button></th>
+              </tr>
+            </thead>
+            <tbody id="trackTableBody"></tbody>
+          </table>
+        </div>
       </section>
       <div class="help">
-        Drag to orbit · Shift-drag to pan<br />Scroll to zoom · Click to inspect
+        Drag to orbit · Shift-drag to pan<br />Scroll to zoom · Click to inspect · Press ? for shortcuts
       </div>
       <button id="export" disabled>Export track CSV</button>
     </aside>

@@ -219,7 +219,12 @@ class SharedFeed:
             queue.put_nowait(self.latest[compare])
 
 
-def frame_server(factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=()):
+def frame_server(
+    factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=(), recording=None, viewer_mode="compare"
+):
+    from .viewer import has_bundled_viewer, viewer_response
+
+    bundled = has_bundled_viewer()
     bind = loopback_bind_addresses(host)
 
     async def client(socket):
@@ -251,6 +256,10 @@ def frame_server(factory, *, metadata, host="127.0.0.1", port=8765, allow_origin
             and origin not in HOSTED_VIEWERS
         ):
             return connection.respond(403, "Forbidden: Origin\n")
+        if recording is not None:
+            return viewer_response(connection, request.path, "file", recording)
+        if bundled and "Upgrade" not in request.headers and request.path != "/metadata":
+            return viewer_response(connection, request.path, viewer_mode)
         if request.path == "/metadata":
             response = connection.respond(200, json.dumps(metadata() if callable(metadata) else metadata))
             del response.headers["Content-Type"]
@@ -267,5 +276,11 @@ def frame_server(factory, *, metadata, host="127.0.0.1", port=8765, allow_origin
 async def serve_frames(factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=()):
     """Call factory(compare) for a fresh sync or async packet iterable per client."""
     async with frame_server(factory, metadata=metadata, host=host, port=port, allow_origins=allow_origins) as server:
-        print(f"Streaming ws://{host}:{port}", flush=True)
+        from .viewer import has_bundled_viewer
+
+        address, bound = server.sockets[0].getsockname()[:2]
+        authority = f"[{address}]:{bound}" if ":" in address else f"{address}:{bound}"
+        print(f"Streaming ws://{authority}", flush=True)
+        if has_bundled_viewer():
+            print(f"Viewer http://{authority}/", flush=True)
         await server.serve_forever()

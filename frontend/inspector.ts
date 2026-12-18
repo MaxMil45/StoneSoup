@@ -1,3 +1,4 @@
+import { type PlotMode, summarizePlot } from "./a11y.ts";
 import { interval, nisBound } from "./consistency.ts";
 import { lostFramesBefore } from "./controller.ts";
 import { pos } from "./camera.ts";
@@ -6,6 +7,14 @@ import { eigen } from "./frame.ts";
 import { type Frame, csv } from "./history.ts";
 import { nameOf } from "./metadata.ts";
 import { history, state } from "./state.ts";
+import {
+  type SortDir,
+  type TrackSortKey,
+  buildTrackRows,
+  formatScore,
+  nextSort,
+  sortTrackRows,
+} from "./tracksTable.ts";
 
 function choose(sigma: boolean) {
   const frame = history.frames[history.cursor];
@@ -106,6 +115,7 @@ export function inspect(frame: Frame) {
   if (!t) {
     el("state").textContent = "No tracks";
     el("motion").textContent = "";
+    renderTrackTable(frame);
     return;
   }
   if (matched) {
@@ -154,7 +164,7 @@ export function inspect(frame: Frame) {
     (frame.pair ? "TRACKER " + (state.ukf ? "B" : "A") : t.type === 1 ? "EKF" : t.type === 2 ? "UKF" : "FILTER " + t.type) +
     " &nbsp; / &nbsp; " +
     (t.flags & 2 ? "\u25cc COASTING" : t.flags & 4 ? "\u25cb NO SCORE" : t.flags & 1 ? '<span class="warn">⚠ HIGH ANIS</span>' : "● NOMINAL");
-  document.querySelector("tbody")!.innerHTML = ["E", "N", "U"]
+  document.querySelector("#meanState tbody")!.innerHTML = ["E", "N", "U"]
     .map(
       (a, i) =>
         "<tr><td>" +
@@ -170,20 +180,131 @@ export function inspect(frame: Frame) {
     .map((v) => v.toFixed(0))
     .join("  ·  ");
   const dash = (x: number) => (Number.isFinite(x) ? x.toFixed(2) : "\u2014");
-  const metric = (label: string, x: number, y: number) =>
-    "<div><span>" +
-    label +
-    '</span><span class="' +
-    (x > y ? "warn" : "") +
-    '">' +
-    dash(x) +
-    " / " +
-    dash(y) +
-    "</span></div>";
+  const metric = (label: string, x: number, y: number) => {
+    const over = Number.isFinite(x) && Number.isFinite(y) && x > y;
+    return (
+      "<div><span>" +
+      label +
+      '</span><span class="' +
+      (over ? "warn" : "") +
+      '">' +
+      (over ? "⚠ " : "") +
+      dash(x) +
+      " / " +
+      dash(y) +
+      "</span></div>"
+    );
+  };
   el("metrics").style.filter = t.flags & 2 ? "grayscale(1) opacity(.55)" : "";
   el("metrics").innerHTML =
     metric("NIS", t.nis, nisBound(t.dof)) + metric("ANIS", t.avg, t.limit);
   drawPlot(frame);
+  renderTrackTable(frame);
+}
+
+let tableSortKey: TrackSortKey = "id";
+let tableSortDir: SortDir = "asc";
+const tableRows = new Map<number, HTMLTableRowElement>();
+
+function updateSortHeaders() {
+  for (const th of document.querySelectorAll<HTMLTableCellElement>("#trackTable thead th")) {
+    const btn = th.querySelector<HTMLButtonElement>("button[data-sort]");
+    if (!btn) continue;
+    th.setAttribute(
+      "aria-sort",
+      btn.dataset.sort === tableSortKey
+        ? tableSortDir === "asc"
+          ? "ascending"
+          : "descending"
+        : "none",
+    );
+  }
+}
+
+function renderTrackTable(frame: Frame) {
+  const tbody = el("trackTableBody");
+  const active = document.activeElement;
+  const focusedTr =
+    active instanceof HTMLElement && tbody.contains(active) ? active.closest("tr") : null;
+  const focusedId = focusedTr?.dataset.trackId ? Number(focusedTr.dataset.trackId) : null;
+
+  const sorted = sortTrackRows(
+    buildTrackRows(frame.tracks, frame.truth, nameOf),
+    tableSortKey,
+    tableSortDir,
+  );
+  const seen = new Set<number>();
+
+  sorted.forEach((row, idx) => {
+    seen.add(row.id);
+    let tr = tableRows.get(row.id);
+    if (!tr) {
+      tr = document.createElement("tr");
+      tr.dataset.trackId = String(row.id);
+      const idCell = document.createElement("td");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "track-select";
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        state.selected = row.id;
+        state.revision++;
+        const cur = history.frames[history.cursor];
+        if (cur) inspect(cur);
+      };
+      idCell.appendChild(btn);
+      tr.appendChild(idCell);
+      for (let c = 0; c < 5; c++) tr.appendChild(document.createElement("td"));
+      tr.onclick = () => {
+        state.selected = row.id;
+        state.revision++;
+        const cur = history.frames[history.cursor];
+        if (cur) inspect(cur);
+      };
+      tableRows.set(row.id, tr);
+    }
+    const selected = row.id === state.selected;
+    tr.classList.toggle("selected", selected);
+    const cells = tr.children;
+    const btn = cells[0].firstElementChild as HTMLButtonElement;
+    const idText = String(row.id);
+    if (btn.textContent !== idText) btn.textContent = idText;
+    const ariaLabel = `${row.id} \u2014 select track ${row.label}`;
+    if (btn.getAttribute("aria-label") !== ariaLabel) btn.setAttribute("aria-label", ariaLabel);
+    if (btn.ariaPressed !== String(selected)) btn.ariaPressed = String(selected);
+    const values = [
+      row.label,
+      formatScore(row.nis),
+      formatScore(row.anis),
+      formatScore(row.nees),
+      row.alertText,
+    ];
+    for (let c = 0; c < values.length; c++) {
+      const cell = cells[c + 1];
+      if (cell.textContent !== values[c]) cell.textContent = values[c];
+    }
+    cells[5].classList.toggle("warn", row.isAlert);
+
+    const existingAtIdx = tbody.children[idx];
+    if (existingAtIdx !== tr) {
+      tbody.insertBefore(tr, existingAtIdx ?? null);
+    }
+  });
+
+  for (const [id, tr] of tableRows) {
+    if (!seen.has(id)) {
+      tr.remove();
+      tableRows.delete(id);
+    }
+  }
+
+  if (focusedId !== null) {
+    const keepTr = tableRows.get(focusedId);
+    const keepBtn = keepTr?.querySelector<HTMLButtonElement>(".track-select");
+    if (keepBtn && document.activeElement !== keepBtn) {
+      keepBtn.focus({ preventScroll: true });
+    }
+  }
 }
 
 const modes = [...document.querySelectorAll<HTMLButtonElement>("#modes button")];
@@ -247,11 +368,30 @@ function drawPlot(frame: Frame) {
     });
     return d ? `<path d="${d}" fill="none" stroke-width="1.6" stroke-linecap="round" ${style}/>` : "";
   }
+  const accent = state.cvdPalette ? "#56b4e9" : "#66e6da";
+  const alertStroke = state.cvdPalette ? "#e69f00" : "#ffc06a";
+  const otherStroke = state.cvdPalette ? "#cc79a7" : "#b8caff";
+  // Non-colour diamond cue at the highest plotted point.
+  let peakIndex = -1, peakVal = -Infinity;
+  primary.forEach((v, idx) => {
+    if (Number.isFinite(v) && v > peakVal) {
+      peakVal = v;
+      peakIndex = idx;
+    }
+  });
+  const peakMarker = peakIndex >= 0
+    ? (() => {
+        const px = (100 - primary.length + peakIndex) * 2.2;
+        const py = y(peakVal);
+        const over = mode === "ANIS" && Number.isFinite(limits[peakIndex]) && peakVal > limits[peakIndex];
+        return `<polygon points="${px},${py - 4} ${px + 4},${py} ${px},${py + 4} ${px - 4},${py}" fill="${over ? alertStroke : accent}" stroke="#08121c" stroke-width="0.8"/>`;
+      })()
+    : "";
   const reference = mode === "NEES"
-    ? `<rect width="220" y="${y(14.449)}" height="${y(1.237)-y(14.449)}" fill="#ffc06a22" stroke="#ffc06a88"/>`
-    : path(limits, 'stroke="#ffc06a" stroke-dasharray="4 4"');
-  el("plot").innerHTML = reference + path(secondary, 'stroke="#b8caff" opacity=".55"') +
-    path(primary, 'stroke="#66e6da"');
+    ? `<rect width="220" y="${y(14.449)}" height="${y(1.237)-y(14.449)}" fill="${alertStroke}22" stroke="${alertStroke}88"/>`
+    : path(limits, `stroke="${alertStroke}" stroke-dasharray="4 4"`);
+  el("plot").innerHTML = reference + path(secondary, `stroke="${otherStroke}" opacity=".55"`) +
+    path(primary, `stroke="${accent}"`) + peakMarker;
   const key = gospa ? "GOSPA (m)" : mode === "Error" ? "3D ERROR (m)" : mode === "NEES" ? "NEES · 95% BAND" : "ANIS";
   const shown = gospa ? scenes.length : samples.length;
   const span = shown ? Math.max(0, frame.time - frames[cursor - shown + 1].time) : 0;
@@ -261,6 +401,13 @@ function drawPlot(frame: Frame) {
   const faint = frame.sigma ? (state.ukf ? " · EKF faint" : " · UKF faint")
     : gospa && frame.pair ? (state.ukf ? " · A faint" : " · B faint") : "";
   el("plotKey").textContent = key + " / LAST " + seconds + " S" + gap + faint;
+  el("plotSummary").textContent = summarizePlot({
+    mode: mode as PlotMode,
+    values: primary,
+    limits,
+    spanSeconds: seconds,
+    lostFrames: lost,
+  });
 }
 export function initInspector() {
   button("ukf").onclick = () => choose(true);
@@ -284,4 +431,32 @@ export function initInspector() {
     mode = option.textContent!;
     drawPlot(history.frames[history.cursor]);
   };
+  for (const btn of document.querySelectorAll<HTMLButtonElement>("#trackTable thead button[data-sort]")) {
+    btn.onclick = () => {
+      const key = btn.dataset.sort as TrackSortKey;
+      const next = nextSort(tableSortKey, tableSortDir, key);
+      tableSortKey = next.key;
+      tableSortDir = next.dir;
+      updateSortHeaders();
+      const cur = history.frames[history.cursor];
+      if (cur) renderTrackTable(cur);
+    };
+  }
+  updateSortHeaders();
+  const drawer = el("inspector");
+  const drawerBtn = button("drawerBtn");
+  const closeDrawer = button("closeDrawer");
+  const setDrawer = (open: boolean, moveFocus = true) => {
+    drawer.classList.toggle("open", open);
+    drawerBtn.ariaExpanded = String(open);
+    if (moveFocus) (open ? closeDrawer : drawerBtn).focus();
+  };
+  drawerBtn.onclick = () => setDrawer(!drawer.classList.contains("open"));
+  closeDrawer.onclick = () => setDrawer(false);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && drawer.classList.contains("open")) {
+      e.preventDefault();
+      setDrawer(false);
+    }
+  });
 }

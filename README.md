@@ -6,13 +6,25 @@ A live, GPU-rendered consistency monitor for [Stone Soup](https://github.com/dst
 
 ![Radar sample at 19.15 s: 25 tracks drawn as covariance volumes over the 5 km grid, with T-01 selected after its unmodelled turn, its truth trail, and EKF versus UKF NEES in the inspector](https://raw.githubusercontent.com/MaxMil45/StoneSoup/main/docs/hero.png)
 
-**Open the viewer:** https://maxmil45.github.io/StoneSoup/ (Chrome or Edge with WebGPU). Pick a recording from **Samples** or drop an `.ssr` file onto the page. Nothing is uploaded.
+**Open the viewer:** https://maxmil45.github.io/StoneSoup/ (3D WebGPU in Chrome or Edge; automatic top-down Canvas 2D fallback elsewhere, or force 2D with `?renderer=2d`). Pick a recording from **Samples** or drop an `.ssr` file onto the page. Nothing is uploaded.
 
 **Share a session as a link:** put the `.ssr` anywhere served over HTTPS with CORS, such as a file in a GitHub repo, and add it as `?recording=`. For example, this link opens the radar sample: [maxmil45.github.io/StoneSoup/?recording=…radar.ssr](https://maxmil45.github.io/StoneSoup/?recording=https%3A%2F%2Fraw.githubusercontent.com%2FMaxMil45%2FStoneSoup%2Fmain%2Fexamples%2Fradar.ssr). The recording is fetched by the viewer's browser and nothing is uploaded.
 
 **Monitor your tracker:** install with `pip install git+https://github.com/MaxMil45/StoneSoup` (`pip install stonesoup-webgpu` works once 0.2.0 is on PyPI), then `monitor(tracker)`. See [Monitor your own Stone Soup tracker](#monitor-your-own-stone-soup-tracker).
 
-The bundled demo renders a deterministic 40-second Stone Soup simulation on a loop or opens a local recording. Each WebSocket client starts at zero with its own playback clock. The default demo computes the 800 paired frames once on demand in a worker thread and shares the cached packets across clients and loops. The UI uses WebGPU only.
+The bundled demo renders a deterministic 40-second Stone Soup simulation on a loop or opens a local recording. Each WebSocket client starts at zero with its own playback clock. The default demo computes the 800 paired frames once on demand in a worker thread and shares the cached packets across clients and loops. The viewer uses WebGPU for 3D volumes and falls back automatically to a top-down Canvas 2D view (with 2-sigma rotated east/north ellipses, truth, labels, timeline, inspector and plots) when WebGPU is unavailable or lost (`?renderer=2d` forces Canvas 2D).
+
+### Browser support
+
+| Browser | OS | Device | Date checked | Rendering path |
+|---|---|---|---|---|
+| Google Chrome | Windows 11 | Desktop (x86_64) | 2026-12-18 | WebGPU (3D) and Canvas 2D (`?renderer=2d`, fallback) |
+| Google Chrome | Ubuntu Linux (CI) | Virtual runner (SwiftShader) | 2026-12-18 | WebGPU (SwiftShader Vulkan) and Canvas 2D fallback |
+| Microsoft Edge | Windows / macOS | Desktop | Untested | Untested (WebGPU expected; Canvas 2D fallback available) |
+| Firefox | Windows / macOS / Linux | Desktop | Untested | Untested (Canvas 2D fallback available) |
+| Safari | macOS | Desktop | Untested | Untested (Canvas 2D fallback available) |
+| Chrome | Android | Mobile | Untested | Untested (Canvas 2D fallback available) |
+| Safari | iOS | Mobile | Untested | Untested (Canvas 2D fallback available) |
 
 ## Inspect the example without Python
 
@@ -56,6 +68,14 @@ pip install git+https://github.com/MaxMil45/StoneSoup
 ```
 
 This installs the current `main` and works today. `pip install stonesoup-webgpu` works once 0.2.0 is on PyPI.
+
+With a staged or installed viewer, open the printed loopback URL for the demo or monitor. Run `stonesoup-webgpu view FILE.ssr` to open a recording offline. It serves a snapshot on a temporary loopback port until Ctrl+C. Use `--no-browser` to print the URL only or `--port 9000` to choose a port. The file viewer makes no live connection. Unstaged monitors retain the hosted viewer link.
+
+For a remote producer with bundled assets on port 8765, run `ssh -N -L 127.0.0.1:9876:127.0.0.1:8765 user@server` on the laptop and open `http://127.0.0.1:9876/`. Leave SSH running. The viewer uses that same forwarded port for WebSocket frames and HTTP metadata. Keep both ends on loopback. The production CSP restricts scripts to the viewer origin and permits HTTP(S) recordings and WS(S) producers subject to browser origin and mixed-content rules.
+
+Install the hosted viewer from the browser menu where supported. Once the service worker has installed, reopen the project root offline and use **Open** for a local recording. Only the application shell is precached. Samples and shared links require a connection. Close all viewer tabs to activate a waiting update. The bundled Python server does not install a worker.
+
+Published wheels and source distributions (`sdist`) bundle the built static viewer assets (`index.html`, JS and CSS, about 29 KiB compressed inside the wheel) under `stonesoup_webgpu._viewer` (`stonesoup_webgpu.viewer_dir()`), so rebuilding from an sdist needs no Node. To keep the wheel small, the 9.3 MiB of example `.ssr` recordings are omitted from the bundled wheel and its **Samples** menu is hidden accordingly; the hosted viewer at https://maxmil45.github.io/StoneSoup/ keeps all three samples. From a Git checkout or editable install (`pip install -e .`), run `python scripts/stage_viewer.py` (requires Node 24+) if you want to populate `stonesoup_webgpu/_viewer` locally.
 
 Pass an existing Stone Soup tracker (anything yielding `(time, tracks)`, such as `MultiTargetTracker`) to the monitor, then open the [hosted viewer](https://maxmil45.github.io/StoneSoup/) or a local one:
 
@@ -103,6 +123,23 @@ The root feed carries tracker A. Open `/compare` (the viewer default) for both. 
 Run `python examples/compare_trackers.py` or choose **Samples → Two trackers · process noise** to open [compare.ssr](https://github.com/MaxMil45/StoneSoup/blob/main/examples/compare.ssr). Both trackers use GNN assignment. High Q assumes more process noise and requires five hits for confirmation instead of three. Run `python examples/compare_trackers.py --record` to regenerate the 240-scan sample with seed 42.
 
 ### In Jupyter
+
+For recording review, install `pip install "stonesoup-webgpu[notebook]"` from a release with bundled assets. In a source checkout also run `python scripts/stage_viewer.py`. In a notebook cell use
+
+```python
+from stonesoup_webgpu import show
+show("radar.ssr")
+```
+
+The kernel reads up to 32 MiB and sends the recording through the widget channel. Each cell has its own sandboxed viewer. No viewer server is needed. Saved notebook widget state may include the recording. Without anywidget or the bundled viewer, the fallback embeds the hosted page and requires manually opening a browser-local file.
+
+| Environment | Recording widget result |
+|---|---|
+| JupyterLab 4.7.0, anywidget 0.11.0, Windows, Chromium | Passed with only the Jupyter server reachable. Two cells loaded compare and radar independently. Seeking radar to 19.15 s left compare at 0.00 s. |
+| VS Code notebooks | Untested |
+| Colab | Untested |
+
+For live monitoring, use the handle below. Its `hosted_url` remains available when the embedded local viewer cannot be displayed.
 
 Run the [example notebook](https://github.com/MaxMil45/StoneSoup/blob/main/examples/notebook.ipynb) with a local kernel.
 Display the handle to see the viewer. If the browser blocks the embed, use the **Open viewer** link.
@@ -167,6 +204,10 @@ On pushes and pull requests, GitHub Actions runs a `lint` job (`ruff check`, `ru
 Pushes to `main` deploy the viewer to [GitHub Pages](https://maxmil45.github.io/StoneSoup/). To release, set `version` in pyproject.toml, then push a matching tag such as `v0.1.0`. The release workflow refuses a tag that doesn't match the version, builds the wheel and sdist, checks that the wheel imports in a clean venv, and attaches both files to a GitHub release.
 
 ## Verify
+
+For the Canvas 2D regression test, run `npx playwright-core install --only-shell chromium`, `npm run build` and `npm run visual` in frontend. The comparison isolates the radar canvas at frame 383. Review the PNGs in `visual-results/` before regenerating the baseline with `npm run visual -- --update`.
+
+Run `npm run budget` in frontend after the hosted build. CI allows 10% growth over each reviewed `budget.json` baseline for gzip JS, gzip CSS and raw sample bytes. It reports the median of nine radar recording decodes after two warmups. Throughput is informational because runner speeds vary.
 
 Stop the demo so port 8765 is free, then from frontend run `npm run smoke`. It type-checks and builds the viewer, starts temporary servers and drives an installed Chrome with SwiftShader through playback, alert navigation, the inspector, NEES display, CSV download, hidden canvas recovery and visible rendering failures. It writes a local screenshot to frontend/smoke.png, excluded from version control.
 

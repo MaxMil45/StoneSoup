@@ -58,7 +58,7 @@ export interface ControllerHooks {
  * updates HUD status/peaks/inspector, and hands frames to any ViewerRenderer.
  */
 export class ViewerController {
-  private readonly renderer: ViewerRenderer;
+  private renderer: ViewerRenderer;
   private readonly hooks: ControllerHooks;
   private readonly history: HistoryBuffer;
   private readonly state: typeof defaultState;
@@ -75,6 +75,7 @@ export class ViewerController {
   private lastCursor = 0;
   private old: Frame | undefined;
   private oldId = 0;
+  private running = false;
   private readonly drawBound: (now: number) => void;
 
   constructor(renderer: ViewerRenderer, hooks: ControllerHooks) {
@@ -97,11 +98,29 @@ export class ViewerController {
     this.hooks.connect();
     this.prev = this.hooks.now();
     this.lastCursor = this.history.cursor;
+    this.running = true;
     this.hooks.schedule(this.drawBound);
   }
 
+  /**
+   * Swap the active renderer (e.g. WebGPU -> Canvas 2D on device loss) while
+   * keeping the live connection, history, cursor, selection and inspector intact.
+   */
+  setRenderer(renderer: ViewerRenderer) {
+    this.renderer = renderer;
+    this.state.revision++;
+    if (!this.running) {
+      this.running = true;
+      this.prev = this.hooks.now();
+      this.hooks.schedule(this.drawBound);
+    }
+  }
+
   draw(now: number) {
-    if (this.renderer.lost) return;
+    if (this.renderer.lost) {
+      this.running = false;
+      return;
+    }
     this.hooks.schedule(this.drawBound);
     try {
       this.tick(now);

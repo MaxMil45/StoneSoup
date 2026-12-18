@@ -22,4 +22,5 @@ export const state = {
   metadataPending: true,
   labelChoice: undefined as boolean | undefined,
   speed: 1,
+  cvdPalette: false,
 };
