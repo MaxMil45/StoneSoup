@@ -18,6 +18,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
+- Sensor markers: the viewer draws a triangle at each position in the optional metadata `sensors` list (`{"position_enu_m": [east, north, up], "name"?}`, up to 8) or, for older recordings, at `measurement_model.sensor_enu_m` (the radar demo's sensor at (2200, 400, 0) m), in both the WebGPU and Canvas views. Only the position is drawn: no range, orientation or field of view is invented, and coverage volumes wait for producers that measure them.
 - Local HTTP viewer on the producer port, offline `stonesoup-webgpu view FILE.ssr`, SSH forwarding instructions and production Content Security Policy.
 - Installable hosted viewer with an offline application shell and optional `show(path)` notebook recording widget.
 - Pinned Canvas contour regression, bundle size limits and Node recording decode benchmark in CI.

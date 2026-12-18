@@ -486,7 +486,7 @@ Goal: show what the tracker saw and where, and let other frameworks produce data
 
 **Done when:** keyboard and pointer navigation handle coasting, omitted tracks, dropped sequences, loop resets and identical IDs on different trackers.
 
-### 44. Sensors from measured geometry (`sensors`)
+### 44. (Done) Sensors from measured geometry (`sensors`)
 
 Radar metadata in `stonesoup_webgpu/demo.py` places the radar at (2200, 400, 0) m. `examples/adsb_live.py` supplies only a query centre, not a receiver position or a coverage model, so label it as a query centre.
 

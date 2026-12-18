@@ -183,6 +183,8 @@ try {
   await page.selectOption("#samples", "radar.ssr");
   await page.waitForFunction(() => document.querySelector("#scenario").textContent.includes("RADAR"));
   await page.click("#fit");
+  // The radar recording's sensor position is marked in the WebGPU view without invented coverage.
+  await page.waitForFunction(() => document.querySelector("#tags").textContent.includes("SENSOR"));
   await page.click("#modes button:text-is('NEES')");
   assert.match(await page.textContent("#plotKey"), /NEES/);
   assert.deepEqual(await page.evaluate(() => window.violations), []);
@@ -490,6 +492,7 @@ try {
   await pMobile.waitForFunction(() => document.querySelector("#rendererBadge").textContent === "2D");
   await pMobile.selectOption("#samples", "radar.ssr");
   await pMobile.waitForFunction(() => document.querySelector("#count").textContent === "25");
+  await pMobile.waitForFunction(() => document.querySelector("#tags").textContent.includes("SENSOR"));
   // Drawer starts closed on phone viewport; check axe with drawer closed.
   assert.equal(await pMobile.isVisible("#drawerBtn"), true);
   assert.equal(await pMobile.isVisible("#inspector"), false);

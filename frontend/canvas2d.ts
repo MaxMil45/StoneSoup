@@ -2,6 +2,7 @@ import { cam, follow, picks, pos } from "./camera.ts";
 import { type ViewerRenderer } from "./controller.ts";
 import { button, canvas, el } from "./dom.ts";
 import { ellipse2d, type Ellipse2D } from "./ellipse.ts";
+import { parseSensors } from "./sensors.ts";
 import { graticule, graticuleStep, parseOrigin } from "./ground.ts";
 import { type Frame } from "./history.ts";
 import { clean, isDemo, nameOf, trackLabels } from "./metadata.ts";
@@ -147,6 +148,21 @@ export function createCanvas2DRenderer(): ViewerRenderer {
           if (tx >= 4 && tx <= w - 40 && ty >= 4 && ty <= h - 16)
             tags.push(`<span class="track" style="left:${tx}px;top:${ty}px">${labelText(tick.text)}</span>`);
         }
+      }
+
+      // Sensor markers: position only, so no coverage is drawn.
+      for (const sensor of parseSensors(meta)) {
+        const sx = toX(sensor.x), sy = toY(sensor.y);
+        ctx.strokeStyle = nominal;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - 8);
+        ctx.lineTo(sx - 7, sy + 6);
+        ctx.lineTo(sx + 7, sy + 6);
+        ctx.closePath();
+        ctx.stroke();
+        tags.push(
+          `<span class="track" style="left:${sx + 10}px;top:${sy - 8}px">\u25b2 ${labelText(sensor.name ?? "") || "SENSOR"}</span>`,
+        );
       }
 
       picks.size = 0;
