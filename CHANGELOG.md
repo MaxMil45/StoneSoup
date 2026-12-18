@@ -18,6 +18,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 - `SECURITY.md` with the reporting route and a threat model. `stonesoup_webgpu.stream.is_loopback_host(host)` is the bind check.
 - Separate lint, formatting, static typing and coverage reporting in CI: `ruff check`, `ruff format --check` and `mypy` (`pip install -e ".[lint]"`) on `stonesoup_webgpu`, ESLint (`npm run lint`) on `frontend`, plus `pytest --cov=stonesoup_webgpu` and `npm run test:coverage` (`@vitest/coverage-v8`).
+- Compatibility matrix in CI (`compat` job) testing Python 3.11 and 3.13 against `stonesoup==1.9` and latest `stonesoup>=1.9,<2` on Linux, plus representative Windows and macOS runs.
 
 ## [0.2.0] - date set when tagged
 

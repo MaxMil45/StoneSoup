@@ -20,6 +20,7 @@ classifiers = [
     "Topic :: Scientific/Engineering",
     "Environment :: Web Environment",
 ]
+# Lower bounds tested by the CI compatibility matrix: Python 3.11 and Stone Soup 1.9.
 requires-python = ">=3.11"
 dependencies = ["stonesoup>=1.9,<2", "websockets>=14,<18", "numpy>=1.26", "scipy>=1.11"]
 
