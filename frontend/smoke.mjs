@@ -169,6 +169,45 @@ try {
     buffer: Buffer.concat([header, meta, packet]) });
   await page.waitForFunction(() => document.querySelector("#state").textContent.includes("NO SCORE"));
   assert.match(await page.textContent("#metrics"), /NIS\u2014 \/ [0-9.]+ANIS\u2014 \/ \u2014/);
+  // Two tracks at one spot overlap, so the centre pixel must differ from the empty scene
+  // after the order-independent composite pass (and the sorted fallback with ?oit=0).
+  const fresh = readFileSync("../examples/turn.ssr");
+  const pair = Buffer.from(fresh.subarray(4, 24 + 2 * 128));
+  pair.writeUInt32LE(pair.length - 4, 0);
+  pair.writeUInt32LE(2, 12);
+  for (let i = 0; i < 2; i++) {
+    const offset = 20 + i * 128;
+    pair[offset + 5] = 0;
+    for (const field of [8, 12, 16, 20]) pair.writeFloatLE(0, offset + field);
+    pair.writeFloatLE(i * 100, offset + 24);
+  }
+  const overlap = { name: "overlap.ssr", mimeType: "application/octet-stream",
+    buffer: Buffer.concat([header, Buffer.from(JSON.stringify({})), pair]) };
+  overlap.buffer.writeUInt32LE(2, 4);
+  const centre = (view = page) => view.evaluate(() => new Promise((done) => requestAnimationFrame(() => {
+    const canvas = document.querySelector("canvas");
+    const copy = document.createElement("canvas");
+    copy.width = canvas.width;
+    copy.height = canvas.height;
+    const context = copy.getContext("2d");
+    context.drawImage(canvas, 0, 0);
+    done([...context.getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data]);
+  })));
+  const painted = (pixel) => Math.abs(pixel[0] - 6) + Math.abs(pixel[1] - 16) + Math.abs(pixel[2] - 25) > 12;
+  await page.setInputFiles("#file", overlap);
+  await page.waitForFunction(() => document.querySelector("#count").textContent === "2");
+  const pixel = await centre();
+  assert.ok(painted(pixel), "overlap pixel is the clear colour: " + pixel);
+  const sorted = await browser.newPage({ viewport: { width: 1360, height: 860 } });
+  const sortedErrors = [];
+  sorted.on("pageerror", (e) => sortedErrors.push(e.message));
+  await sorted.goto(site.resolvedUrls.local[0] + "?oit=0");
+  await sorted.waitForFunction(() => document.querySelector("#count").textContent === "25", null, { timeout: 60000 });
+  await sorted.setInputFiles("#file", overlap);
+  await sorted.waitForFunction(() => document.querySelector("#count").textContent === "2");
+  assert.ok(painted(await centre(sorted)), "sorted fallback drew nothing");
+  assert.deepEqual(sortedErrors, []);
+  await sorted.close();
   await page.click("#live");
   await page.waitForFunction(() => document.querySelector("#status").textContent.includes("LIVE"));
   await page.evaluate(() => {

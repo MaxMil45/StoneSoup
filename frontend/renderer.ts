@@ -42,7 +42,15 @@ export async function start() {
   let sceneDirty = true, lastYaw = NaN, lastPitch = NaN, lastRange = NaN,
     lastTarget = cam.target, lastWidth = 0, lastHeight = 0, lastTruth = state.showTruth,
     lastTrails = state.trails, lastFollow = state.following;
-  async function pipeline(grid: boolean) {
+  // "grid" draws lines, "cloud" blends sorted volumes, "oit" writes the two order-independent layers.
+  async function pipeline(kind: "grid" | "cloud" | "oit") {
+    const grid = kind === "grid";
+    const over = {
+      color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
+      alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
+    } as const;
+    const sum = { srcFactor: "one", dstFactor: "one" } as const;
+    const product = { srcFactor: "zero", dstFactor: "one-minus-src" } as const;
     const pipeline = await device.createRenderPipelineAsync({
       layout: "auto",
       vertex: {
@@ -65,19 +73,13 @@ export async function start() {
         : { topology: "triangle-strip", cullMode: "back" },
       fragment: {
         module,
-        entryPoint: grid ? "ink" : "gaussian",
-        targets: [
-          {
-            format,
-            blend: {
-              color: {
-                srcFactor: "src-alpha",
-                dstFactor: "one-minus-src-alpha",
-              },
-              alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
-            },
-          },
-        ],
+        entryPoint: grid ? "ink" : kind === "oit" ? "gaussianOit" : "gaussian",
+        targets: kind === "oit"
+          ? [
+              { format: "rgba16float", blend: { color: sum, alpha: sum } },
+              { format: "r8unorm", blend: { color: product, alpha: product } },
+            ]
+          : [{ format, blend: over }],
       },
     });
     const group = device.createBindGroup({
@@ -92,8 +94,45 @@ export async function start() {
       pass.setBindGroup(0, group);
     };
   }
-  const grid = await pipeline(true),
-    clouds = await pipeline(false);
+  // ?oit=0 keeps the depth-sorted blending for comparison.
+  const oit = new URLSearchParams(location.search).get("oit") !== "0";
+  const grid = await pipeline("grid"),
+    clouds = await pipeline(oit ? "oit" : "cloud");
+  // The layers are screen sized. composite blends them over the scene.
+  const compositePipeline = oit
+    ? await device.createRenderPipelineAsync({
+        layout: "auto",
+        vertex: { module, entryPoint: "fullscreen" },
+        fragment: {
+          module,
+          entryPoint: "composite",
+          targets: [{
+            format,
+            blend: {
+              color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
+              alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
+            },
+          }],
+        },
+      })
+    : undefined;
+  let layers: { accum: GPUTexture; reveal: GPUTexture; group: GPUBindGroup } | undefined;
+  function resizeLayers(width: number, height: number) {
+    if (!compositePipeline) return;
+    layers?.accum.destroy();
+    layers?.reveal.destroy();
+    const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+    const accum = device.createTexture({ size: [width, height], format: "rgba16float", usage });
+    const reveal = device.createTexture({ size: [width, height], format: "r8unorm", usage });
+    const group = device.createBindGroup({
+      layout: compositePipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 2, resource: accum.createView() },
+        { binding: 3, resource: reveal.createView() },
+      ],
+    });
+    layers = { accum, reveal, group };
+  }
   connect();
   const samples: number[] = [];
   let latest: Frame | undefined,
@@ -197,6 +236,8 @@ export async function start() {
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
     }
+    if (oit && (layers?.accum.width !== canvas.width || layers?.accum.height !== canvas.height))
+      resizeLayers(canvas.width, canvas.height);
     if (sceneDirty || cam.yaw !== lastYaw || cam.pitch !== lastPitch ||
         cam.range !== lastRange || cam.target !== lastTarget || w !== lastWidth ||
         h !== lastHeight || state.showTruth !== lastTruth || state.trails !== lastTrails ||
@@ -215,6 +256,7 @@ export async function start() {
       uniforms.set(cam.up, 8);
       uniforms[11] = (2 * focal) / h;
       uniforms.set(forward, 12);
+      uniforms[15] = cam.range; // The shader weights volumes by distance relative to this
       const { offset, gridChanged } = buildScene(frame, focus, w, h, eye, forward, focal);
       if (gridChanged) device.queue.writeBuffer(mesh, 0, lines, 0, scene.fixed);
       if (scene.lineSize > scene.fixed)
@@ -234,10 +276,11 @@ export async function start() {
     uniforms[3] = now * 0.001;
     device.queue.writeBuffer(camera, 0, uniforms);
     const encoder = device.createCommandEncoder();
+    const view = ctx.getCurrentTexture().createView();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
-          view: ctx.getCurrentTexture().createView(),
+          view,
           loadOp: "clear",
           clearValue: [0.025, 0.061, 0.098, 1],
           storeOp: "store",
@@ -247,11 +290,29 @@ export async function start() {
     grid(pass);
     pass.setVertexBuffer(0, mesh);
     pass.draw(scene.lineSize / 7);
-    if (tracks.length) {
+    if (tracks.length && !oit) {
       clouds(pass);
       pass.draw(14, tracks.length);
     }
     pass.end();
+    if (tracks.length && oit && layers && compositePipeline) {
+      const volumes = encoder.beginRenderPass({
+        colorAttachments: [
+          { view: layers.accum.createView(), loadOp: "clear", clearValue: [0, 0, 0, 0], storeOp: "store" },
+          { view: layers.reveal.createView(), loadOp: "clear", clearValue: [1, 0, 0, 0], storeOp: "store" },
+        ],
+      });
+      clouds(volumes);
+      volumes.draw(14, tracks.length);
+      volumes.end();
+      const composite = encoder.beginRenderPass({
+        colorAttachments: [{ view, loadOp: "load", storeOp: "store" }],
+      });
+      composite.setPipeline(compositePipeline);
+      composite.setBindGroup(0, layers.group);
+      composite.draw(3);
+      composite.end();
+    }
     device.queue.submit([encoder.finish()]);
   }
   requestAnimationFrame(draw);
