@@ -4,7 +4,7 @@ Written 2026-12-18 against `main` at `bf1b0a0` (v0.1.0 is the only release, so e
 
 Do the tasks in order, one branch and one PR each, the same way PRs #1 to #15 were done.
 
-**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6, 7 and 8 are done (PRs #21, #22 and #23). Task 9 is done (PR #24) with the design recorded below. Task 10 is done (PRs #25, #26 and #27), and PRs #21 to #27 are merged. Phases 4 to 7 (tasks 11 onward) were drafted on 2026-12-18 and revised after an independent review by GPT-6.3 Astra, which rated the first draft 6. The revision was then re-checked (8.5/10) and corrected. Task 11 is done as a PR; tagging and publishing 0.2.0 are the owner's steps. Task 12 is done (branch `contributor-guide`). Task 13 is next.
+**Status (2026-12-18):** tasks 1 to 5 are done and merged (PRs #16 to #20). Tasks 6, 7 and 8 are done (PRs #21, #22 and #23). Task 9 is done (PR #24) with the design recorded below. Task 10 is done (PRs #25, #26 and #27), and PRs #21 to #27 are merged. Phases 4 to 7 (tasks 11 onward) were drafted on 2026-12-18 and revised after an independent review by GPT-6.3 Astra, which rated the first draft 6.5/10. The revision was then re-checked (8.5/10) and corrected. Task 11 is done as a PR. Publishing 0.2.0 is tracked as task 11b: the PyPI publisher and GitHub environment are set up, and the changelog date, tag, verification and README install line remain. Task 12 is done (branch `contributor-guide`). Task 13 is next.
 
 ## Rules for every task
 
@@ -171,6 +171,20 @@ Goal: the first install works, and the numbers the viewer shows are valid. A vie
 **Status:** the PR part is done. The owner steps (tag, publish, verify the exact PyPI install) are still open.
 
 **Done when:** (PR) CI installs the wheel and the sdist separately outside the checkout and verifies imports and version, "older than 0.3" in the README and "before 0.3" in `docs/formats.md` are corrected, and the notes say that disabling SM01 leaves NaN scores intact. (Owner, after merge) the owner tags, publishes and verifies the exact PyPI install before promoting it: after publication, `pip install stonesoup-webgpu==0.2.0` in a fresh venv gives 0.2.0 and `from stonesoup_webgpu import monitor` works.
+
+### 11b. Publish 0.2.0 (`publish-0.2`)
+
+Task 11 prepared the release. This task tracks the publication steps until `pip install stonesoup-webgpu` works. Steps 1 and 2 need the owner's PyPI and GitHub logins. Only the owner pushes the tag.
+
+- [x] 1. **Owner:** pending trusted publisher on pypi.org (project `stonesoup-webgpu`, owner `MaxMil45`, repository `StoneSoup`, workflow `release.yml`, environment `pypi`). Done 2026-12-18.
+- [x] 2. **Owner:** `pypi` environment on GitHub (Settings → Environments), optionally with the owner as required reviewer and a `v*` tag rule. Done 2026-12-18.
+- [ ] 3. Set the date in `CHANGELOG.md`: change `## [0.2.0] - date set when tagged` to the day the tag is pushed. An agent can do this as a one-line PR, merged before step 4.
+- [ ] 4. **Owner:** push the tag from the latest `main` without touching the working tree: `git fetch origin`, then `git push origin origin/main:refs/tags/v0.2.0`. `release.yml` refuses a tag that disagrees with the version in `pyproject.toml` (0.2.0).
+- [ ] 5. **Owner:** watch the Release workflow in Actions. The `release` job builds, smoke-tests and creates the GitHub release; the `pypi` job publishes (approve it if a required reviewer is set). If `pypi` fails, fix the publisher settings and re-run only that job; don't re-tag.
+- [ ] 6. Verify in a fresh venv outside the checkout: `pip install stonesoup-webgpu==0.2.0`, then `python -c "from stonesoup_webgpu import monitor"`, and check https://pypi.org/project/stonesoup-webgpu/ renders the README with working links.
+- [ ] 7. After step 6, an agent changes the README install lines (and `CONTRIBUTING.md` if it mentions them) back to `pip install stonesoup-webgpu`, keeping the git URL as the way to get unreleased changes, and marks this task done.
+
+**Done when:** `pip install stonesoup-webgpu` in a fresh venv installs 0.2.0, the GitHub release `v0.2.0` exists with the wheel and sdist attached, and the README's install line is the plain PyPI command.
 
 ### 12. (Done) Make a first contribution reproducible (`contributor-guide`)
 
