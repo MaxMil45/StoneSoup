@@ -113,6 +113,8 @@ HOSTED_VIEWERS = ("https://maxmil45.github.io",)
 
 
 def _loopback_address(text):
+    if "%" in text:  # No scope suffixes: loopback needs none, and "%junk" is not an interface.
+        return False
     try:
         address = ipaddress.ip_address(text)
     except ValueError:
@@ -120,39 +122,52 @@ def _loopback_address(text):
     return (getattr(address, "ipv4_mapped", None) or address).is_loopback
 
 
-def is_loopback_host(host):
-    """True only for a bind address that cannot be reached from another machine.
+def loopback_bind_addresses(host):
+    """Resolve host once and return the numeric loopback addresses to bind, or raise ValueError.
 
     Accepts literal 127.0.0.0/8 and ::1 addresses (and ::ffff:127.0.0.0/104), and the name
     localhost when every address it resolves to is loopback. Everything else is refused,
-    including "", "0.0.0.0", "::", other host names (whatever they resolve to) and any
-    IPv6 address in brackets.
+    including "", "0.0.0.0", "::", other host names (whatever they resolve to), IPv6
+    addresses in brackets and any address with a %scope suffix. Bind the returned
+    addresses, not the name, so a resolver that answers differently later can't matter.
     """
-    if not isinstance(host, str) or not host:
-        return False
-    if _loopback_address(host.split("%", 1)[0]):
-        return True
-    if host.lower().rstrip(".") != "localhost":
-        return False
-    try:
-        found = {item[4][0] for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
-    except OSError:
-        return False
-    return bool(found) and all(_loopback_address(item.split("%", 1)[0]) for item in found)
-
-
-def _require_loopback(host):
-    if not is_loopback_host(host):
+    found = []
+    if isinstance(host, str) and _loopback_address(host):
+        found = [host]
+    elif isinstance(host, str) and host.lower().rstrip(".") == "localhost":
+        try:
+            found = sorted({item[4][0] for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)})
+        except OSError:
+            found = []
+        if not all(_loopback_address(item) for item in found):
+            found = []
+    if not found:
         raise ValueError(
             f"Refusing to bind {host!r}: the frame server only listens on loopback "
             "(127.0.0.0/8, ::1 or localhost). To view a remote producer, keep it on 127.0.0.1 "
             "and forward the port, for example ssh -L 8765:127.0.0.1:8765 user@remote.")
+    return found
 
 
-def _loopback_request_host(value):
-    """Host header check: a browser reaching the server by a loopback name or address."""
-    name = value.rpartition("]")[0][1:] if value.startswith("[") else value.partition(":")[0]
-    return name.lower().rstrip(".") == "localhost" or _loopback_address(name)
+def is_loopback_host(host):
+    """True when loopback_bind_addresses accepts host."""
+    try:
+        loopback_bind_addresses(host)
+    except ValueError:
+        return False
+    return True
+
+
+_AUTHORITY = re.compile(r"(?:(localhost)\.?|([0-9]{1,3}(?:\.[0-9]{1,3}){3})|(\[::1\]))(?::([0-9]{1,5}))?", re.I)
+
+
+def _loopback_authority(value):
+    """A complete Host header value: loopback host plus an optional port from 1 to 65535."""
+    match = _AUTHORITY.fullmatch(value)
+    if not match:
+        return False
+    name, ipv4, _, port = match.groups()
+    return (port is None or 1 <= int(port) <= 65535) and (ipv4 is None or _loopback_address(ipv4))
 
 
 class SharedFeed:
@@ -186,7 +201,7 @@ class SharedFeed:
 
 
 def frame_server(factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=()):
-    _require_loopback(host)
+    bind = loopback_bind_addresses(host)
 
     async def client(socket):
         try:
@@ -206,15 +221,17 @@ def frame_server(factory, *, metadata, host="127.0.0.1", port=8765, allow_origin
         origins = request.headers.get_all("Origin")
         origin = origins[0] if origins else None
         hosts = request.headers.get_all("Host")
-        # A page on a rebound DNS name reaches this socket with a foreign Host and, for
-        # same-origin GETs, no Origin at all.
-        if len(hosts) > 1 or any(not _loopback_request_host(item) for item in hosts) or len(origins) > 1 or (
+        # A page on a rebound DNS name reaches /metadata with a foreign Host and, being
+        # same-origin, no Origin header.
+        if len(hosts) != 1 or not _loopback_authority(hosts[0]):
+            return connection.respond(403, "Forbidden: Host\n")
+        if len(origins) > 1 or (
             origin is not None
             and not LOOPBACK.fullmatch(origin)
             and origin not in allow_origins
             and origin not in HOSTED_VIEWERS
         ):
-            return connection.respond(403, "Forbidden\n")
+            return connection.respond(403, "Forbidden: Origin\n")
         if request.path == "/metadata":
             response = connection.respond(200, json.dumps(metadata() if callable(metadata) else metadata))
             del response.headers["Content-Type"]
@@ -225,12 +242,11 @@ def frame_server(factory, *, metadata, host="127.0.0.1", port=8765, allow_origin
             return response
         return None
 
-    return serve(client, host, port, compression=None, process_request=process_request)
+    return serve(client, bind[0] if len(bind) == 1 else bind, port, compression=None, process_request=process_request)
 
 
 async def serve_frames(factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=()):
     """Call factory(compare) for a fresh sync or async packet iterable per client."""
-    _require_loopback(host)
     async with frame_server(factory, metadata=metadata, host=host, port=port,
                             allow_origins=allow_origins) as server:
         print(f"Streaming ws://{host}:{port}", flush=True)

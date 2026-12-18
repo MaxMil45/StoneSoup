@@ -33,7 +33,7 @@ def test_loopback_hosts_are_accepted(host):
 @pytest.mark.parametrize("host", [
     "", None, 8765, "0.0.0.0", "::", "192.168.1.5", "10.0.0.1", "128.0.0.1", "126.255.255.255",
     "8.8.8.8", "example.com", "127.0.0.1.example.com", "localhost.example.com", "[::1]",
-    "::ffff:10.0.0.1", "127.1", "0x7f.0.0.1", "127.0.0.1:8765", "localhost\n",
+    "::ffff:10.0.0.1", "127.0.0.1%junk", "::1%junk", "::1%lo", "127.0.0.1%", "127.1", "0x7f.0.0.1", "127.0.0.1:8765", "localhost\n",
 ])
 def test_other_hosts_are_refused(host):
     assert not is_loopback_host(host)
@@ -52,6 +52,25 @@ def test_localhost_must_resolve_to_loopback_only(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", fail)
     assert not is_loopback_host("localhost")
     assert is_loopback_host("127.0.0.1")  # Literals never need resolution.
+
+
+def test_localhost_is_resolved_once_and_only_validated_addresses_are_bound(monkeypatch):
+    real = socket.getaddrinfo
+    calls = []
+
+    def changing(host, *args, **kwargs):
+        if host == "localhost":
+            calls.append(host)
+            address = "127.0.0.1" if len(calls) == 1 else "10.1.2.3"
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0))]
+        return real(host, *args, **kwargs)
+    monkeypatch.setattr(socket, "getaddrinfo", changing)
+
+    async def run():
+        async with frame_server(lambda compare: [PACKET], metadata=INFO, host="localhost", port=0) as server:
+            assert {s.getsockname()[0] for s in server.sockets} == {"127.0.0.1"}
+    asyncio.run(run())
+    assert calls == ["localhost"]
 
 
 @pytest.mark.parametrize("host", ["0.0.0.0", "", "::", "192.168.1.5", "example.com"])
@@ -149,6 +168,57 @@ def fetch(port, origin=None, host=None, path="/metadata"):
         result = response.status, response.getheader("Access-Control-Allow-Origin"), body
     conn.close()
     return result
+
+
+async def raw(port, path, host_lines, upgrade=False):
+    """Send one request with exactly the given Host header lines and return the status code."""
+    lines = [f"GET {path} HTTP/1.1"] + host_lines + ["Connection: close"]
+    if upgrade:
+        lines += ["Upgrade: websocket", "Connection: Upgrade", "Sec-WebSocket-Version: 13",
+                  "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="]
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(("\r\n".join(lines) + "\r\n\r\n").encode())
+    await writer.drain()
+    status = await asyncio.wait_for(reader.readline(), 5)
+    writer.close()
+    return int(status.split()[1])
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_single_host_header_must_be_a_complete_loopback_authority(kind):
+    async def run():
+        async with entry(kind) as port:
+            good = [f"[::1]:{port}", f"LOCALHOST.:{port}", f"127.0.0.1:{port}", f"127.5.5.5:{port}",
+                    "localhost", "[::1]", "LocalHost."]
+            bad = [f"[::1]suffix:{port}", "[::1]suffix", "127.0.0.1:abc", "127.0.0.1:0", "127.0.0.1:65536",
+                   "127.0.0.1:", "evil.com", f"evil.com:{port}", f"localhost.evil.com:{port}",
+                   f"localhost..:{port}", f"0.0.0.0:{port}", f"128.0.0.1:{port}", f"[::2]:{port}",
+                   f"127.0.0.1 :{port}", f"user@127.0.0.1:{port}", f"127.0.0.1:{port}/x", f"127.0.0.1:{port}x",
+                   "127.0.0.1:\u0668\u0667", f"localhost%00:{port}", "[::ffff:127.0.0.1]"]
+            for value in good:
+                assert await raw(port, "/metadata", [f"Host: {value}"]) == 200, value
+                assert await raw(port, "/compare", [f"Host: {value}"], upgrade=True) == 101, value
+            for value in bad:
+                assert await raw(port, "/metadata", [f"Host: {value}"]) == 403, value
+                assert await raw(port, "/compare", [f"Host: {value}"], upgrade=True) == 403, value
+            # Missing Host, and two Host headers that are each fine on their own.
+            assert await raw(port, "/metadata", []) == 403
+            assert await raw(port, "/compare", [], upgrade=True) == 403
+            both = [f"Host: localhost:{port}", f"Host: 127.0.0.1:{port}"]
+            assert await raw(port, "/metadata", both) == 403
+            assert await raw(port, "/compare", both, upgrade=True) == 403
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_refusal_body_names_the_header(kind):
+    async def run():
+        async with entry(kind) as port:
+            status, _, body = await asyncio.to_thread(fetch, port, "https://foreign.example")
+            assert (status, body) == (403, b"Forbidden: Origin\n")
+            status, _, body = await asyncio.to_thread(fetch, port, None, "evil.com")
+            assert (status, body) == (403, b"Forbidden: Host\n")
+    asyncio.run(run())
 
 
 async def websocket(port, origin=None, host=None):
