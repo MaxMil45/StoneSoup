@@ -14,6 +14,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "examples"))
 
+import approach  # noqa: E402
 import crossing  # noqa: E402
 import dropout  # noqa: E402
 import latency  # noqa: E402
@@ -240,6 +241,33 @@ Over the recording A has {info["switches"][0]} ID switches and B {info["switches
 """
 
 
+def approach_section():
+    frames = recording("approach.ssr")
+    meta = open_session((ROOT / "examples" / "approach.ssr").read_bytes())[1]
+    info = approach.analysis(frames, meta)
+    turn, final, straight, peak = info["turn"], info["final"], info["straight"], info["peak"]
+    ra, rb = peak["rows"]
+    gaps, most = info["after_gap"], info["coasting"]["most"]
+    first = gaps[0]["frame"]
+    coasting = f"{info['coasting']['scans'][most]} of {len(frames[most].pair[0].tracks)}"
+    return f"""## 8. Real aircraft near Heathrow
+
+`approach.ssr` ({len(frames)} polls, from `examples/approach.py`) is real data: {len(info["tracks"])} aircraft within 30 nautical miles of Heathrow, polled every {info["interval"]:g} s from {meta["captured_utc"][11:16]} UTC on 19 December 2026 ({frames[-1].time / 60:.1f} minutes, in a westerly wind, so arrivals line up with runways 27L and 27R). Data: adsb.lol (ODbL). The viewer shows that credit as the recording's attribution, and the trimmed polls it was built from are committed as `examples/data/approach_capture.json` with the licence note. Callsigns are as broadcast. Runways are drawn from OurAirports thresholds (public domain). There is no truth, so the numbers below are NIS, alerts and coasting only.
+
+Both trackers read the same polls. Tracker A ("{approach.NAMES[0]}") is `examples/adsb_live.py` as it is, with acceleration noise {approach.Q_A[0]:g} east and north. Tracker B ("{approach.NAMES[1]}") raises the horizontal noise to {approach.Q_B[0]:g}, enough for about 19 m/s of velocity change over a poll (a 3 degree-per-second turn at approach speed). It is not an IMM or a constant-turn filter.
+
+Track-scans below {approach.CEILING:.0f} ft turning at {approach.TURN:g} degree per second or more (by the heading of A's velocity): there are {turn["scans"]} of them on {turn["tracks"]} aircraft. A alerts on {turn["alerts"][0]} of them and B on {turn["alerts"][1]}, and the mean NIS is {turn["nis"][0]:.1f} for A and {turn["nis"][1]:.1f} for B. Where the turn ends within {approach.WITHIN:g} degrees of runway 27's heading ({final["scans"]} track-scans on {final["tracks"]} aircraft): A alerts on {final["alerts"][0]}, B on {final["alerts"][1]}, mean NIS {final["nis"][0]:.1f} and {final["nis"][1]:.1f}. That is a small sample. So B changes the NIS in turns a lot and the ANIS alert count less.
+
+B is not specific to turns. In straight flight ({straight["scans"]} track-scans) A's mean NIS is {straight["nis"][0]:.1f} and B's {straight["nis"][1]:.1f} (about 3 would be right for a 3-D filter), A alerts on {straight["alerts"][0]} and B on {straight["alerts"][1]}, and B's position uncertainty is {straight["sd"][1] / straight["sd"][0]:.1f} times A's. A also alerts on {100 * straight["alerts"][0] / straight["scans"]:.0f}% of straight track-scans, so an alert here does not always mean a turn. The feed has {len(gaps)} gaps of {gaps[0]["seconds"]:.0f} s (every other poll is {info["interval"]:g} s apart): on the first scan after each, A alerts on {gaps[0]["alerts"][0]} and {gaps[1]["alerts"][0]} tracks and B on {gaps[0]["alerts"][1]} and {gaps[1]["alerts"][1]}. Over the recording {info["coasting"]["total"]} track-scans coast (an aircraft with no new position in a poll), the same ones for both trackers. `tests/test_approach.py` checks each of these numbers.
+
+- {link("approach.ssr", first, frames, "a", "First scan after a gap, " + clock(frames[first]) + f" (frame {first})")} and {link("approach.ssr", first, frames, "b", "the same scan")}
+- {link("approach.ssr", peak["frame"], frames, "a", f"{peak['track']} turning onto runway 27, " + clock(frames[peak["frame"]]) + f" (frame {peak['frame']}, NIS {ra.nis:.0f})")} and {link("approach.ssr", peak["frame"], frames, "b", f"the same scan (NIS {rb.nis:.1f})")}
+- {link("approach.ssr", most, frames, "a", "Most tracks coasting, " + clock(frames[most]) + f" (frame {most}, {coasting})")}
+
+To record again, run `python examples/approach.py --capture` once (it polls adsb.lol every 5 s for about four minutes and keeps the default interval, because the API rate limits; do not loop it), check the new capture in `examples/data/`, then `python examples/approach.py --record` and `python scripts/make_gallery.py`. Rewrite the tests' numbers and the Samples text from the new capture. The numbers on this page come from the capture committed with the file, not from a live feed.
+"""
+
+
 def page():
     return f"""# Guided examples
 
@@ -251,7 +279,8 @@ Each link opens the viewer at a fixed frame of a sample recording on the chosen 
 {crossing_section()}
 {manoeuvre_section()}
 {latency_section()}
-{dropout_section()}"""
+{dropout_section()}
+{approach_section()}"""
 
 
 if __name__ == "__main__":

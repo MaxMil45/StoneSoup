@@ -73,3 +73,19 @@ Over the recording A has 2 ID switches and B 0. A deletes the first vehicle's tr
 - [Mid-turn, 28.00 s (frame 56, error 33 m), tracker B](../?recording=samples/dropout.ssr&frame=56&tracker=b)
 - [End of the gap, 34.50 s (frame 69, uncertainty 102 m), tracker B](../?recording=samples/dropout.ssr&frame=69&tracker=b)
 - [A's new track, 36.00 s (frame 72), tracker A](../?recording=samples/dropout.ssr&frame=72&tracker=a) and [the same scan, tracker B](../?recording=samples/dropout.ssr&frame=72&tracker=b)
+
+## 8. Real aircraft near Heathrow
+
+`approach.ssr` (50 polls, from `examples/approach.py`) is real data: 71 aircraft within 30 nautical miles of Heathrow, polled every 5 s from 13:11 UTC on 19 December 2026 (4.6 minutes, in a westerly wind, so arrivals line up with runways 27L and 27R). Data: adsb.lol (ODbL). The viewer shows that credit as the recording's attribution, and the trimmed polls it was built from are committed as `examples/data/approach_capture.json` with the licence note. Callsigns are as broadcast. Runways are drawn from OurAirports thresholds (public domain). There is no truth, so the numbers below are NIS, alerts and coasting only.
+
+Both trackers read the same polls. Tracker A ("Today's tracker") is `examples/adsb_live.py` as it is, with acceleration noise 1 east and north. Tracker B ("Turn-tolerant") raises the horizontal noise to 25, enough for about 19 m/s of velocity change over a poll (a 3 degree-per-second turn at approach speed). It is not an IMM or a constant-turn filter.
+
+Track-scans below 6000 ft turning at 1 degree per second or more (by the heading of A's velocity): there are 155 of them on 23 aircraft. A alerts on 125 of them and B on 49, and the mean NIS is 47.3 for A and 5.0 for B. Where the turn ends within 20 degrees of runway 27's heading (16 track-scans on 6 aircraft): A alerts on 10, B on 6, mean NIS 18.3 and 4.3. That is a small sample. So B changes the NIS in turns a lot and the ANIS alert count less.
+
+B is not specific to turns. In straight flight (793 track-scans) A's mean NIS is 2.9 and B's 1.4 (about 3 would be right for a 3-D filter), A alerts on 214 and B on 43, and B's position uncertainty is 1.2 times A's. A also alerts on 27% of straight track-scans, so an alert here does not always mean a turn. The feed has 2 gaps of 20 s (every other poll is 5 s apart): on the first scan after each, A alerts on 13 and 16 tracks and B on 1 and 4. Over the recording 203 track-scans coast (an aircraft with no new position in a poll), the same ones for both trackers. `tests/test_approach.py` checks each of these numbers.
+
+- [First scan after a gap, 65.00 s (frame 10), tracker A](../?recording=samples/approach.ssr&frame=10&tracker=a) and [the same scan, tracker B](../?recording=samples/approach.ssr&frame=10&tracker=b)
+- [WZZ919 turning onto runway 27, 140.00 s (frame 25, NIS 90), tracker A](../?recording=samples/approach.ssr&frame=25&tracker=a) and [the same scan (NIS 5.6), tracker B](../?recording=samples/approach.ssr&frame=25&tracker=b)
+- [Most tracks coasting, 200.00 s (frame 34, 8 of 56), tracker A](../?recording=samples/approach.ssr&frame=34&tracker=a)
+
+To record again, run `python examples/approach.py --capture` once (it polls adsb.lol every 5 s for about four minutes and keeps the default interval, because the API rate limits; do not loop it), check the new capture in `examples/data/`, then `python examples/approach.py --record` and `python scripts/make_gallery.py`. Rewrite the tests' numbers and the Samples text from the new capture. The numbers on this page come from the capture committed with the file, not from a live feed.

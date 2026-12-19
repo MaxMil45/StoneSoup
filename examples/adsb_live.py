@@ -48,11 +48,11 @@ def enu(origin, lat, lon, h):
     return np.array([east, np.cross(up, east), up]) @ (ecef(lat, lon, h) - ecef(*origin, 0))
 
 
-def scans(polls, origin, interval=5, ground=False):
+def scans(polls, origin, interval=5, ground=False, process_noise=(1., 1., .2)):
     # Over 5 s, sqrt(q*dt) allows ~2.2 m/s horizontal and ~1 m/s vertical
     # velocity drift per axis. Sustained turns and climb transitions stand out.
     predictor = KalmanPredictor(CombinedLinearGaussianTransitionModel(
-        [ConstantVelocity(q) for q in (1., 1., .2)]))
+        [ConstantVelocity(q) for q in process_noise]))
     updater = KalmanUpdater()
     active = {}
     previous_scan = None
