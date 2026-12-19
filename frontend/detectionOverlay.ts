@@ -46,3 +46,14 @@ export function detectionSummary(frame: Frame | undefined, side: number) {
   const who = frame.pair ? "tracker " + (side ? "B" : "A") : "the tracker";
   return `${d.links[0].length} detections, ${linked} used by ${who}${d.truncated ? " (scan cut at 4,096)" : ""}`;
 }
+
+/**
+ * Record what a renderer submitted on the toggle: how many detections it drew and how many of them have a
+ * link line. Tests read it because a WebGPU canvas cannot always be captured.
+ */
+export function noteDrawn(marks: readonly Mark[]) {
+  const toggle = document.getElementById("detections");
+  if (!toggle) return;
+  toggle.dataset.drawn = String(marks.length);
+  toggle.dataset.linked = String(marks.filter((m) => m.link).length);
+}
