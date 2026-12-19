@@ -243,6 +243,9 @@ try {
   await page.selectOption("#pick", "2");
   await page.waitForFunction(() => document.querySelector("#state").textContent.includes("PARTICLE"));
   assert.doesNotMatch(await page.textContent("#state"), /EKF/);
+  // A recording with the optional dets block opens, and the viewer reads both trackers' tracks.
+  await page.setInputFiles("#file", "../tests/fixtures/crossing.ssr");
+  await page.waitForFunction(() => document.querySelector("#scenario").textContent.includes("WIDE GATE") || document.querySelector("#count").textContent !== "3");
   // The TypeScript producer, run in the browser, writes the same golden frame and a recording the viewer opens.
   const ts = (await import("typescript")).default;
   const source = ts.transpileModule(readFileSync("producer/codec.ts", "utf8"), {

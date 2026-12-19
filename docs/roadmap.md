@@ -509,7 +509,7 @@ Radar metadata in `stonesoup_webgpu/demo.py` places the radar at (2200, 400, 0) 
 
 **Done when:** Python and browser TypeScript emit the same named golden frame byte for byte, the frame replays through the Node server, and the browser opens the recording.
 
-### 47. Capture detections once (`detections`)
+### 47. (Done) Capture detections once (`detections`)
 
 The viewer shows tracks and truth but not what the tracker saw. `_scans` in `stonesoup_webgpu/monitor.py` sees detections directly only in comparison mode, and a detector must never be iterated twice.
 

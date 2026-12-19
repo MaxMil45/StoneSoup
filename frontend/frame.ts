@@ -1,3 +1,4 @@
+import { parseDetections, type Detections } from "./detections.ts";
 import { unwrap } from "./envelope.ts";
 import { cholesky, nees } from "./consistency.ts";
 
@@ -124,7 +125,7 @@ function unpackScene(buf: ArrayBuffer, offset: number): Scene {
 }
 
 type Single = Pick<ReturnType<typeof decodeSS01>, "tracks" | "truth" | "scene">;
-type Frame = ReturnType<typeof decodeSS01> & { pair?: Single[] };
+type Frame = ReturnType<typeof decodeSS01> & { pair?: Single[]; detections?: Detections };
 
 export function decode(raw: ArrayBuffer, ukf = false): Frame {
   const { message, blocks } = unwrap(raw);
@@ -143,6 +144,11 @@ export function decode(raw: ArrayBuffer, ukf = false): Frame {
       Object.assign(row,{stateDim:n,truthDim:m,jitter,legacy:false});
       row.nees = actual && n===m ? nees(row.mean,actual,row.upper,n) : NaN;
     });
+  }
+  const dets = blocks.get("dets");
+  if (dets) {
+    const sides = frame.pair ?? [frame];
+    frame.detections = parseDetections(dets, sides.map((side) => new Set(side.tracks.map((t) => t.id))));
   }
   if (blocks.size || raw !== message) frame.raw = raw;
   return frame;

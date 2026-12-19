@@ -56,6 +56,13 @@ class Scene:
 
 
 @dataclass
+class Detections:
+    points: np.ndarray  # (n, 3) float32 east, north, up in metres; NaN where unavailable
+    links: list[np.ndarray]  # per side: track ID per detection, 0xFFFFFFFF where unassigned
+    truncated: bool = False
+
+
+@dataclass
 class Frame:
     seq: int
     time: float
@@ -66,6 +73,7 @@ class Frame:
     scene: Scene | None = None
     pair: list["Frame"] | None = None
     blocks: dict[str, bytes] | None = None
+    detections: Detections | None = None
     raw: bytes = b""
 
 
@@ -220,6 +228,11 @@ def decode_message(buf: bytes) -> Frame:
                     if L is not None:
                         z = solve_triangular(L, np.subtract(t.mean, y)[:n], lower=True)
                         t.nees = float(z @ z)
+    if "dets" in blocks:
+        from .detections import unpack
+
+        owners = [{t.id for t in s.tracks} for s in frame.pair] if frame.pair else [{t.id for t in frame.tracks}]
+        frame.detections = Detections(*unpack(blocks["dets"], owners))
     return frame
 
 
