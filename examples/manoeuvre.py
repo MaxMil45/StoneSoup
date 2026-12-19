@@ -20,8 +20,11 @@ filter with a known turn rate would be told the answer. B instead keeps the line
 process noise, which is the usual cheap way to follow a manoeuvre, at the price of a looser estimate in the
 straight legs (B's NEES sits below its lower bound there).
 
-Run `python examples/manoeuvre.py` to watch it, or `--record` to regenerate examples/manoeuvre.ssr
-byte for byte. `build_recording()` returns the file's bytes, and `analysis()` the numbers its story quotes.
+Run `python examples/manoeuvre.py` to watch it, or `--record` to regenerate examples/manoeuvre.ssr. The
+file is reproduced byte for byte on the platform that wrote it (Windows); other platforms' LAPACK rounding
+changes low bits and, once A has lost its tracks in the turn, which detections it uses, so there the layout
+and the A-versus-B result are the same but not every byte. `build_recording()` returns the file's bytes,
+and `analysis()` the numbers its story quotes.
 """
 
 import argparse
