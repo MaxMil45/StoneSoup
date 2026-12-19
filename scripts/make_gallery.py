@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "examples"))
 
 import crossing  # noqa: E402
+import dropout  # noqa: E402
 import latency  # noqa: E402
 import manoeuvre  # noqa: E402
 
@@ -216,6 +217,29 @@ A delay of exactly {latency.DELAY * 1000:.0f} ms on every scan would not make A 
 """
 
 
+def dropout_section():
+    frames = recording("dropout.ssr")
+    info = dropout.analysis(frames)
+    one, two = info["vehicles"]
+    a, b = one["a"], one["b"]
+    early, mid, end = b["gap"][3], b["mid"], b["end"]
+    enter, leave = dropout.index(one["enter"]), dropout.index(one["leave"])
+    gone, new = dropout.index(a["gone"]), a["new"]
+    return f"""## 7. GPS dropout: predicting blind
+
+`dropout.ssr` ({len(frames)} scans {dropout.STEP:g} s apart, from `examples/dropout.py`, seed {dropout.SEED}) has {len(dropout.OFFSETS)} vehicles that drive at {dropout.SPEED:g} m/s along a road drawn as an overlay, the second {dropout.OFFSETS[1]:g} s behind the first. A GNSS-like sensor reports each position with {dropout.NOISE:g} m noise on each axis. A tunnel covers {dropout.TUNNEL:g} m of the road, so a vehicle inside it is not detected for {dropout.GAP:g} s, and the road runs straight for {dropout.STRAIGHT:g} m, turns left through 90 degrees (radius {dropout.RADIUS:g} m) and runs straight again inside it. Both trackers are the same filter (constant velocity, acceleration noise {dropout.Q:g}) on the same detections, and they differ only in when they delete a track: tracker A ("{dropout.NAMES[0]}") after {dropout.DELETE_A:g} s without a detection and tracker B ("{dropout.NAMES[1]}") after {dropout.DELETE_B:g} s.
+
+Over the recording A has {info["switches"][0]} ID switches and B {info["switches"][1]}. A deletes the first vehicle's track at {a["gone"]:g} s and starts a new one, T-{a["after"]:02d}, at {frames[new].time:g} s after 3 detections, where B keeps T-{b["before"]:02d}. B's position uncertainty (one standard deviation) grows on every one of the {len(b["gap"])} scans of the gap, from {b["start"]["sd"]:.1f} m to {end["sd"]:.0f} m, and is {b["back"]["sd"]:.1f} m on the scan with a detection again. The turn moves the vehicle off B's straight-line prediction by up to {b["farthest"]["error"]:.0f} m, and the truth stays inside B's 95% ellipse on every scan of the gap (worst {b["worst"]["mahalanobis"]:.1f} against a limit of {info["chi"]:.2f}). The second vehicle does the same {dropout.OFFSETS[1]:g} s later: A switches to T-{two["a"]["after"]:02d}, and B keeps T-{two["b"]["before"]:02d}. `tests/test_dropout.py` checks each of these numbers.
+
+- {link("dropout.ssr", enter, frames, "b", "Entering the tunnel, " + clock(frames[enter]) + f" (frame {enter})")} and {link("dropout.ssr", enter, frames, "a", "the same scan")}
+- {link("dropout.ssr", early["frame"], frames, "b", "B coasting, " + clock(frames[early["frame"]]) + f" (frame {early['frame']}, uncertainty {early['sd']:.1f} m)")}
+- {link("dropout.ssr", gone, frames, "a", "A's track is gone, " + clock(frames[gone]) + f" (frame {gone})")} and {link("dropout.ssr", gone, frames, "b", "the same scan")}
+- {link("dropout.ssr", mid["frame"], frames, "b", "Mid-turn, " + clock(frames[mid["frame"]]) + f" (frame {mid['frame']}, error {mid['error']:.0f} m)")}
+- {link("dropout.ssr", end["frame"], frames, "b", "End of the gap, " + clock(frames[end["frame"]]) + f" (frame {end['frame']}, uncertainty {end['sd']:.0f} m)")}
+- {link("dropout.ssr", new, frames, "a", "A's new track, " + clock(frames[new]) + f" (frame {new})")} and {link("dropout.ssr", new, frames, "b", "the same scan")}
+"""
+
+
 def page():
     return f"""# Guided examples
 
@@ -226,7 +250,8 @@ Each link opens the viewer at a fixed frame of a sample recording on the chosen 
 {compare()}
 {crossing_section()}
 {manoeuvre_section()}
-{latency_section()}"""
+{latency_section()}
+{dropout_section()}"""
 
 
 if __name__ == "__main__":
