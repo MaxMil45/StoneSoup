@@ -185,6 +185,12 @@ With `monitor(..., extensions=True)`, SSX1 preserves the original dimensions. NE
 
 For legacy 6D Gaussian errors the two-sided 95% reference interval is [1.237, 14.449] for one track. ANEES averages NEES across N independent tracks at one tick. Its limits are the 2.5% and 97.5% chi-square quantiles with 6N degrees of freedom divided by N. The inspector includes T-01, whose unmodelled turn inflates ANEES after 15 s. The linear demo starts exactly at truth and omits truth process noise, so its scores are illustrative. Unlike ideal white innovations used for ANIS, successive state errors are correlated. A chi-square bound treating a time window of NEES values as independent would be invalid.
 
+## Plain-English readouts and stories
+
+Beside the numbers, the inspector adds a line of words under the tracker name. It uses the same flags and bounds as the numbers: a track that is coasting shows "no measurement: predicting"; one above its ANIS bound (the alert) shows "overconfident: measurements fall outside the predicted uncertainty"; with truth, a NEES above the upper 95% bound shows "error larger than the filter believes" and one below the lower bound shows "conservative: uncertainty larger than the error". A nominal or unscored track shows no words.
+
+A recording or live session can carry a `story` in its metadata: a title, a question and up to 16 captions pinned to times. The viewer shows the title and question in a card you can dismiss, the caption for the current time above the scrubber with previous and next buttons (keys `[` and `]`) that seek the frame and pick the tracker and track a caption names, and a mark for each caption on the track lifetime strip. Pass `story=` to `monitor()` or `pack_recording()`. The fields and limits are in [docs/formats.md](https://github.com/MaxMil45/StoneSoup/blob/main/docs/formats.md#local-access-and-metadata).
+
 ## Review a track
 
 - When a covariance volume is too small to see, a diamond marks the track and a short tick shows its horizontal heading. **Labels** shows track names where they fit and starts on for sources with labels and up to 80 tracks.

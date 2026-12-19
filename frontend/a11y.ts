@@ -59,6 +59,7 @@ export const KEYBOARD_SHORTCUTS: [string, string][] = [
   ["F", "Fit view to active tracks"],
   ["R", "Reset camera view"],
   ["T", "Toggle ground truth overlay"],
+  ["[ / ]", "Previous or next story caption"],
   ["?", "Open or close this shortcuts list"],
   ["Esc", "Close shortcuts overlay"],
 ];

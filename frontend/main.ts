@@ -3,6 +3,7 @@ import { createCanvas2DRenderer } from "./canvas2d.ts";
 import { connect, kernel } from "./connection.ts";
 import { ViewerController, type ViewerRenderer } from "./controller.ts";
 import { button, el, replaceCanvas, showFailure, viewerMode } from "./dom.ts";
+import { initStory } from "./captions.ts";
 import { initInspector, inspect } from "./inspector.ts";
 import { isDemo, nameOf } from "./metadata.ts";
 import { initPlayback, playback } from "./playback.ts";
@@ -13,6 +14,7 @@ import { state } from "./state.ts";
 initCamera();
 initInspector();
 initPlayback();
+initStory();
 initSession();
 if (viewerMode === "kernel") kernel();
 
