@@ -518,7 +518,7 @@ The viewer shows tracks and truth but not what the tracker saw. `_scans` in `sto
 
 **Done when:** on the seeded crossing both decoders recover identical points, unavailable positions and distinct A/B links, the detector is read once per scan, and with the option off the bytes are unchanged.
 
-### 48. Overlay detections (`detection-overlay`)
+### 48. (Done) Overlay detections (`detection-overlay`)
 
 - Render the task 47 fixture. Draw detections as points, coloured by whether each was associated, with a line from each associated detection to its track. Toggle with **Detections**.
 

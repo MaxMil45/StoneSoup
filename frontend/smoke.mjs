@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+import { PNG } from "pngjs";
 const axePath = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 const python =
   ["../backend/.venv/Scripts/python.exe", "../backend/.venv/bin/python"].find(
@@ -246,6 +247,50 @@ try {
   // A recording with the optional dets block opens, and the viewer reads both trackers' tracks.
   await page.setInputFiles("#file", "../tests/fixtures/crossing.ssr");
   await page.waitForFunction(() => document.querySelector("#scenario").textContent.includes("WIDE GATE") || document.querySelector("#count").textContent !== "3");
+  // The detection overlay on the seeded crossing: tracker A and B use different detections, in either renderer.
+  const overlay = async (target, renderer) => {
+    await target.setInputFiles("#file", "../tests/fixtures/crossing.ssr");
+    await target.waitForFunction(() => !document.querySelector("#detections").hidden);
+    await target.locator("input[type=range]").fill("24");
+    await target.waitForFunction(() => document.querySelector("#time").textContent === "12.00 s");
+    const shot = async () => PNG.sync.read(await target.locator("canvas").screenshot());
+    // The WebGPU scene animates, so count pixels in the overlay's green instead of diffing whole frames.
+    const green = ({ data }) => {
+      let n = 0;
+      for (let i = 0; i < data.length; i += 4)
+        if (data[i + 1] > 90 && data[i + 1] - data[i] > 40 && data[i + 1] - data[i + 2] > 25) n++;
+      return n;
+    };
+    if (await target.getAttribute("#detections", "aria-pressed") !== "true") await target.click("#detections");
+    assert.match(await target.getAttribute("#detections", "aria-label"), /^Detections: 4 detections, \d+ used by tracker A/);
+    // What the renderer submitted, as the toggle reports it (frame 24: A uses three detections, B one).
+    const drawn = () => target.evaluate(() => [document.querySelector("#detections").dataset.drawn,
+      document.querySelector("#detections").dataset.linked].join("/"));
+    await target.waitForFunction(() => document.querySelector("#detections").dataset.drawn === "4");
+    assert.equal(await drawn(), "4/3", renderer + ": tracker A links");
+    // A WebGPU canvas is not captured on the CI runner, so count green pixels there only on a machine with a GPU.
+    const pixels = renderer === "canvas" || !process.env.CI;
+    await target.waitForTimeout(300);
+    const onA = pixels ? green(await shot()) : 0;
+    await target.click("#detections");
+    await target.waitForFunction(() => document.querySelector("#detections").dataset.drawn === "0");
+    await target.waitForTimeout(300);
+    const off = pixels ? green(await shot()) : 0;
+    if (pixels) console.log(renderer, "green pixels: A", onA, "off", off);
+    assert.ok(!pixels || onA > off + 40, renderer + ": detections not drawn");
+    await target.click("#detections");
+    await target.click("#ukf");
+    await target.waitForFunction(() => document.querySelector("#detections").getAttribute("aria-label").includes("tracker B"));
+    await target.waitForFunction(() => document.querySelector("#detections").dataset.linked === "1");
+    assert.equal(await drawn(), "4/1", renderer + ": tracker B links");
+    await target.waitForTimeout(300);
+    const onB = pixels ? green(await shot()) : 0;
+    if (pixels) console.log(renderer, "green pixels: B", onB);
+    assert.ok(!pixels || Math.abs(onA - onB) > 40, renderer + ": tracker B shows the same links");
+    await target.click("#ekf");
+    await target.waitForFunction(() => document.querySelector("#detections").getAttribute("aria-label").includes("tracker A"));
+  };
+  await overlay(page, "webgpu");
   // The TypeScript producer, run in the browser, writes the same golden frame and a recording the viewer opens.
   const ts = (await import("typescript")).default;
   const source = ts.transpileModule(readFileSync("producer/codec.ts", "utf8"), {
@@ -399,6 +444,9 @@ try {
     && document.querySelector("#nees").textContent.includes("NEES "));
   assert.equal(await page.textContent("#nees"), webgpuNees);
   assert.equal(await page.textContent("#metrics"), webgpuMetrics);
+  await overlay(page, "canvas");
+  await page.setInputFiles("#file", rotatedFixture);
+  await page.waitForFunction(() => document.querySelector("#nees").textContent.includes("NEES "));
   const downloadReport = page.waitForEvent("download");
   await page.click("#report");
   const html = readFileSync(await (await downloadReport).path(),"utf8");

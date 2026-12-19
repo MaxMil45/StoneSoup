@@ -81,6 +81,10 @@ export function initCamera() {
     state.showTruth = !state.showTruth;
     button("truth").ariaPressed = String(state.showTruth);
   };
+  button("detections").onclick = () => {
+    state.showDetections = !state.showDetections;
+    button("detections").ariaPressed = String(state.showDetections);
+  };
   button("follow").onclick = () => { state.autoFit = false; follow(!state.following); };
   button("trail").onclick = () => {
     state.trails = !state.trails;

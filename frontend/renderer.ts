@@ -37,7 +37,7 @@ export async function createWebGPURenderer(
 
   const uniforms = new Float32Array(16);
   let sceneDirty = true, lastYaw = NaN, lastPitch = NaN, lastRange = NaN,
-    lastTarget = cam.target, lastWidth = 0, lastHeight = 0, lastTruth = state.showTruth,
+    lastTarget = cam.target, lastWidth = 0, lastHeight = 0, lastTruth = state.showTruth, lastDetections = state.showDetections,
     lastTrails = state.trails, lastFollow = state.following;
   // "grid" draws lines, "cloud" blends sorted volumes, "oit" writes the two order-independent layers.
   async function pipeline(kind: "grid" | "cloud" | "oit") {
@@ -152,7 +152,7 @@ export async function createWebGPURenderer(
         resizeLayers(canvas.width, canvas.height);
       if (sceneDirty || cam.yaw !== lastYaw || cam.pitch !== lastPitch ||
           cam.range !== lastRange || cam.target !== lastTarget || w !== lastWidth ||
-          h !== lastHeight || state.showTruth !== lastTruth || state.trails !== lastTrails ||
+          h !== lastHeight || state.showTruth !== lastTruth || state.showDetections !== lastDetections || state.trails !== lastTrails ||
           state.following !== lastFollow) {
         const { horizontal, vertical, forward } = cameraAxes();
         cam.right = horizontal;
@@ -181,6 +181,7 @@ export async function createWebGPURenderer(
         lastWidth = w;
         lastHeight = h;
         lastTruth = state.showTruth;
+        lastDetections = state.showDetections;
         lastTrails = state.trails;
         lastFollow = state.following;
         sceneDirty = false;

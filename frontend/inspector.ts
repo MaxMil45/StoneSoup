@@ -8,6 +8,7 @@ import { seek } from "./playback.ts";
 import { report } from "./report.ts";
 import { eigen } from "./frame.ts";
 import { type Frame, csv } from "./history.ts";
+import { detectionSummary } from "./detectionOverlay.ts";
 import { filterName } from "./filters.ts";
 import { nameOf } from "./metadata.ts";
 import { history, state } from "./state.ts";
@@ -156,6 +157,13 @@ export function inspect(frame: Frame) {
   }
   el("nees").hidden = !actual;
   button("truth").disabled = !actual;
+  const detections = button("detections");
+  detections.hidden = !frame.detections;
+  if (frame.detections) {
+    const text = "Detections: " + detectionSummary(frame, Number(state.ukf && !!frame.pair));
+    detections.title = text;
+    detections.setAttribute("aria-label", text);
+  }
   button("save").disabled = false;
   button("report").disabled = false;
   if (!t) {

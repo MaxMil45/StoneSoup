@@ -14,6 +14,7 @@ export const state = {
   peaks: [] as number[],
   ukf: false,
   showTruth: true,
+  showDetections: true,
   recorded: false,
   revision: 0,
   liveMetadata: {} as Metadata,
