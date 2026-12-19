@@ -8,7 +8,7 @@ A live, GPU-rendered consistency monitor for [Stone Soup](https://github.com/dst
 
 [Citation](CITATION.cff) and [archival checklist](docs/archival.md)
 
-[Viewer guides](https://maxmil45.github.io/StoneSoup/docs/)
+[Viewer guides](https://maxmil45.github.io/StoneSoup/docs/) | [Guided examples](https://maxmil45.github.io/StoneSoup/docs/gallery.html)
 
 **Open the viewer:** https://maxmil45.github.io/StoneSoup/ (3D WebGPU in Chrome or Edge; automatic top-down Canvas 2D fallback elsewhere, or force 2D with `?renderer=2d`). Pick a recording from **Samples** or drop an `.ssr` file onto the page. Nothing is uploaded.
 

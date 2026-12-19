@@ -4,7 +4,7 @@ import { MAX_DRAWN, detectionMarks, detectionSummary } from "./detectionOverlay.
 import { openSession } from "./frame.ts";
 import { buffer } from "./testing.ts";
 
-const { frames } = openSession(buffer(readFileSync(new URL("../tests/fixtures/crossing.ssr", import.meta.url))));
+const { frames } = openSession(buffer(readFileSync(new URL("../examples/crossing.ssr", import.meta.url))));
 const frame = frames[24];
 
 describe("detectionMarks", () => {

@@ -8,6 +8,7 @@ import {
   readBoundedResponse,
   SessionLoadGuard,
 } from "./recording.ts";
+import { parseDeepLink, type DeepLink } from "./deeplink.ts";
 import { filterSampleNames } from "./samples.ts";
 import { history, state } from "./state.ts";
 
@@ -58,7 +59,7 @@ export function initSession() {
   const file = el("file") as HTMLInputElement;
   button("open").onclick = () => file.click();
 
-  function commitSession(buf: ArrayBuffer) {
+  function commitSession(buf: ArrayBuffer, start: DeepLink = {}) {
     // Decode completely before mutating the active review, so failures keep the previous review intact.
     const session = openSession(buf, state.ukf);
     history.frames = session.frames;
@@ -69,6 +70,9 @@ export function initSession() {
     slider.max = String(history.frames.length - 1);
     if (!state.renderFailed) el("notice").hidden = true;
     seek(0);
+    if (start.tracker === "b") button("ukf").click();
+    if (start.track !== undefined) state.selected = start.track;
+    if (start.frame !== undefined) seek(Math.min(start.frame, history.frames.length - 1));
   }
 
   // Recordings arrive from the file picker or drag and drop.
@@ -107,7 +111,7 @@ export function initSession() {
   });
 
   // Stream a recording over http(s), e.g. a bundled sample or a shared link, bounded to 32 MiB.
-  async function openRecording(url: URL) {
+  async function openRecording(url: URL, start?: DeepLink) {
     if (!["http:", "https:"].includes(url.protocol)) throw Error("Use an http or https URL");
     const { token, signal } = loader.begin();
     showLoadingNotice("Loading recording…");
@@ -123,7 +127,7 @@ export function initSession() {
       }
       const buf = await readBoundedResponse(response, MAX_RECORDING_BYTES, signal);
       if (!loader.isCurrent(token)) return;
-      commitSession(buf);
+      commitSession(buf, start);
     } catch (e) {
       if (!loader.isCurrent(token) || isAbortError(e)) return;
       hideLoadingNotice();
@@ -145,7 +149,7 @@ export function initSession() {
   const shared = viewerMode === "file"
     ? "/recording.ssr" : new URLSearchParams(location.search).get("recording");
   if (shared)
-    openRecording(new URL(shared, location.href)).catch((e) =>
+    openRecording(new URL(shared, location.href), parseDeepLink(location.search)).catch((e) =>
       alert("Cannot open shared recording. " + e),
     );
   const samples = el("samples") as HTMLSelectElement;

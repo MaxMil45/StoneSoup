@@ -1,6 +1,6 @@
 """Write the seeded crossing recording and the detection vectors shared by the Python and TypeScript tests.
 
-tests/fixtures/crossing.ssr         the examples/crossing.py comparison with truth, SSX1 and the dets block
+examples/crossing.ssr               the examples/crossing.py comparison with truth, GOSPA, SSX1 and the dets block
 tests/fixtures/crossing_dets.json   per scan: points (null for NaN) and the A and B track ID of each detection
 tests/fixtures/detections_vectors.json   hand-built blocks with unavailable coordinates, unassigned
                                      detections and a truncated scan, with the bytes and the expected decoding
@@ -16,6 +16,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "examples"))
 
+import crossing as crossing_module  # noqa: E402
 from crossing import crossing  # noqa: E402
 
 from stonesoup_webgpu import detections as dets  # noqa: E402
@@ -25,6 +26,7 @@ from stonesoup_webgpu.reader import decode_message  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures"
 NONE = dets.NONE
+GATE = crossing_module.GATE
 
 
 def nulls(array):
@@ -33,7 +35,9 @@ def nulls(array):
 
 def write_crossing():
     a, truth, b = crossing()
-    packets = [p for p, _, _ in _frames(a, truth, b, extensions=True, detections=True)]
+    packets = [
+        p for p, _, _ in _frames(a, truth, b, truth_gate=GATE, gospa=(GATE, 1.0), extensions=True, detections=True)
+    ]
     meta = {
         "format_version": 2,
         "scenario": "Wide gate vs Tight gate",
@@ -42,11 +46,13 @@ def write_crossing():
         "seed": 7,
         "rate_hz": 2,
         "frame_count": len(packets),
+        "truth_gate_m": GATE,
+        "gospa": {"cutoff_m": GATE, "order": 1, "alpha": 2},
         "detections": {"max_per_scan": dets.MAX_DETECTIONS},
     }
     raw = json.dumps(meta).encode()
     body = b"".join(struct.pack("<I", len(p)) + p for p in packets)
-    (FIXTURES / "crossing.ssr").write_bytes(b"SSR2" + struct.pack("<I", len(raw)) + raw + body)
+    (ROOT / "examples" / "crossing.ssr").write_bytes(b"SSR2" + struct.pack("<I", len(raw)) + raw + body)
     scans = []
     for packet in packets:
         d = decode_message(packet).detections

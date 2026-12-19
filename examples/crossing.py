@@ -1,6 +1,6 @@
 """A seeded two-target crossing with clutter and one missed run, tracked by two trackers.
 
-Truth 1 flies east and truth 2 flies west, and they pass within 12 m of each other at 10 s. The detector is
+Truth 1 flies east and truth 2 flies west, and they pass 10 m apart at 5 s. The detector is
 scripted from a fixed seed, so every run sees the same detections: 8 m position noise, two uniform clutter
 points per scan, and truth 1 undetected from 9.5 s to 11 s (steps 19 to 22), so it must be reacquired.
 Tracker A is a global nearest neighbour with a wide gate. Tracker B uses a larger process noise and a tight
@@ -32,6 +32,7 @@ SEED = 7
 STEP = 0.5
 STEPS = 40
 NOISE = 8.0
+GATE = 30.0  # Truth gate and GOSPA cut-off in metres: a track 30 m off counts as missed and false.
 MISSED = range(19, 23)  # Truth 1 is not detected at these steps.
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 SENSOR = LinearGaussian(6, [0, 2, 4], np.eye(3) * NOISE**2)
@@ -97,4 +98,7 @@ if __name__ == "__main__":
     from stonesoup_webgpu import monitor
 
     a, truth, b = crossing()
-    monitor(a, compare=b, truths=truth, name="Wide gate", compare_name="Tight gate", extensions=True, detections=True)
+    monitor(
+        a, compare=b, truths=truth, name="Wide gate", compare_name="Tight gate", truth_gate=GATE, rate_hz=2,
+        extensions=True, detections=True,
+    )
