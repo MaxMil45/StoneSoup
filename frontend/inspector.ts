@@ -1,5 +1,6 @@
 import { type PlotMode, summarizePlot } from "./a11y.ts";
-import { band, ensemble, nisBound } from "./consistency.ts";
+import { captionMarks, showStory } from "./captions.ts";
+import { band, ensemble, neesWords, nisBound, stateWords } from "./consistency.ts";
 import { lostFramesBefore } from "./controller.ts";
 import { pos } from "./camera.ts";
 import { button, el, pick, slider } from "./dom.ts";
@@ -110,11 +111,12 @@ function updateLanes() {
     };
   }
   bind("lifetime",stops,spans.map(s=>mark(s.start,s.end-s.start,s.coast?"coast":"active")).join("")+
-    peaks.map(i=>mark(i,0,"peak")).join(""));
+    peaks.map(i=>mark(i,0,"peak")).join("")+captionMarks().map(i=>mark(i,0,"caption")).join(""));
   bind("switches",switches,switches.map(i=>mark(i,0,"switch")).join(""));
 }
 
 export function inspect(frame: Frame) {
+  showStory();
   updateLanes();
   const { cursor } = history;
   const tracks = frame.tracks;
@@ -170,6 +172,7 @@ export function inspect(frame: Frame) {
     pick.selectedIndex = -1;
     el("state").textContent = tracks.length ? "Selected track absent" : "No tracks";
     el("motion").textContent = "";
+    el("plain").textContent = "";
     renderTrackTable(frame);
     return;
   }
@@ -219,6 +222,7 @@ export function inspect(frame: Frame) {
     (frame.pair ? "TRACKER " + (state.ukf ? "B" : "A") : filterName(t.type, (state.recorded ? state.fileMetadata : state.liveMetadata).filter_labels)) +
     " &nbsp; / &nbsp; " +
     (t.flags & 2 ? "\u25cc COASTING" : t.flags & 4 ? "\u25cb NO SCORE" : t.flags & 1 ? '<span class="warn">⚠ HIGH ANIS</span>' : "● NOMINAL");
+  el("plain").textContent = [stateWords(t.flags), actual ? neesWords(t) : ""].filter(Boolean).join("\n");
   document.querySelector("#meanState tbody")!.innerHTML = ["E", "N", "U"]
     .map(
       (a, i) =>

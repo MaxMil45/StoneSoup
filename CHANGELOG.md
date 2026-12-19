@@ -4,6 +4,11 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- Scenario stories: the optional metadata `story` (`title`, `question` and up to 16 `captions` with `time`, `text` and optional `tracker` and `track`) is validated in Python (`stonesoup_webgpu_codec.normalize_story`) and TypeScript (`frontend/story.ts`), with invalid parts dropped and never raised. `monitor(..., story=)` and `pack_recording(..., story=)` accept it. The viewer shows a dismissible title and question card, the current caption above the scrubber with previous and next buttons (and the `[` and `]` keys) that seek the frame and pick the tracker and track, and caption marks on the track lifetime strip. A recording without a story is unchanged.
+- Plain-English readouts in the inspector, from the same flags and bounds as the numbers: "no measurement: predicting" when coasting, "overconfident: measurements fall outside the predicted uncertainty" on an ANIS alert, and with truth "error larger than the filter believes" or "conservative: uncertainty larger than the error" outside the NEES band.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

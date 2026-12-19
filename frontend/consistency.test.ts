@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chiSquare, interval, nees, nisBound } from "./consistency.ts";
+import { band, chiSquare, interval, nees, neesWords, nisBound, stateWords } from "./consistency.ts";
 
 // Packed upper triangle (row order) of a diagonal covariance.
 const diag = (v: number[]) => {
@@ -93,5 +93,31 @@ describe("nisBound", () => {
   it("is NaN for an unsupported DOF", () => {
     expect(nisBound(0)).toBeNaN();
     expect(nisBound(65536)).toBeNaN();
+  });
+});
+
+describe("plain-English readouts", () => {
+  const row = (value: number, stateDim = 6, truthDim = 6) => ({ nees: value, stateDim, truthDim });
+  it("words the three state cases and says nothing for nominal or unscored rows", () => {
+    expect(stateWords(1)).toBe("overconfident: measurements fall outside the predicted uncertainty");
+    expect(stateWords(2)).toBe("no measurement: predicting");
+    expect(stateWords(3)).toBe("no measurement: predicting");
+    expect(stateWords(0)).toBe("");
+    expect(stateWords(4)).toBe("");
+    expect(stateWords(5)).toBe("");
+  });
+  it("uses the same NEES band as the inspector's numbers", () => {
+    for (const dim of [4, 6]) {
+      const [lo, hi] = band(row(1, dim, dim));
+      expect(neesWords(row(hi * 1.01, dim, dim))).toBe("error larger than the filter believes");
+      expect(neesWords(row(lo * 0.99, dim, dim))).toBe("conservative: uncertainty larger than the error");
+      expect(neesWords(row(hi, dim, dim))).toBe("");
+      expect(neesWords(row(lo, dim, dim))).toBe("");
+      expect(neesWords(row((lo + hi) / 2, dim, dim))).toBe("");
+    }
+  });
+  it("says nothing without a comparable score", () => {
+    expect(neesWords(row(NaN))).toBe("");
+    expect(neesWords(row(99, 6, 4))).toBe("");
   });
 });

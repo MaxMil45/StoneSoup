@@ -219,6 +219,7 @@ try {
     buffer: Buffer.concat([header, meta, packet]) };
   await page.setInputFiles("#file", labelled);
   await page.waitForFunction(() => document.querySelector("#state").textContent.includes("COASTING"));
+  assert.match(await page.textContent("#plain"), /^no measurement: predicting/);
   assert.equal(await page.locator("#pick option").first().textContent(), "<b>TEST</b>");
   assert.equal(await page.getAttribute("#labels", "aria-pressed"), "true");
   assert.ok(await page.locator("#tags .track").count() > 0);
@@ -321,6 +322,64 @@ try {
   await page.waitForFunction(() => /\d\u00b0N/.test(document.querySelector("#tags").textContent)
     && /\d\u00b0[EW]/.test(document.querySelector("#tags").textContent));
   if (process.env.GROUND_SHOT) await page.screenshot({ path: process.env.GROUND_SHOT });
+  // A story: a card, captions that seek the frame, tracker and track, marks on the lifecycle strip, and
+  // invalid stories dropped without an error. Six paired frames, half a second apart.
+  const message = sample.subarray(4, 8 + sample.readUInt32LE(4));
+  const storyFile = (story, scenario = "story-test") => {
+    const frames = [];
+    for (let i = 0; i < 6; i++) {
+      const copy = Buffer.from(message);
+      for (const at of [4, 4 + 16 + 25 * 128]) {
+        copy.writeUInt32LE(i, at + 4);
+        copy.writeFloatLE(i / 2, at + 12);
+      }
+      frames.push(copy);
+    }
+    const meta = Buffer.from(JSON.stringify({ scenario, story }));
+    const head = Buffer.alloc(8);
+    head.write("SSR2");
+    head.writeUInt32LE(meta.length, 4);
+    return { name: "story.ssr", mimeType: "application/octet-stream", buffer: Buffer.concat([head, meta, ...frames]) };
+  };
+  const checkStory = async (target, renderer) => {
+    await target.setInputFiles("#file", storyFile({
+      title: "Late timestamps", question: "Why does A drift?",
+      captions: [{ time: 0, text: "First." }, { time: 1, text: "B at track 3.", tracker: "b", track: 3 },
+        { time: 99, text: "Past the end." }, { time: 0.5, text: "Out of order." }, { time: 2, text: "Second.", tracker: "x" }],
+    }));
+    await target.waitForFunction(() => !document.querySelector("#story").hidden);
+    assert.equal(await target.textContent("#storyTitle"), "Late timestamps", renderer);
+    assert.equal(await target.textContent("#storyQuestion"), "Why does A drift?", renderer);
+    const caption = () => target.textContent("#captionText");
+    const cursor = () => target.locator("input[type=range]").inputValue();
+    assert.match(await caption(), /^Caption 1 of 3: First\.$/, renderer);
+    assert.equal(await target.locator("#lifetime .caption").count(), 3, renderer);
+    assert.equal(await target.isDisabled("#captionPrev"), true, renderer);
+    await target.keyboard.press("]");
+    await target.waitForFunction(() => document.querySelector("#captionText").textContent.startsWith("Caption 2 of 3"));
+    assert.equal(await cursor(), "2", renderer);
+    assert.equal(await target.getAttribute("#ukf", "aria-pressed"), "true", renderer);
+    await target.waitForFunction(() => document.querySelector("#pick").value === "3");
+    await target.click("#captionNext");
+    await target.waitForFunction(() => document.querySelector("#captionText").textContent.startsWith("Caption 3 of 3"));
+    assert.equal(await cursor(), "5", renderer);
+    assert.equal(await target.isDisabled("#captionNext"), true, renderer);
+    await target.keyboard.press("[");
+    await target.waitForFunction(() => document.querySelector("#captionText").textContent.startsWith("Caption 2 of 3"));
+    await target.click("#captionPrev");
+    await target.waitForFunction(() => document.querySelector("#captionText").textContent.startsWith("Caption 1 of 3"));
+    assert.equal(await cursor(), "0", renderer);
+    await target.click("#storyClose");
+    assert.equal(await target.isVisible("#story"), false, renderer);
+    assert.equal(await target.isVisible("#caption"), true, renderer);
+    for (const [i, story] of [{ title: "" }, undefined, "text"].entries()) {
+      await target.setInputFiles("#file", storyFile(story, "plain-" + i));
+      await target.waitForFunction((n) => document.querySelector("#scenario").textContent === "plain-" + n, i);
+      await target.waitForSelector("#story", { state: "hidden" });
+      await target.waitForSelector("#caption", { state: "hidden" });
+    }
+  };
+  await checkStory(page, "webgpu");
   // Two tracks at one spot overlap, so the centre pixel must differ from the empty scene
   // after the order-independent composite pass (and the sorted fallback with ?oit=0).
   const fresh = readFileSync("../examples/turn.ssr");
@@ -458,6 +517,7 @@ try {
   await page.click("#export");
   const csv2d = readFileSync(await (await dl2d).path(), "utf8");
   assert.equal(csv2d, csvGpu);
+  await checkStory(page, "canvas");
   assert.ok(painted(await centre()), "Canvas 2D drew nothing for rotated ellipse");
 
   // Exercise the same state dimensions in the inspector and the plot.

@@ -58,6 +58,16 @@
         <button id="palette" aria-pressed="false" title="Colour-vision-safe palette">CVD</button>
         <button id="helpBtn" aria-label="Keyboard shortcuts" aria-haspopup="dialog" title="Keyboard shortcuts (?)">?</button>
       </div>
+      <section id="story" aria-labelledby="storyTitle" hidden>
+        <button id="storyClose" type="button" aria-label="Dismiss story">×</button>
+        <h2 id="storyTitle"></h2>
+        <p id="storyQuestion"></p>
+      </section>
+      <div id="caption" role="group" aria-label="Story captions" hidden>
+        <button id="captionPrev" type="button" aria-label="Previous caption" title="Previous caption ([)">‹</button>
+        <div id="captionText" role="status"></div>
+        <button id="captionNext" type="button" aria-label="Next caption" title="Next caption (])">›</button>
+      </div>
       <div id="motion"></div>
       <div id="shortcuts" role="dialog" aria-modal="true" aria-labelledby="shortcutsTitle" hidden>
         <div class="shortcuts-card">
@@ -77,6 +87,7 @@
       <section>
         TRACK INSPECTOR<select aria-label="Track" id="pick"></select>
         <div id="state"></div>
+        <div id="plain" class="key"></div>
         <div id="compare">
           <div id="filters">
             <div class="key" id="filterTitle">3D ERROR · SELECT FILTER</div>

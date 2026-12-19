@@ -7,6 +7,7 @@ only. ``FrameEncoder`` also keeps the sliding ANIS window (it needs scipy for th
 
 import json
 import struct
+import unicodedata
 from collections import deque
 from collections.abc import Mapping
 from functools import lru_cache
@@ -27,6 +28,7 @@ __all__ = [
     "FrameEncoder",
     "PlainState",
     "pack_frame",
+    "normalize_story",
     "pack_recording",
     "unpack_frame",
 ]
@@ -105,9 +107,81 @@ def pack_frame(seq, seconds, rows):
     return bytes(buf)
 
 
-def pack_recording(packets, metadata=None):
-    """Return an SSR2 recording (or SSR1 without metadata) holding the given wire messages."""
+STORY_LIMITS = {"title": 80, "question": 200, "captions": 16, "text": 280}
+
+
+def _clean(value):
+    """Strip control and separator characters like the viewer's ``clean``; None unless value is a string."""
+    if not isinstance(value, str):
+        return None
+    kept = (c for c in value if unicodedata.category(c)[0] != "C" and unicodedata.category(c) not in ("Zl", "Zp"))
+    return "".join(kept).strip()
+
+
+def _caption(raw, after):
+    if not isinstance(raw, Mapping):
+        return None
+    time, tracker, track = raw.get("time"), raw.get("tracker"), raw.get("track")
+    text = _clean(raw.get("text"))
+    if isinstance(time, bool) or not isinstance(time, (int, float)) or not 0 <= time < float("inf"):
+        return None
+    if time < after or not text or len(text) > STORY_LIMITS["text"]:
+        return None
+    out = {"time": time, "text": text}
+    if tracker is not None:
+        if tracker not in ("a", "b"):
+            return None
+        out["tracker"] = tracker
+    if track is not None:
+        if isinstance(track, float) and track.is_integer():
+            track = int(track)
+        if isinstance(track, bool) or not isinstance(track, int) or not 0 <= track <= 0xFFFFFFFF:
+            return None
+        out["track"] = track
+    return out
+
+
+def normalize_story(story):
+    """Return the story metadata the viewer will accept, or None when there is no valid story.
+
+    ``story`` is ``{"title": str, "question": str, "captions": [{"time": seconds, "text": str,
+    "tracker": "a" | "b", "track": id}]}``. The title is required (1 to 80 characters). The question
+    (up to 200 characters) is dropped when invalid. A caption needs a finite time of at least 0 and text of
+    1 to 280 characters. Its ``tracker`` and ``track`` are optional, and one that is present but invalid
+    drops the caption. Captions must be in time order, and the first 16 valid ones are kept. Control
+    characters are removed, as the viewer does. Nothing here raises.
+    """
+    if not isinstance(story, Mapping):
+        return None
+    title = _clean(story.get("title"))
+    if not title or len(title) > STORY_LIMITS["title"]:
+        return None
+    question = _clean(story.get("question"))
+    captions = []
+    raw = story.get("captions")
+    for item in raw if isinstance(raw, (list, tuple)) else ():
+        if len(captions) >= STORY_LIMITS["captions"]:
+            break
+        caption = _caption(item, captions[-1]["time"] if captions else 0)
+        if caption:
+            captions.append(caption)
+    out = {"title": title}
+    if question and len(question) <= STORY_LIMITS["question"]:
+        out["question"] = question
+    out["captions"] = captions
+    return out
+
+
+def pack_recording(packets, metadata=None, *, story=None):
+    """Return an SSR2 recording (or SSR1 without metadata) holding the given wire messages.
+
+    ``story`` (see ``normalize_story``) is validated and stored as ``metadata["story"]``, which makes the
+    recording SSR2 even without other metadata. An invalid story is left out.
+    """
     head = b"SSR1"
+    story = normalize_story(story)
+    if story is not None:
+        metadata = {**(metadata or {}), "story": story}
     if metadata is not None:
         raw = json.dumps(metadata, separators=(",", ":")).encode()
         if len(raw) > 65536:

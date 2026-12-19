@@ -730,3 +730,46 @@ input {
 .lane .coast { background: repeating-linear-gradient(90deg,var(--a) 0 3px,transparent 3px 6px); }
 .lane .peak { min-width:8px; background:var(--warn); top:7px; height:8px; width:8px; transform:rotate(45deg) }
 #switches span { top:3px; height:16px; width:3px; background:var(--warn) }
+
+.lane .caption { min-width:2px; width:2px; top:2px; height:20px; background:var(--fg-strong) }
+#plain { white-space: pre-line; color: var(--warn); }
+#plain:empty { display: none; }
+#story:not([hidden]) {
+  position: absolute;
+  left: 50%;
+  top: 52px;
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 24px));
+  box-sizing: border-box;
+  padding: 10px 40px 10px 14px;
+  border: 1px solid var(--btn-border);
+  border-left: 2px solid var(--a);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--fg-strong);
+  z-index: 9;
+}
+#story h2 { margin: 0 0 4px; font-size: 15px; color: var(--fg-strong); }
+#story p { margin: 0; font-size: 13px; line-height: 1.4; color: var(--fg); }
+#storyClose { position: absolute; right: 6px; top: 6px; padding: 2px 8px; }
+#caption:not([hidden]) {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  bottom: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 760px;
+  padding: 6px 8px;
+  border: 1px solid var(--btn-border);
+  border-left: 2px solid var(--a);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--fg-strong);
+}
+#captionText { flex: 1; font-size: 13px; line-height: 1.4; }
+#captionPrev, #captionNext { font: 20px/1 Consolas; padding: 3px 10px; }
+@media (max-width: 670px) {
+  #caption:not([hidden]) { bottom: 72px; }
+}

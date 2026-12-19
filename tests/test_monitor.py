@@ -814,6 +814,25 @@ def test_origin_appears_in_served_metadata():
         handle.stop()
 
 
+def test_story_is_validated_and_appears_in_served_metadata():
+    import json
+    from urllib.request import urlopen
+    story = {"title": "T", "question": "Q?", "captions": [{"time": 1, "text": "ok", "track": 2}, {"time": -1, "text": "bad"}]}
+    handle = monitor(endless(), port=0, rate_hz=1000, block=False, story=story)
+    try:
+        with urlopen(handle.url.replace("ws://", "http://") + "/metadata", timeout=5) as response:
+            assert json.load(response)["story"] == {
+                "title": "T", "question": "Q?", "captions": [{"time": 1, "text": "ok", "track": 2}]}
+    finally:
+        handle.stop()
+    handle = monitor(endless(), port=0, rate_hz=1000, block=False, story={"title": ""})
+    try:
+        with urlopen(handle.url.replace("ws://", "http://") + "/metadata", timeout=5) as response:
+            assert "story" not in json.load(response)
+    finally:
+        handle.stop()
+
+
 def test_slow_notebook_subscriber():
     handle = monitor([(at(i), []) for i in range(5)], port=0, rate_hz=1000, block=False)
     handle.wait()

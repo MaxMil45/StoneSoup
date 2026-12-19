@@ -140,3 +140,19 @@ export function nisBound(dof: number) {
   }
   return bound;
 }
+
+// Plain-English readouts that sit beside the numbers. They use the same flags and the same NEES band as the
+// inspector's numbers, so the words and the numbers cannot disagree. Coasting takes precedence, as in the
+// state line, and a nominal or unscored track has no words.
+export function stateWords(flags: number) {
+  if (flags & 2) return "no measurement: predicting";
+  if (flags & 4) return "";
+  return flags & 1 ? "overconfident: measurements fall outside the predicted uncertainty" : "";
+}
+
+export function neesWords(t: Score) {
+  const [lo, hi] = band(t);
+  if (!Number.isFinite(t.nees) || !Number.isFinite(hi)) return "";
+  if (t.nees > hi) return "error larger than the filter believes";
+  return t.nees < lo ? "conservative: uncertainty larger than the error" : "";
+}

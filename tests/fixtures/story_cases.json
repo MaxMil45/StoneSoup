@@ -1,0 +1,387 @@
+[
+ {
+  "name": "valid story keeps every field",
+  "input": {
+   "title": "Late stamps",
+   "question": "Why does A drift?",
+   "captions": [
+    {
+     "time": 0,
+     "text": "Start."
+    },
+    {
+     "time": 2.5,
+     "text": "A turns.",
+     "tracker": "a",
+     "track": 3
+    },
+    {
+     "time": 2.5,
+     "text": "Same time.",
+     "tracker": "b"
+    }
+   ]
+  },
+  "expected": {
+   "title": "Late stamps",
+   "question": "Why does A drift?",
+   "captions": [
+    {
+     "time": 0,
+     "text": "Start."
+    },
+    {
+     "time": 2.5,
+     "text": "A turns.",
+     "tracker": "a",
+     "track": 3
+    },
+    {
+     "time": 2.5,
+     "text": "Same time.",
+     "tracker": "b"
+    }
+   ]
+  }
+ },
+ {
+  "name": "missing or bad title drops the story",
+  "input": {
+   "title": "",
+   "captions": [
+    {
+     "time": 0,
+     "text": "x"
+    }
+   ]
+  },
+  "expected": null
+ },
+ {
+  "name": "title over 80 characters drops the story",
+  "input": {
+   "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "expected": null
+ },
+ {
+  "name": "title of exactly 80 characters stays",
+  "input": {
+   "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "expected": {
+   "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "captions": []
+  }
+ },
+ {
+  "name": "not an object",
+  "input": [
+   "title"
+  ],
+  "expected": null
+ },
+ {
+  "name": "question over 200 characters is dropped",
+  "input": {
+   "title": "T",
+   "question": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "captions": []
+  },
+  "expected": {
+   "title": "T",
+   "captions": []
+  }
+ },
+ {
+  "name": "control characters are removed and text is trimmed",
+  "input": {
+   "title": " T\u0007itle \n",
+   "captions": [
+    {
+     "time": 1,
+     "text": "  a\tb  "
+    }
+   ]
+  },
+  "expected": {
+   "title": "Title",
+   "captions": [
+    {
+     "time": 1,
+     "text": "ab"
+    }
+   ]
+  }
+ },
+ {
+  "name": "invalid captions are dropped, the rest kept",
+  "input": {
+   "title": "T",
+   "captions": [
+    {
+     "time": -1,
+     "text": "negative"
+    },
+    {
+     "time": "1",
+     "text": "string time"
+    },
+    {
+     "time": 1,
+     "text": ""
+    },
+    {
+     "time": 1,
+     "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+     "time": 1,
+     "text": "bad tracker",
+     "tracker": "c"
+    },
+    {
+     "time": 1,
+     "text": "bad track",
+     "track": -1
+    },
+    {
+     "time": 1,
+     "text": "fractional track",
+     "track": 1.5
+    },
+    {
+     "time": 1,
+     "text": "huge track",
+     "track": 4294967296
+    },
+    "nope",
+    null,
+    {
+     "time": 1,
+     "text": "ok",
+     "track": 0
+    },
+    {
+     "time": 5,
+     "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+   ]
+  },
+  "expected": {
+   "title": "T",
+   "captions": [
+    {
+     "time": 1,
+     "text": "ok",
+     "track": 0
+    },
+    {
+     "time": 5,
+     "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+   ]
+  }
+ },
+ {
+  "name": "a caption earlier than the one before it is dropped",
+  "input": {
+   "title": "T",
+   "captions": [
+    {
+     "time": 4,
+     "text": "a"
+    },
+    {
+     "time": 3,
+     "text": "early"
+    },
+    {
+     "time": 4,
+     "text": "b"
+    }
+   ]
+  },
+  "expected": {
+   "title": "T",
+   "captions": [
+    {
+     "time": 4,
+     "text": "a"
+    },
+    {
+     "time": 4,
+     "text": "b"
+    }
+   ]
+  }
+ },
+ {
+  "name": "only the first 16 valid captions are kept",
+  "input": {
+   "title": "T",
+   "captions": [
+    {
+     "time": 0,
+     "text": "c0"
+    },
+    {
+     "time": 1,
+     "text": "c1"
+    },
+    {
+     "time": 2,
+     "text": "c2"
+    },
+    {
+     "time": 3,
+     "text": "c3"
+    },
+    {
+     "time": 4,
+     "text": "c4"
+    },
+    {
+     "time": 5,
+     "text": "c5"
+    },
+    {
+     "time": 6,
+     "text": "c6"
+    },
+    {
+     "time": 7,
+     "text": "c7"
+    },
+    {
+     "time": 8,
+     "text": "c8"
+    },
+    {
+     "time": 9,
+     "text": "c9"
+    },
+    {
+     "time": 10,
+     "text": "c10"
+    },
+    {
+     "time": 11,
+     "text": "c11"
+    },
+    {
+     "time": 12,
+     "text": "c12"
+    },
+    {
+     "time": 13,
+     "text": "c13"
+    },
+    {
+     "time": 14,
+     "text": "c14"
+    },
+    {
+     "time": 15,
+     "text": "c15"
+    },
+    {
+     "time": 16,
+     "text": "c16"
+    },
+    {
+     "time": 17,
+     "text": "c17"
+    },
+    {
+     "time": 18,
+     "text": "c18"
+    },
+    {
+     "time": 19,
+     "text": "c19"
+    }
+   ]
+  },
+  "expected": {
+   "title": "T",
+   "captions": [
+    {
+     "time": 0,
+     "text": "c0"
+    },
+    {
+     "time": 1,
+     "text": "c1"
+    },
+    {
+     "time": 2,
+     "text": "c2"
+    },
+    {
+     "time": 3,
+     "text": "c3"
+    },
+    {
+     "time": 4,
+     "text": "c4"
+    },
+    {
+     "time": 5,
+     "text": "c5"
+    },
+    {
+     "time": 6,
+     "text": "c6"
+    },
+    {
+     "time": 7,
+     "text": "c7"
+    },
+    {
+     "time": 8,
+     "text": "c8"
+    },
+    {
+     "time": 9,
+     "text": "c9"
+    },
+    {
+     "time": 10,
+     "text": "c10"
+    },
+    {
+     "time": 11,
+     "text": "c11"
+    },
+    {
+     "time": 12,
+     "text": "c12"
+    },
+    {
+     "time": 13,
+     "text": "c13"
+    },
+    {
+     "time": 14,
+     "text": "c14"
+    },
+    {
+     "time": 15,
+     "text": "c15"
+    }
+   ]
+  }
+ },
+ {
+  "name": "captions that are not a list leave an empty story",
+  "input": {
+   "title": "T",
+   "captions": "x"
+  },
+  "expected": {
+   "title": "T",
+   "captions": []
+  }
+ }
+]
