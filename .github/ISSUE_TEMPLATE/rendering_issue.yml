@@ -37,6 +37,7 @@ body:
         - Find the bug · late timestamps (latency.ssr)
         - GPS dropout · predicting blind (dropout.ssr)
         - Real aircraft · Heathrow approach (approach.ssr)
+        - Real ships · New York harbour (harbour.ssr)
         - Linear · unmodelled turn (turn.ssr)
         - Radar · EKF vs UKF (radar.ssr)
         - Two trackers · process noise (compare.ssr)
