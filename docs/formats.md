@@ -145,6 +145,7 @@ Every future version must continue decoding these five golden recordings to the 
 - `examples/turn.ssr` (SSR1, 500 paired EKF/UKF frames, 25 tracks, 3,518,004 bytes)
 - `examples/radar.ssr` (SSR2, 800 paired EKF/UKF frames with metadata, 25 tracks, 5,629,334 bytes)
 - `examples/compare.ssr` (SSR2, 240 SSP1 frames from two trackers, 620,601 bytes)
+- `examples/crossing.ssr` (SSR2, 40 SSX1 frames from two trackers with truth, GOSPA and the `dets` block, from `examples/crossing.py`)
 - `tests/fixtures/scene_metrics.ssr` (SSR2, 2 frames with matched/unmatched truth, empty scan and `SM01` trailers)
 - `tests/fixtures/no_score.ssr` (SSR2, 2 frames with flag bit 2 NaN-score rows and `flags=6` coasting+unscored row)
 

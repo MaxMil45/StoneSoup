@@ -1,0 +1,188 @@
+"""Write docs/gallery.md: guided links into the sample recordings, with numbers computed from them.
+
+Every quoted value comes from the recordings in examples/ through the Python reader, so the page cannot drift
+from the data. tests/test_gallery.py regenerates it and fails when the committed page differs.
+Run `python scripts/make_gallery.py` after changing a recording.
+"""
+
+import sys
+from functools import cache
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "examples"))
+
+import crossing  # noqa: E402
+
+from stonesoup_webgpu.detections import NONE  # noqa: E402
+from stonesoup_webgpu.reader import open_session  # noqa: E402
+
+GOSPA_HIGH = 40.0  # metres: "high" in the crossing, with a 30 m cut-off
+GOSPA_LOW = 20.0
+PAGE = ROOT / "docs" / "gallery.md"
+
+
+@cache
+def recording(name):
+    return open_session((ROOT / "examples" / name).read_bytes())[0]
+
+
+def sides(frame):
+    """Rows and scene per tracker: A and B for two trackers, EKF and UKF for the legacy pair."""
+    if frame.pair:
+        return [(s.tracks, s.scene) for s in frame.pair]
+    return [(frame.ekf, None), (frame.sigma, None)]
+
+
+def alerts(rows):
+    return sum(1 for r in rows if r.flags & 1)
+
+
+def mean_nees(rows):
+    values = [r.nees for r in rows if not np.isnan(r.nees)]
+    return float(np.mean(values)) if values else float("nan")
+
+
+def tracks(n):
+    return f"{n} alerting track" + ("" if n == 1 else "s")
+
+
+def clock(frame):
+    return f"{frame.time:.2f} s"
+
+
+def link(name, index, frames, tracker, label=None):
+    text = label or f"{clock(frames[index])} (frame {index})"
+    return f"[{text}, tracker {tracker.upper()}](../?recording=samples/{name}&frame={index}&tracker={tracker})"
+
+
+def turn():
+    frames = recording("turn.ssr")
+    for f in frames:
+        (a, _), (b, _) = sides(f)
+        assert alerts(a) == alerts(b) and np.isclose(mean_nees(a), mean_nees(b), equal_nan=True)
+    peak = max(range(len(frames)), key=lambda i: mean_nees(frames[i].ekf))
+    f = frames[peak]
+    return f"""## 1. A linear model and an unmodelled turn
+
+`turn.ssr` has {len(frames)} frames of 25 tracks. On this linear model the EKF and the UKF report the same alert count and mean NEES at every frame. The mean NEES peaks at {mean_nees(f.ekf):.2f} at {clock(f)}, with {tracks(alerts(f.ekf))} on ANIS, in both filters: a large position error need not trigger the innovation alert.
+
+- {link("turn.ssr", peak, frames, "a", "Peak mean NEES, " + clock(f) + f" (frame {peak})")} and {link("turn.ssr", peak, frames, "b", "the same frame")}
+"""
+
+
+def radar():
+    frames = recording("radar.ssr")
+    gap = max(range(len(frames)), key=lambda i: abs(alerts(frames[i].ekf) - alerts(frames[i].sigma)))
+    picks = [gap, 200, len(frames) - 1]
+    lines = []
+    for i in picks:
+        f = frames[i]
+        lines.append(
+            f"- {link('radar.ssr', i, frames, 'a', clock(f) + f' (frame {i})')}: EKF mean NEES {mean_nees(f.ekf):.2f} with "
+            f"{tracks(alerts(f.ekf))}; {link('radar.ssr', i, frames, 'b', 'UKF')} {mean_nees(f.sigma):.2f} with {alerts(f.sigma)}."
+        )
+    return (
+        """## 2. Radar convergence: EKF against UKF
+
+`radar.ssr` tracks 25 targets from one radar at (2200, 400, 0) m with a bearing, elevation and range model. The filters start apart and approach each other. Link text names the EKF; the UKF link opens the same frame on the other filter.
+
+"""
+        + "\n".join(lines)
+        + "\n"
+    )
+
+
+def compare():
+    frames = recording("compare.ssr")
+    gap = max(range(len(frames)), key=lambda i: abs(alerts(sides(frames[i])[0][0]) - alerts(sides(frames[i])[1][0])))
+    f = frames[gap]
+    (a, _), (b, _) = sides(f)
+    return f"""## 3. Two trackers on one detector
+
+`compare.ssr` runs a nominal tracker and a second with much larger process noise (`examples/compare_trackers.py`) on the same {len(frames)} scans. The second inflates its uncertainty, which lowers NEES and its alert count. They differ most in alerts at {clock(f)} (frame {gap}): nominal {tracks(alerts(a))} with mean NEES {mean_nees(a):.2f}, high-Q {alerts(b)} with {mean_nees(b):.2f}.
+
+- {link("compare.ssr", gap, frames, "a", "Nominal at " + clock(f) + f" (frame {gap})")}
+- {link("compare.ssr", gap, frames, "b", "High Q at the same frame")}
+"""
+
+
+def stats(frame, side):
+    rows, scene = sides(frame)[side]
+    used = int(np.count_nonzero(frame.detections.links[side] != NONE))
+    return (
+        f"GOSPA {scene.gospa:.1f} m, {scene.missed} missed, {scene.false} false, {scene.switches} ID switches, "
+        f"{alerts(rows)} alerting, {used} of {len(frame.detections.points)} detections used"
+    )
+
+
+def crossing_events(frames):
+    events = []
+    first_miss = next(i for i, f in enumerate(frames) if i >= 2 and sides(f)[0][1].missed)
+    events.append((first_miss, "a", "The detector first misses truth 1 (the run lasts four scans)"))
+    for side, tracker in enumerate("ab"):
+        switch = next((i for i, f in enumerate(frames) if sides(f)[side][1].switches), None)
+        if switch is not None:
+            events.append((switch, tracker, "ID switch: a truth is now followed by a different track"))
+        high = [
+            i
+            for i, f in enumerate(frames)
+            if i >= 2 and sides(f)[side][1].gospa >= GOSPA_HIGH and not alerts(sides(f)[side][0])
+        ]
+        low = [
+            i
+            for i, f in enumerate(frames)
+            if i >= 2 and sides(f)[side][1].gospa <= GOSPA_LOW and alerts(sides(f)[side][0])
+        ]
+        events += [(i, tracker, f"GOSPA at least {GOSPA_HIGH:g} m and no alert") for i in high[:2]]
+        events += [(i, tracker, f"Alert while GOSPA is at most {GOSPA_LOW:g} m") for i in low[:2]]
+    return sorted(events)
+
+
+def closest_approach():
+    paths, _ = crossing.scenario()
+    pairs = zip(paths[0].states, paths[1].states)
+    seconds, gap = min(
+        (
+            (i * crossing.STEP, float(np.hypot(*(np.ravel(a.state_vector)[[0, 2]] - np.ravel(b.state_vector)[[0, 2]]))))
+            for i, (a, b) in enumerate(pairs)
+        ),
+        key=lambda item: item[1],
+    )
+    return seconds, gap
+
+
+def crossing_section():
+    frames = recording("crossing.ssr")
+    seconds, gap = closest_approach()
+    items = []
+    for i, tracker, text in crossing_events(frames):
+        items.append(f"- {link('crossing.ssr', i, frames, tracker)}: {text}. {stats(frames[i], 'ab'.index(tracker))}.")
+    return (
+        f"""## 4. A seeded crossing: step through the associations
+
+`crossing.ssr` ({len(frames)} scans at 0.5 s, from `examples/crossing.py`, seed {crossing.SEED}) has two targets that pass {gap:.0f} m apart at {seconds:g} s, two clutter points per scan, and truth 1 undetected for four scans. Tracker A uses a wide gate and tracker B a tight gate with more process noise, so they use different detections. GOSPA uses a {crossing.GATE:g} m cut-off.
+
+Open a link, press the **Detections** button, and use the left and right arrow keys to step: a green diamond with a line to a track marks a detection that tracker used, and an orange X a detection it did not use (an unused detection is not necessarily clutter). **A** and **B** switch the tracker. GOSPA looks at positions against truth and the alert flag at innovation statistics, so they can disagree, and the list below picks frames where they do.
+
+"""
+        + "\n".join(items)
+        + "\n"
+    )
+
+
+def page():
+    return f"""# Guided examples
+
+Each link opens the viewer at a fixed frame of a sample recording on the chosen tracker. Add `&renderer=2d` for the Canvas view. The numbers below are computed from the recordings by `scripts/make_gallery.py`, and CI regenerates this page and fails if it differs. An alert is the ANIS flag on a track, and NEES is measured against ground truth.
+
+{turn()}
+{radar()}
+{compare()}
+{crossing_section()}"""
+
+
+if __name__ == "__main__":
+    PAGE.write_text(page(), encoding="utf8", newline="\n")

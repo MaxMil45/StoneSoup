@@ -12,11 +12,14 @@ import stonesoup_webgpu as package
 root = Path("frontend/dist")
 out = root / "docs"
 out.mkdir(exist_ok=True)
-pages = {"index": Path("docs/start.md").read_text(encoding="utf8")}
+pages = {
+    "index": Path("docs/start.md").read_text(encoding="utf8"),
+    "gallery": Path("docs/gallery.md").read_text(encoding="utf8"),
+}
 for script in ("seeded.py", "stonesoup_tracker.py", "compare_trackers.py", "adsb_live.py"):
     (out / script).write_bytes((Path("examples") / script).read_bytes())
 nav = '<a href="../">Viewer</a> | <a href="./">Guides</a>'
-nav += ' | <a href="api.html">Python API</a>'
+nav += ' | <a href="gallery.html">Examples</a> | <a href="api.html">Python API</a>'
 entries = ["# Python API", "Import these names from `stonesoup_webgpu`."]
 for name in package.__all__:
     obj = getattr(package, name)

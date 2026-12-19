@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "examples"))
 import crossing  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
+EXAMPLES = Path(__file__).parents[1] / "examples"
 
 
 def packets(**options):
@@ -70,7 +71,7 @@ def test_crossing_links_differ_between_trackers_and_points_match_the_truth():
 
 def test_expected_decoding_in_the_json_fixture_matches():
     expected = json.loads((FIXTURES / "crossing_dets.json").read_text())["scans"]
-    data = (FIXTURES / "crossing.ssr").read_bytes()
+    data = (EXAMPLES / "crossing.ssr").read_bytes()
     from stonesoup_webgpu.reader import open_session
 
     frames, metadata = open_session(data)

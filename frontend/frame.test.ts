@@ -462,7 +462,7 @@ describe("detections block", () => {
   });
   it("recovers the Python decoder's points and distinct A/B links from the seeded crossing", () => {
     const expected = JSON.parse(readFileSync(fixture("crossing_dets.json"), "utf8")).scans;
-    const { frames } = openSession(buffer(readFileSync(fixture("crossing.ssr"))));
+    const { frames } = openSession(buffer(readFileSync(new URL("../examples/crossing.ssr", import.meta.url))));
     expect(frames).toHaveLength(expected.length);
     let different = 0;
     frames.forEach((frame, i) => {
