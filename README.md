@@ -6,7 +6,7 @@ A live, GPU-rendered consistency monitor for [Stone Soup](https://github.com/dst
 
 ![Radar sample at 19.15 s: 25 tracks drawn as covariance volumes over the 5 km grid, with T-01 selected after its unmodelled turn, its truth trail, and EKF versus UKF NEES in the inspector](https://raw.githubusercontent.com/MaxMil45/StoneSoup/main/docs/hero.png)
 
-[Citation](CITATION.cff) and [archival checklist](docs/archival.md)
+[Citation](https://github.com/MaxMil45/StoneSoup/blob/main/CITATION.cff) and [archival checklist](https://github.com/MaxMil45/StoneSoup/blob/main/docs/archival.md)
 
 [Viewer guides](https://maxmil45.github.io/StoneSoup/docs/) | [Guided examples](https://maxmil45.github.io/StoneSoup/docs/gallery.html)
 
@@ -14,7 +14,7 @@ A live, GPU-rendered consistency monitor for [Stone Soup](https://github.com/dst
 
 **Share a session as a link:** put the `.ssr` anywhere served over HTTPS with CORS, such as a file in a GitHub repo, and add it as `?recording=`. For example, this link opens the radar sample: [maxmil45.github.io/StoneSoup/?recording=…radar.ssr](https://maxmil45.github.io/StoneSoup/?recording=https%3A%2F%2Fraw.githubusercontent.com%2FMaxMil45%2FStoneSoup%2Fmain%2Fexamples%2Fradar.ssr). The recording is fetched by the viewer's browser and nothing is uploaded.
 
-**Monitor your tracker:** install with `pip install git+https://github.com/MaxMil45/StoneSoup` (`pip install stonesoup-webgpu` works once 0.2.0 is on PyPI), then `monitor(tracker)`. See [Monitor your own Stone Soup tracker](#monitor-your-own-stone-soup-tracker).
+**Monitor your tracker:** install with `pip install stonesoup-webgpu`, then `monitor(tracker)`. See [Monitor your own Stone Soup tracker](#monitor-your-own-stone-soup-tracker).
 
 The bundled demo renders a deterministic 40-second Stone Soup simulation on a loop or opens a local recording. Each WebSocket client starts at zero with its own playback clock. The default demo computes the 800 paired frames once on demand in a worker thread and shares the cached packets across clients and loops. The viewer uses WebGPU for 3D volumes and falls back automatically to a top-down Canvas 2D view (with 2-sigma rotated east/north ellipses, truth, labels, timeline, inspector and plots) when WebGPU is unavailable or lost (`?renderer=2d` forces Canvas 2D).
 
@@ -68,10 +68,10 @@ Data: adsb.lol (ODbL)
 Install with Python 3.11 or newer:
 
 ```bash
-pip install git+https://github.com/MaxMil45/StoneSoup
+pip install stonesoup-webgpu
 ```
 
-This installs the current `main` and works today. `pip install stonesoup-webgpu` works once 0.2.0 is on PyPI.
+For unreleased changes, install the current `main` with `pip install git+https://github.com/MaxMil45/StoneSoup`.
 
 With a staged or installed viewer, open the printed loopback URL for the demo or monitor. Run `stonesoup-webgpu view FILE.ssr` to open a recording offline. It serves a snapshot on a temporary loopback port until Ctrl+C. Use `--no-browser` to print the URL only or `--port 9000` to choose a port. The file viewer makes no live connection. Unstaged monitors retain the hosted viewer link.
 
