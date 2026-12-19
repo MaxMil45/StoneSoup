@@ -18,6 +18,8 @@ from stonesoup.reader.base import GroundTruthReader
 from stonesoup.types.state import GaussianState, ParticleState
 from stonesoup.types.update import GaussianStateUpdate, ParticleStateUpdate
 
+from . import detections as dets
+from .detections import Tap
 from .stream import HEADER, SharedFeed, StoneSoupWebGPUStream, frame_server, radar_residual
 
 FLOAT32_MAX = float(np.finfo(np.float32).max)
@@ -329,6 +331,7 @@ class _Encoder:
         self.noscore = set()  # Keys whose latest row has no NIS
         self.dofs = {}  # Key -> DOF of its latest measurement
         self.links = {}
+        self.measured = {}  # id(detection) -> track ID that used it in the latest scan
         self.stream = None
 
     def encode(self, tick, stamp, seconds, tracks, truths):
@@ -337,7 +340,9 @@ class _Encoder:
         dimensions = {}
         truth_dims: dict = {}
         states, scores, coasting, unscored = {}, {}, set(), set()
+        used = {}
         for track in tracks:
+            measurement = None
             state = track.state
             particle = isinstance(state, ParticleState)
             if (
@@ -422,6 +427,8 @@ class _Encoder:
             if not particle and not _viewable(state.state_vector, state.covar):
                 raise ValueError(f"Track {track.id} has a state or covariance the viewer cannot draw")
             states[key] = state
+            if measurement is not None and state.timestamp == stamp:
+                used[id(measurement)] = key
             self.noscore |= unscored
             value = self.label(track)
             if isinstance(value, str):
@@ -455,6 +462,7 @@ class _Encoder:
             # Keep scan-level GOSPA on a common epoch: withhold SM01 if any emitted row is off-stamp.
             if self.gospa is not None and all(state.timestamp == stamp for state in states.values()):
                 packet += self.scene(states, vectors)
+        self.measured = used
         self.dims = b"".join(
             struct.pack(
                 "<BBd",
@@ -491,10 +499,16 @@ def _validate_pair(tracker, compare):
             raise TypeError("Both trackers must implement update_tracker(time, detections)")
 
 
-def _scans(tracker, compare):
+def _scans(tracker, compare, capture=False):
+    """Yield (stamp, tracks per side, the scan's detections or None). The detector is read once per scan."""
     if compare is None:
-        for stamp, tracks in tracker:
-            yield stamp, (tracks,)
+        tap = Tap(tracker) if capture else None
+        try:
+            for stamp, tracks in tracker:
+                yield stamp, (tracks,), tap.scan if tap else None
+        finally:
+            if tap:
+                tap.restore()
         return
     _validate_pair(tracker, compare)
     for stamp, detections in tracker.detector:
@@ -502,7 +516,11 @@ def _scans(tracker, compare):
         if any(time != stamp for time, _ in outputs):
             raise ValueError("Tracker timestamps must match the detector scan")
         # Stone Soup returns sets. Give seeded comparisons repeatable row order.
-        yield stamp, [sorted(rows, key=lambda t: tuple(t.state_vector.ravel())) for _, rows in outputs]
+        yield (
+            stamp,
+            [sorted(rows, key=lambda t: tuple(t.state_vector.ravel())) for _, rows in outputs],
+            detections if capture else None,
+        )
 
 
 def _frames(
@@ -516,6 +534,7 @@ def _frames(
     metadata=None,
     gospa=None,
     extensions=False,
+    detections=False,
 ):
     from .envelope import envelope
 
@@ -524,7 +543,7 @@ def _frames(
             truths = tuple(truths)
     a, b = (_Encoder(truth_gate, coast, label, gospa) for _ in range(2))
     previous = None
-    for tick, (stamp, groups) in enumerate(_scans(tracker, compare)):
+    for tick, (stamp, groups, scan) in enumerate(_scans(tracker, compare, detections)):
         if not tick:
             start = stamp
         elif stamp < previous:
@@ -537,8 +556,10 @@ def _frames(
         first = a.encode(tick, stamp, seconds, groups[0], paths)
         if metadata is not None:
             metadata["labels"] = a.labels.copy()
+        ordered_scan = dets.ordered(scan) if detections else None
         if compare is None:
-            yield (envelope(first[0], DIMS=a.dims), first[1], first[2]) if extensions else first
+            extra = {"dets": dets.pack(ordered_scan, [a.measured])} if detections else {}
+            yield (envelope(first[0], DIMS=a.dims, **extra), first[1], first[2]) if extensions else first
             continue
         second = b.encode(tick, stamp, seconds, groups[1], paths)
         if metadata is not None:
@@ -546,7 +567,8 @@ def _frames(
         left, right = first[0], second[0]
         packet = b"SSP1" + struct.pack("<I", len(left)) + left + struct.pack("<I", len(right)) + right
         if extensions:
-            packet = envelope(packet, DIMS=a.dims + b.dims)
+            extra = {"dets": dets.pack(ordered_scan, [a.measured, b.measured])} if detections else {}
+            packet = envelope(packet, DIMS=a.dims + b.dims, **extra)
         yield packet, [first[1], second[1]], [first[2], second[2]]
 
 
@@ -655,6 +677,7 @@ async def _run(
     gospa,
     origin=None,
     extensions=False,
+    detections=False,
     *,
     handle=None,
 ):
@@ -678,6 +701,8 @@ async def _run(
         info["attribution"] = attribution
     if origin is not None:
         info["origin"] = origin
+    if detections:
+        info["detections"] = {"max_per_scan": dets.MAX_DETECTIONS}
     if truths is None:
         gospa = None
     if gospa is not None:
@@ -692,6 +717,7 @@ async def _run(
         metadata=info,
         gospa=gospa,
         extensions=extensions,
+        detections=detections,
     )
     loop = asyncio.get_running_loop()
     stopping = asyncio.Event()
@@ -737,7 +763,8 @@ async def _run(
                 message, blocks = unwrap(packet)
                 single = message[8 : 8 + struct.unpack_from("<I", message, 4)[0]]
                 if extensions:
-                    single = envelope(single, DIMS=blocks["DIMS"][: 10 * active[0]])
+                    extra = {"dets": dets.first_side(blocks["dets"])} if detections else {}
+                    single = envelope(single, DIMS=blocks["DIMS"][: 10 * active[0]], **extra)
             feed.publish(single, packet)
             if handle is not None:
                 import json
@@ -790,10 +817,15 @@ def monitor(
     gospa_order: float = 1.0,
     origin=None,
     extensions=False,
+    detections=False,
 ):
     """Broadcast one scan per tick on loopback until the tracker ends.
 
-    Set extensions=True to wrap each complete stream message in SSX1.
+    Set extensions=True to wrap each complete stream message in SSX1. With detections=True (which needs
+    extensions=True) each message also carries the optional dets block: the scan's detections as ENU points
+    (NaN for coordinates they do not determine, at most 4,096 per scan) and which track of each tracker used
+    each one. The tracker's detector is read once per scan: a single tracker's detector is wrapped while
+    the monitor runs, and with compare the detector is read once and both trackers receive the same scan.
     By default this blocks. In Jupyter, pass block=False for a MonitorHandle
     with url, viewer_url, running, stop() and wait().
 
@@ -838,6 +870,8 @@ def monitor(
     if not isfinite(gospa_order) or not 1 <= gospa_order <= MAX_GOSPA_ORDER:
         raise ValueError(f"gospa_order must be finite and between 1 and {MAX_GOSPA_ORDER:g}")
     gospa = (float(cutoff), float(gospa_order)) if scene_metrics else None
+    if detections and not extensions:
+        raise ValueError("detections=True needs extensions=True: the dets block lives in the SSX1 envelope")
     origin = _origin(origin)
     if compare is not None:
         _validate_pair(tracker, compare)
@@ -857,6 +891,7 @@ def monitor(
         gospa,
         origin,
         extensions,
+        detections,
     )
     if not block:
         return MonitorHandle(*args)

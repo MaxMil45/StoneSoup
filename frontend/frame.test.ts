@@ -441,3 +441,38 @@ describe("named golden frame", () => {
     expect(Number.isNaN(c.nis)).toBe(true);
   });
 });
+
+describe("detections block", () => {
+  const fixture = (name: string) => new URL(`../tests/fixtures/${name}`, import.meta.url);
+  const hex = (text: string) => buffer(Uint8Array.from(Buffer.from(text, "hex")));
+  const nan = (v: number | null) => (v === null ? NaN : v);
+
+  it("decodes the shared vectors, including unavailable coordinates and unassigned detections", () => {
+    const vectors = JSON.parse(readFileSync(fixture("detections_vectors.json"), "utf8"));
+    for (const item of vectors.valid) {
+      const d = decode(hex(item.message_hex)).detections!;
+      expect(Array.from(d.points).map((v) => (Number.isNaN(v) ? null : v))).toEqual(item.points.flat());
+      expect(d.links.map((side) => Array.from(side).map((v) => (v === 0xffffffff ? null : v)))).toEqual(item.links);
+      expect(d.truncated).toBe(item.truncated);
+    }
+  });
+  it("rejects each invalid block", () => {
+    const vectors = JSON.parse(readFileSync(fixture("detections_vectors.json"), "utf8"));
+    for (const item of vectors.invalid) expect(() => decode(hex(item.message_hex)), item.name).toThrow(/dets/);
+  });
+  it("recovers the Python decoder's points and distinct A/B links from the seeded crossing", () => {
+    const expected = JSON.parse(readFileSync(fixture("crossing_dets.json"), "utf8")).scans;
+    const { frames } = openSession(buffer(readFileSync(fixture("crossing.ssr"))));
+    expect(frames).toHaveLength(expected.length);
+    let different = 0;
+    frames.forEach((frame, i) => {
+      const d = frame.detections!;
+      expect(Array.from(d.points)).toEqual(expected[i].points.flat().map(nan));
+      const as = (side: Uint32Array) => Array.from(side).map((v) => (v === 0xffffffff ? null : v));
+      expect(as(d.links[0])).toEqual(expected[i].a);
+      expect(as(d.links[1])).toEqual(expected[i].b);
+      if (as(d.links[0]).join() !== as(d.links[1]).join()) different++;
+    });
+    expect(different).toBeGreaterThan(20);
+  });
+});

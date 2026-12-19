@@ -19,10 +19,28 @@ COV = [
     [0, 0, 0, 0, 0, 1],
 ]
 ROWS = [
-    {"id": 1, "filter": FILTER_GENERIC, "dof": 3, "flags": 0, "mean": [100, 5, 200, -3, 50, 0.25], "cov": COV,
-     "nis": 2.5, "avg": 3.0, "limit": _bound(3, 1)},
-    {"id": 2, "filter": FILTER_PARTICLE, "dof": 3, "flags": 1, "mean": [-40, 0.5, 15, 2, 8, 0], "cov": COV,
-     "nis": 9.0, "avg": 8.5, "limit": _bound(3, 1)},
+    {
+        "id": 1,
+        "filter": FILTER_GENERIC,
+        "dof": 3,
+        "flags": 0,
+        "mean": [100, 5, 200, -3, 50, 0.25],
+        "cov": COV,
+        "nis": 2.5,
+        "avg": 3.0,
+        "limit": _bound(3, 1),
+    },
+    {
+        "id": 2,
+        "filter": FILTER_PARTICLE,
+        "dof": 3,
+        "flags": 1,
+        "mean": [-40, 0.5, 15, 2, 8, 0],
+        "cov": COV,
+        "nis": 9.0,
+        "avg": 8.5,
+        "limit": _bound(3, 1),
+    },
     {"id": 3, "filter": FILTER_GENERIC, "dof": 3, "flags": 0, "mean": [0, 0, 0, 0, 0, 0], "cov": COV},
 ]
 
