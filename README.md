@@ -191,6 +191,8 @@ Beside the numbers, the inspector adds a line of words under the tracker name. I
 
 A recording or live session can carry a `story` in its metadata: a title, a question and up to 16 captions pinned to times. The viewer shows the title and question in a card you can dismiss, the caption for the current time above the scrubber with previous and next buttons (keys `[` and `]`) that seek the frame and pick the tracker and track a caption names, and a mark for each caption on the track lifetime strip. Pass `story=` to `monitor()` or `pack_recording()`. The fields and limits are in [docs/formats.md](https://github.com/MaxMil45/StoneSoup/blob/main/docs/formats.md#local-access-and-metadata).
 
+A recording or live session can also carry `overlays` in its metadata: ground-plane lines for runways, coast, roads, boundaries or other lines (at most 32 entries and 4,096 points), given as `[lat, lon]` points (with an `origin`) or `points_enu_m` in metres. Both renderers draw them under the tracks, styled by kind, and show a distance scale bar that follows the zoom. Pass `overlays=` to `monitor()` or `pack_recording()`. The fields and limits are in [docs/formats.md](https://github.com/MaxMil45/StoneSoup/blob/main/docs/formats.md#local-access-and-metadata).
+
 ## Review a track
 
 - When a covariance volume is too small to see, a diamond marks the track and a short tick shows its horizontal heading. **Labels** shows track names where they fit and starts on for sources with labels and up to 80 tracks.

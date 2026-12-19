@@ -1,7 +1,7 @@
 import shader from "./gaussian.wgsl?raw";
 import { cam, cameraAxes, pos } from "./camera.ts";
 import { type ViewerRenderer } from "./controller.ts";
-import { canvas, showFailure } from "./dom.ts";
+import { canvas, showFailure, showScale } from "./dom.ts";
 import { type Frame } from "./history.ts";
 import { buildScene, lines, scene, tracks, values } from "./scene.ts";
 import { state } from "./state.ts";
@@ -169,6 +169,7 @@ export async function createWebGPURenderer(
         uniforms[11] = (2 * focal) / h;
         uniforms.set(forward, 12);
         uniforms[15] = cam.range; // The shader weights volumes by distance relative to this
+        showScale(focal / cam.range);
         const { offset, gridChanged } = buildScene(frame, focus, w, h, eye, forward, focal);
         if (gridChanged) device.queue.writeBuffer(mesh, 0, lines, 0, scene.fixed);
         if (scene.lineSize > scene.fixed)

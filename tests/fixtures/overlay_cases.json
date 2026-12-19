@@ -1,0 +1,956 @@
+[
+ {
+  "name": "lat/lon and ENU overlays are kept with names",
+  "origin": {
+   "lat": 51.47,
+   "lon": -0.4543
+  },
+  "input": [
+   {
+    "kind": "runway",
+    "name": "09L",
+    "points": [
+     [
+      51.4775,
+      -0.4614
+     ],
+     [
+      51.4777,
+      -0.4333
+     ]
+    ]
+   },
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      100,
+      50.5
+     ],
+     [
+      200,
+      -30
+     ]
+    ]
+   },
+   {
+    "kind": "coast",
+    "points_enu_m": [
+     [
+      -5,
+      5
+     ],
+     [
+      5,
+      5
+     ]
+    ],
+    "name": "Shore"
+   }
+  ],
+  "expected": [
+   {
+    "kind": "runway",
+    "name": "09L",
+    "points": [
+     [
+      51.4775,
+      -0.4614
+     ],
+     [
+      51.4777,
+      -0.4333
+     ]
+    ]
+   },
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      100,
+      50.5
+     ],
+     [
+      200,
+      -30
+     ]
+    ]
+   },
+   {
+    "kind": "coast",
+    "name": "Shore",
+    "points_enu_m": [
+     [
+      -5,
+      5
+     ],
+     [
+      5,
+      5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "lat/lon points need an origin",
+  "origin": null,
+  "input": [
+   {
+    "kind": "runway",
+    "name": "09L",
+    "points": [
+     [
+      51.4775,
+      -0.4614
+     ],
+     [
+      51.4777,
+      -0.4333
+     ]
+    ]
+   },
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      100,
+      50.5
+     ],
+     [
+      200,
+      -30
+     ]
+    ]
+   }
+  ],
+  "expected": [
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      100,
+      50.5
+     ],
+     [
+      200,
+      -30
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "a lat/lon origin out of range counts as none",
+  "origin": {
+   "lat": 91,
+   "lon": 0
+  },
+  "input": [
+   {
+    "kind": "runway",
+    "name": "09L",
+    "points": [
+     [
+      51.4775,
+      -0.4614
+     ],
+     [
+      51.4777,
+      -0.4333
+     ]
+    ]
+   },
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      100,
+      50.5
+     ],
+     [
+      200,
+      -30
+     ]
+    ]
+   }
+  ],
+  "expected": [
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      100,
+      50.5
+     ],
+     [
+      200,
+      -30
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "origin must be numbers",
+  "origin": {
+   "lat": "51",
+   "lon": 0
+  },
+  "input": [
+   {
+    "kind": "runway",
+    "name": "09L",
+    "points": [
+     [
+      51.4775,
+      -0.4614
+     ],
+     [
+      51.4777,
+      -0.4333
+     ]
+    ]
+   }
+  ],
+  "expected": []
+ },
+ {
+  "name": "unknown kind or missing kind is skipped",
+  "origin": {
+   "lat": 51.47,
+   "lon": -0.4543
+  },
+  "input": [
+   {
+    "kind": "river",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   },
+   {
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   },
+   {
+    "kind": null,
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   },
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      100,
+      50.5
+     ],
+     [
+      200,
+      -30
+     ]
+    ]
+   }
+  ],
+  "expected": [
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      100,
+      50.5
+     ],
+     [
+      200,
+      -30
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "entries that are not objects are skipped",
+  "origin": {
+   "lat": 51.47,
+   "lon": -0.4543
+  },
+  "input": [
+   null,
+   1,
+   "x",
+   [],
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      100,
+      50.5
+     ],
+     [
+      200,
+      -30
+     ]
+    ]
+   }
+  ],
+  "expected": [
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      100,
+      50.5
+     ],
+     [
+      200,
+      -30
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "needs exactly one point list",
+  "origin": {
+   "lat": 51.47,
+   "lon": -0.4543
+  },
+  "input": [
+   {
+    "kind": "line"
+   },
+   {
+    "kind": "line",
+    "points": [
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      2
+     ]
+    ],
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   },
+   {
+    "kind": "line",
+    "points": null,
+    "points_enu_m": null
+   },
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      100,
+      50.5
+     ],
+     [
+      200,
+      -30
+     ]
+    ]
+   }
+  ],
+  "expected": [
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      100,
+      50.5
+     ],
+     [
+      200,
+      -30
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "at least two points",
+  "origin": {
+   "lat": 51.47,
+   "lon": -0.4543
+  },
+  "input": [
+   {
+    "kind": "line",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ]
+    ]
+   },
+   {
+    "kind": "line",
+    "points_enu_m": []
+   },
+   {
+    "kind": "line",
+    "points_enu_m": "ab"
+   },
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      100,
+      50.5
+     ],
+     [
+      200,
+      -30
+     ]
+    ]
+   }
+  ],
+  "expected": [
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      100,
+      50.5
+     ],
+     [
+      200,
+      -30
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "every point must be a pair of numbers",
+  "origin": {
+   "lat": 51.47,
+   "lon": -0.4543
+  },
+  "input": [
+   {
+    "kind": "line",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      1
+     ]
+    ]
+   },
+   {
+    "kind": "line",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      2,
+      3
+     ]
+    ]
+   },
+   {
+    "kind": "line",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      "1",
+      2
+     ]
+    ]
+   },
+   {
+    "kind": "line",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      true,
+      2
+     ]
+    ]
+   },
+   {
+    "kind": "line",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      null,
+      2
+     ]
+    ]
+   },
+   {
+    "kind": "line",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     {
+      "e": 1,
+      "n": 2
+     }
+    ]
+   },
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      100,
+      50.5
+     ],
+     [
+      200,
+      -30
+     ]
+    ]
+   }
+  ],
+  "expected": [
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      100,
+      50.5
+     ],
+     [
+      200,
+      -30
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "lat and lon ranges are checked",
+  "origin": {
+   "lat": 51.47,
+   "lon": -0.4543
+  },
+  "input": [
+   {
+    "kind": "line",
+    "points": [
+     [
+      90.5,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ]
+   },
+   {
+    "kind": "line",
+    "points": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      181
+     ]
+    ]
+   },
+   {
+    "kind": "line",
+    "points": [
+     [
+      -91,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ]
+   },
+   {
+    "kind": "line",
+    "points": [
+     [
+      90,
+      180
+     ],
+     [
+      -90,
+      -180
+     ]
+    ]
+   }
+  ],
+  "expected": [
+   {
+    "kind": "line",
+    "points": [
+     [
+      90,
+      180
+     ],
+     [
+      -90,
+      -180
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "ENU values are limited to 1e7 metres",
+  "origin": {
+   "lat": 51.47,
+   "lon": -0.4543
+  },
+  "input": [
+   {
+    "kind": "line",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      10000001,
+      0
+     ]
+    ]
+   },
+   {
+    "kind": "line",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      -10000000.0
+     ]
+    ]
+   }
+  ],
+  "expected": [
+   {
+    "kind": "line",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      -10000000.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "names are cleaned and a bad name is left out without dropping the line",
+  "origin": {
+   "lat": 51.47,
+   "lon": -0.4543
+  },
+  "input": [
+   {
+    "kind": "road",
+    "name": "  A\u0007 1\n ",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   },
+   {
+    "kind": "road",
+    "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   },
+   {
+    "kind": "road",
+    "name": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   },
+   {
+    "kind": "road",
+    "name": 5,
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   },
+   {
+    "kind": "road",
+    "name": "\u0007",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   }
+  ],
+  "expected": [
+   {
+    "kind": "road",
+    "name": "A 1",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   },
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   },
+   {
+    "kind": "road",
+    "name": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   },
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   },
+   {
+    "kind": "road",
+    "points_enu_m": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "overlays that are not a list give none: null",
+  "origin": {
+   "lat": 51.47,
+   "lon": -0.4543
+  },
+  "input": null,
+  "expected": []
+ },
+ {
+  "name": "overlays that are not a list give none: {}",
+  "origin": {
+   "lat": 51.47,
+   "lon": -0.4543
+  },
+  "input": {},
+  "expected": []
+ },
+ {
+  "name": "overlays that are not a list give none: \"x\"",
+  "origin": {
+   "lat": 51.47,
+   "lon": -0.4543
+  },
+  "input": "x",
+  "expected": []
+ },
+ {
+  "name": "overlays that are not a list give none: 5",
+  "origin": {
+   "lat": 51.47,
+   "lon": -0.4543
+  },
+  "input": 5,
+  "expected": []
+ },
+ {
+  "name": "overlays that are not a list give none: {\"kind\": \"line\"}",
+  "origin": {
+   "lat": 51.47,
+   "lon": -0.4543
+  },
+  "input": {
+   "kind": "line"
+  },
+  "expected": []
+ }
+]

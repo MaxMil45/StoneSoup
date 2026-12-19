@@ -1,3 +1,4 @@
+import { scaleBar } from "./overlays.ts";
 import { state } from "./state.ts";
 
 export const viewerMode = document.querySelector<HTMLMetaElement>('meta[name="viewer-mode"]')?.content;
@@ -29,4 +30,11 @@ export function showFailure(reason: string) {
   state.renderFailed = true;
   el("notice").textContent = reason + " · Reload to retry";
   el("notice").hidden = false;
+}
+
+// Distance scale bar in the legend, for the given screen scale at the camera target.
+export function showScale(pxPerMetre: number) {
+  const bar = scaleBar(pxPerMetre);
+  el("scaleBar").style.width = (bar?.px ?? 0) + "px";
+  el("scaleText").textContent = bar?.label ?? "";
 }

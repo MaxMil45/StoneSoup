@@ -3,12 +3,13 @@ import { button, el } from "./dom.ts";
 import { eigen } from "./frame.ts";
 import type { Frame } from "./history.ts";
 import { clean, isDemo, nameOf, trackLabels } from "./metadata.ts";
+import { overlayLines, parseOverlays, style, type Line } from "./overlays.ts";
 import { graticule, graticuleStep, parseOrigin, type Origin, type Tick } from "./ground.ts";
 import { detectionMarks, noteDrawn } from "./detectionOverlay.ts";
 import { parseSensors, type Sensor } from "./sensors.ts";
 import { history, state } from "./state.ts";
 
-// 18,724 segments cover the grid (1,830), the origin graticule and marker (<800), 1,024 drops + diamonds + ticks (6,144) and selection (<700).
+// 18,724 segments cover the grid (1,830), the origin graticule and marker (<800), overlays (at most 4,096 points, so 4,096 segments, 8,192 for runways drawn double), 1,024 drops + diamonds + ticks (6,144) and selection (<700).
 export const lines = new Float32Array(1024 * 1024 / 4);
 // lineSize counts floats in lines. The first fixed floats are the grid.
 export const scene = { lineSize: 0, fixed: 0 };
@@ -110,17 +111,19 @@ function circle(x: number, y: number, z: number, r: number, alpha: number, color
 }
 let step = 0, gridOrigin = cam.origin;
 // Graticule labels and the origin marker, rebuilt together with the grid.
-let reference: { origin: Origin; ticks: Tick[] } | undefined, groundRaw: unknown, sensorRaw: unknown;
+let reference: { origin: Origin; ticks: Tick[] } | undefined, groundRaw: unknown, sensorRaw: unknown, overlayRaw: unknown;
+let overlays: Line[] = [];
 let sensors: Sensor[] = [];
 const graticuleColor = [0.52, 0.66, 0.74], markerColor = [0.85, 0.96, 1];
 function updateGrid() {
   const meta = state.recorded ? state.fileMetadata : state.liveMetadata;
   const rawOrigin = meta.origin;
   const rawSensors = meta.sensors ?? meta.measurement_model;
-  const changed = rawOrigin !== groundRaw || rawSensors !== sensorRaw;
+  const changed = rawOrigin !== groundRaw || rawSensors !== sensorRaw || meta.overlays !== overlayRaw;
   groundRaw = rawOrigin;
   if (rawSensors !== sensorRaw) sensors = parseSensors(meta);
   sensorRaw = rawSensors;
+  overlayRaw = meta.overlays;
   const raw = cam.range / 65.5;
   const unit = 10 ** Math.floor(Math.log10(raw));
   const next = unit * (raw < 1.5 * unit ? 1 : raw < 3.5 * unit ? 2 : raw < 7.5 * unit ? 5 : 10);
@@ -151,6 +154,18 @@ function updateGrid() {
     line([0, -r, 0], [0, r, 0], 0.8, markerColor);
     circle(0, 0, 0, r / 2, 0.8, markerColor);
     reference = { origin, ticks };
+  }
+  // Overlays sit under the tracks. A line wider than 2 px is drawn as two lines either side of its path.
+  overlays = overlayLines(parseOverlays(overlayRaw, origin), origin);
+  for (const { kind, xy } of overlays) {
+    const { rgb, alpha, width } = style[kind];
+    for (let i = 1; i < xy.length; i++) {
+      const [x0, y0] = xy[i - 1], [x1, y1] = xy[i], d = Math.hypot(x1 - x0, y1 - y0) || 1;
+      for (const k of width > 2 ? [-1, 1] : [0]) {
+        const ox = (-(y1 - y0) / d) * k * 0.08 * step, oy = ((x1 - x0) / d) * k * 0.08 * step;
+        line([x0 + ox, y0 + oy, 0], [x1 + ox, y1 + oy, 0], alpha, rgb);
+      }
+    }
   }
   // Sensor marker: a triangle at the measured height with a drop line to the ground. Position only.
   const sensorColor = [1, 0.84, 0.4], r = 0.3 * step;
@@ -233,6 +248,7 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
   label([cam.origin[0], cam.origin[1] + 25 * step, 0], "N ↑");
   label([cam.origin[0] + 25 * step, cam.origin[1], 0], "E →");
   if (reference) label([0, 0, 0], clean(reference.origin.name ?? "") || "ORIGIN");
+  for (const o of overlays) if (o.name) label([...o.xy[0], 0], clean(o.name, 40), undefined, 0, true, true);
   for (const sensor of sensors) label([sensor.x, sensor.y, sensor.z], "\u25b2 " + (clean(sensor.name ?? "") || "SENSOR"));
   const actual = focus && frame?.truth?.[frame.tracks.indexOf(focus)];
   if (state.showTruth && actual) {
