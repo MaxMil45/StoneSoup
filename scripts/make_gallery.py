@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "examples"))
 import approach  # noqa: E402
 import crossing  # noqa: E402
 import dropout  # noqa: E402
+import harbour  # noqa: E402
 import latency  # noqa: E402
 import manoeuvre  # noqa: E402
 
@@ -268,6 +269,33 @@ To record again, run `python examples/approach.py --capture` once (it polls adsb
 """
 
 
+def harbour_section():
+    frames = recording("harbour.ssr")
+    meta = open_session((ROOT / "examples" / "harbour.ssr").read_bytes())[1]
+    info = harbour.analysis(frames, meta)
+    change, steady, stopped, stops = info["change"], info["steady"], info["stopped"], info["stops"]
+    ships, silent, peak, gap = info["ships"], info["silent"], info["peak"], info["after_gap"]
+    most, coast = info["coasting"]["most"], info["coasting"]
+    ra, rb = peak["rows"]
+    near = harbour.alignment()
+    return f"""## 9. Real ships in New York harbour
+
+`harbour.ssr` ({len(frames)} scans {info["interval"]:g} s apart, from `examples/harbour.py`) is real data: {info["reports"]:,} AIS position reports from {ships["all"]} ships in the Upper Bay of New York and New Jersey, from {harbour.START:%H:%M} to {harbour.END:%H:%M} UTC on {harbour.START:%A} {harbour.START.day} September {harbour.START.year}. Data: NOAA and BOEM MarineCadastre AIS (public domain). The reports in the viewer's box are committed as `examples/data/harbour_ais.csv` with the source and licence note, and the shoreline drawn under them as `examples/data/harbour_coast.json`, simplified from the US Census Bureau's TIGER/Line water polygons (public domain). Names and MMSI numbers are as broadcast. There is no truth, so the numbers below are NIS, alerts and coasting only, and a ship's own broadcast speed and course describe what it was doing between two reports.
+
+Both trackers are the same constant-velocity filter on the same reports (a ship's MMSI says which track a report belongs to, so there is no association step), and they differ only in process noise. Tracker A ("{harbour.NAMES[0]}") has q = {harbour.Q_A:g}, a nearly steady path as for a cruising aircraft: it allows about {(harbour.Q_A * 60) ** 0.5:.1f} m/s of velocity change over a 60 s gap. Tracker B ("{harbour.NAMES[1]}") has q = {harbour.Q_B:g}, about {(harbour.Q_B * 60) ** 0.5:.1f} m/s over 60 s, a harbour speed, so a tug or ferry can stop or turn between two reports. {ships["stopped"]} ships sent under {harbour.STOPPED:g} knot in every report and {ships["moving"]} passed {harbour.MOVING:g} knots, {ships["changed"]} of them also stopped. The median gap between a ship's reports is {info["report_gap"]["median"]:.0f} s (the longest {info["report_gap"]["longest"] / 60:.0f} min), so {coast["total"]} of {info["track_scans"]} track-scans ({100 * coast["total"] / info["track_scans"]:.0f}%) coast, the same ones for both.
+
+Between two reports of one ship: when it changed speed or course ({change["scans"]} track-scans on {change["tracks"]} ships) A alerts on {change["alerts"][0]} and B on {change["alerts"][1]}, and the mean NIS is {change["nis"][0]:.1f} for A and {change["nis"][1]:.1f} for B (2 degrees of freedom, so about 2 is consistent). The {stops["scans"]} of those where a ship stopped or got under way give A {stops["alerts"][0]} alerts (mean NIS {stops["nis"][0]:.1f}) and B {stops["alerts"][1]} ({stops["nis"][1]:.1f}). Stopped ships ({stopped["scans"]} track-scans): A alerts on {stopped["alerts"][0]} and B on {stopped["alerts"][1]}. {silent["scans"]} ships that were under way sent nothing for at least {harbour.LONG_GAP / 60:g} min and then reported: A alerts on {silent["alerts"][0]}, B on {silent["alerts"][1]}.
+
+B is not specific to stops and turns. On ships that kept a steady speed ({steady["scans"]} track-scans) A's mean NIS is {steady["nis"][0]:.1f} and B's {steady["nis"][1]:.2f}, and B's position uncertainty is {steady["sd"][1] / steady["sd"][0]:.1f} times A's (about {steady["sd"][1]:.0f} m against {steady["sd"][0]:.0f} m), so B would also hide a real error. The shoreline lines up with the ships: {100 * near["stopped_near"]:.0f}% of the {near["stopped"]} ships that never moved lie within 100 m of a drawn shoreline, and only {near["fast_close"]} of {near["fast"]} reports at 5 knots or more are within 10 m of one. `tests/test_harbour.py` checks each of these numbers.
+
+- {link("harbour.ssr", peak["frame"], frames, "a", f"{peak['name']} stops, " + clock(frames[peak["frame"]]) + f" (frame {peak['frame']}, NIS {ra.nis:.0f})")} and {link("harbour.ssr", peak["frame"], frames, "b", f"the same scan (NIS {rb.nis:.1f})")}
+- {link("harbour.ssr", gap["frame"], frames, "a", f"{gap['name']} after {gap['gap'] / 60:.1f} min of silence, " + clock(frames[gap["frame"]]) + f" (frame {gap['frame']}, NIS {gap['rows'][0].nis:.0f})")} and {link("harbour.ssr", gap["frame"], frames, "b", f"the same scan (NIS {gap['rows'][1].nis:.1f})")}
+- {link("harbour.ssr", most, frames, "a", "Most tracks coasting, " + clock(frames[most]) + f" (frame {most}, {coast['scans'][most]} of {len(frames[most].pair[0].tracks)})")}
+
+To cut the extract again, download the day's file from `https://coast.noaa.gov/htdata/CMSP/AISDataHandler/2024/AIS_2024_09_11.zip` (363 MB, not committed) and run `python scripts/make_ais.py AIS_2024_09_11.zip`, adding `--shoreline` and the eight county zips named in the script to redraw the coast. Then run `python examples/harbour.py --record` and `python scripts/make_gallery.py`, and rewrite the tests' numbers and the Samples text. To use another harbour or time, change `BOX` and `START` in the script, and `ORIGIN` in `examples/harbour.py`. The numbers on this page come from the committed extract, not from the download.
+"""
+
+
 def page():
     return f"""# Guided examples
 
@@ -280,7 +308,8 @@ Each link opens the viewer at a fixed frame of a sample recording on the chosen 
 {manoeuvre_section()}
 {latency_section()}
 {dropout_section()}
-{approach_section()}"""
+{approach_section()}
+{harbour_section()}"""
 
 
 if __name__ == "__main__":

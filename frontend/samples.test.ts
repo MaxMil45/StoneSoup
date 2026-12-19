@@ -44,7 +44,7 @@ describe("latency.ssr", () => {
     const { readFileSync } = await import("node:fs");
     const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
     const values = [...html.matchAll(/<option value="([^"]*\.ssr)"/g)].map((m) => m[1]);
-    expect(values.slice(0, 4)).toEqual(["manoeuvre.ssr", "latency.ssr", "dropout.ssr", "approach.ssr"]);
+    expect(values.slice(0, 5)).toEqual(["manoeuvre.ssr", "latency.ssr", "dropout.ssr", "approach.ssr", "harbour.ssr"]);
     const { openSession } = await import("./frame.ts");
     const { parseStory } = await import("./story.ts");
     const bytes = readFileSync(new URL("../examples/latency.ssr", import.meta.url));
@@ -87,5 +87,26 @@ describe("approach.ssr", () => {
     const story = parseStory(meta.story);
     expect(story?.captions.map((c) => c.tracker)).toEqual([undefined, "a", "a", "b", "a", "a", "b"]);
     expect(parseOverlays(meta.overlays, origin).map((o) => o.kind)).toEqual(["runway", "runway"]);
+  });
+});
+
+describe("harbour.ssr", () => {
+  it("carries attribution, an origin, a story and the shoreline overlays that the viewer accepts", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { openSession } = await import("./frame.ts");
+    const { parseStory } = await import("./story.ts");
+    const { parseOverlays } = await import("./overlays.ts");
+    const bytes = readFileSync(new URL("../examples/harbour.ssr", import.meta.url));
+    const { frames, metadata } = openSession(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+    const meta = metadata as Record<string, unknown>;
+    expect(frames.length).toBe(40);
+    expect(String(meta.attribution)).toContain("NOAA");
+    const origin = meta.origin as { lat: number; lon: number; name: string };
+    expect(origin).toEqual({ lat: 40.66, lon: -74.04, name: "NYC" });
+    const story = parseStory(meta.story);
+    expect(story?.captions.map((c) => c.tracker)).toEqual([undefined, undefined, "a", "a", "a", "b", "a", "b"]);
+    const lines = parseOverlays(meta.overlays, origin);
+    expect(lines.length).toBe(25);
+    expect(new Set(lines.map((o) => o.kind))).toEqual(new Set(["coast"]));
   });
 });

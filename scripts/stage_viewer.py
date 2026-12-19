@@ -51,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--samples",
         default="0",
-        help="Value for STONESOUP_BUNDLE_SAMPLES (default '0' omits the 10.5 MiB example .ssr files from the wheel).",
+        help="Value for STONESOUP_BUNDLE_SAMPLES (default '0' omits the 12.0 MiB example .ssr files from the wheel).",
     )
     parser.add_argument(
         "--install",
