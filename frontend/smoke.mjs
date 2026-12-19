@@ -291,40 +291,6 @@ try {
     await target.waitForFunction(() => document.querySelector("#detections").getAttribute("aria-label").includes("tracker A"));
   };
   await overlay(page, "webgpu");
-  // The guided examples: every link opens at the documented frame and tracker in both renderers, and the
-  // rendered page's links are reachable with the Tab key.
-  const tour = await browser.newPage({ viewport: { width: 1360, height: 860 } });
-  const gallery = readFileSync("../docs/gallery.md", "utf8");
-  const queries = [...gallery.matchAll(/\]\(\.\.\/\?(recording=[^)]+)\)/g)].map((m) => m[1]);
-  assert.ok(queries.length >= 12);
-  for (const query of queries) {
-    const params = new URLSearchParams(query);
-    for (const canvas of [false, true]) {
-      await tour.goto(root + "?" + query + (canvas ? "&renderer=2d" : ""));
-      await tour.waitForFunction(
-        ([frame, b]) => document.querySelector("input[type=range]").value === frame
-          && document.querySelector("#ukf").getAttribute("aria-pressed") === b,
-        [params.get("frame"), String(params.get("tracker") === "b")],
-        { timeout: 30000 },
-      );
-      assert.equal(await tour.textContent("#rendererBadge"), canvas ? "2D" : "WEBGPU", query);
-      assert.equal(await tour.locator("#count").textContent() !== "0", true, query);
-    }
-  }
-  const rendered = spawnSync(python, ["-c",
-    "import markdown;print(markdown.markdown(open('../docs/gallery.md',encoding='utf8').read(),extensions=['fenced_code','tables','toc']))"],
-    { encoding: "utf8" });
-  assert.equal(rendered.status, 0, rendered.stderr);
-  await tour.setContent("<!doctype html><title>Guided examples</title><main>" + rendered.stdout + "</main>");
-  const reached = new Set();
-  for (let i = 0; i < queries.length + 2; i++) {
-    await tour.keyboard.press("Tab");
-    reached.add(await tour.evaluate(() => document.activeElement.getAttribute("href")));
-  }
-  reached.delete(null);
-  assert.deepEqual([...reached].sort(), queries.map((q) => "../?" + q).sort());
-  assert.equal(await tour.locator("li > a").count(), queries.length);
-  await tour.close();
   // The TypeScript producer, run in the browser, writes the same golden frame and a recording the viewer opens.
   const ts = (await import("typescript")).default;
   const source = ts.transpileModule(readFileSync("producer/codec.ts", "utf8"), {
@@ -677,6 +643,40 @@ try {
   assert.equal(await pMobile.evaluate(() => document.activeElement?.id), "drawerBtn");
   assert.deepEqual(mobileErrors, []);
   await ctxMobile.close();
+  // The guided examples: every link opens at the documented frame and tracker in both renderers, and the
+  // rendered page's links are reachable with the Tab key.
+  const tour = await browser.newPage({ viewport: { width: 1360, height: 860 } });
+  const gallery = readFileSync("../docs/gallery.md", "utf8");
+  const queries = [...gallery.matchAll(/\]\(\.\.\/\?(recording=[^)]+)\)/g)].map((m) => m[1]);
+  assert.ok(queries.length >= 12);
+  for (const query of queries) {
+    const params = new URLSearchParams(query);
+    for (const canvas of [false, true]) {
+      await tour.goto(root + "?" + query + (canvas ? "&renderer=2d" : ""));
+      await tour.waitForFunction(
+        ([frame, b]) => document.querySelector("input[type=range]").value === frame
+          && document.querySelector("#ukf").getAttribute("aria-pressed") === b,
+        [params.get("frame"), String(params.get("tracker") === "b")],
+        { timeout: 30000 },
+      );
+      assert.equal(await tour.textContent("#rendererBadge"), canvas ? "2D" : "WEBGPU", query);
+      assert.equal(await tour.locator("#count").textContent() !== "0", true, query);
+    }
+  }
+  const rendered = spawnSync(python, ["-c",
+    "import markdown;print(markdown.markdown(open('../docs/gallery.md',encoding='utf8').read(),extensions=['fenced_code','tables','toc']))"],
+    { encoding: "utf8" });
+  assert.equal(rendered.status, 0, rendered.stderr);
+  await tour.setContent("<!doctype html><title>Guided examples</title><main>" + rendered.stdout + "</main>");
+  const reached = new Set();
+  for (let i = 0; i < queries.length + 2; i++) {
+    await tour.keyboard.press("Tab");
+    reached.add(await tour.evaluate(() => document.activeElement.getAttribute("href")));
+  }
+  reached.delete(null);
+  assert.deepEqual([...reached].sort(), queries.map((q) => "../?" + q).sort());
+  assert.equal(await tour.locator("li > a").count(), queries.length);
+  await tour.close();
 } catch (error) {
   // Say what the viewer showed, since CI has no screen to look at.
   for (const selector of ["#status", "#state", "#time", "#notice", "#count"])
