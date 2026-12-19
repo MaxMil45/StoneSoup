@@ -2,7 +2,7 @@ import { cam, follow, picks, pos } from "./camera.ts";
 import { type ViewerRenderer } from "./controller.ts";
 import { button, canvas, el } from "./dom.ts";
 import { ellipse2d, type Ellipse2D } from "./ellipse.ts";
-import { detectionMarks } from "./detectionOverlay.ts";
+import { detectionMarks, noteDrawn } from "./detectionOverlay.ts";
 import { parseSensors } from "./sensors.ts";
 import { graticule, graticuleStep, parseOrigin } from "./ground.ts";
 import { type Frame } from "./history.ts";
@@ -289,11 +289,13 @@ export function createCanvas2DRenderer(): ViewerRenderer {
       }
 
       // Detections: a diamond where a tracker used the detection, an X where it did not, and a line to that track.
-      if (state.showDetections) {
+      const marks = state.showDetections ? detectionMarks(frame, Number(state.ukf && !!frame?.pair)) : [];
+      noteDrawn(marks);
+      {
         const usedColor = state.cvdPalette ? (light ? "#007a5a" : "#009e73") : (light ? "#18794e" : "#73f2a0");
         const unusedColor = state.cvdPalette ? (light ? "#a8420c" : "#d55e00") : (light ? "#b3430d" : "#ff8c59");
         ctx.lineWidth = 1.5;
-        for (const m of detectionMarks(frame, Number(state.ukf && !!frame?.pair))) {
+        for (const m of marks) {
           const dx = toX(m.east), dy = toY(m.north);
           if (dx < -20 || dx > w + 20 || dy < -20 || dy > h + 20) continue;
           ctx.strokeStyle = m.link ? usedColor : unusedColor;
