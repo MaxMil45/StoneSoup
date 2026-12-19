@@ -4,6 +4,7 @@ import { eigen } from "./frame.ts";
 import type { Frame } from "./history.ts";
 import { clean, isDemo, nameOf, trackLabels } from "./metadata.ts";
 import { graticule, graticuleStep, parseOrigin, type Origin, type Tick } from "./ground.ts";
+import { detectionMarks } from "./detectionOverlay.ts";
 import { parseSensors, type Sensor } from "./sensors.ts";
 import { history, state } from "./state.ts";
 
@@ -256,6 +257,23 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
     if (active) circle(p[0], p[1], 0, 90 * cam.range / 6550, 0.9);
     if (showMarkers) marker(t, p, (depth(t.mean) - eyeDepth) / focal);
     if (!active) label(p, showLabels ? nameOf(t.id) : "", t.id, 0, true);
+  }
+  // Detections: a diamond where a tracker used the detection, an X where it did not, and a line to that track.
+  if (state.showDetections) {
+    const used = [0.45, 0.95, 0.62], unused = [1, 0.55, 0.35], r = 0.012 * cam.range;
+    for (const m of detectionMarks(frame, Number(state.ukf && !!frame?.pair))) {
+      const at = [m.east, m.north, m.up], color = m.link ? used : unused;
+      if (m.link) {
+        line([m.east, m.north - r, m.up], [m.east + r, m.north, m.up], 0.95, color);
+        line([m.east + r, m.north, m.up], [m.east, m.north + r, m.up], 0.95, color);
+        line([m.east, m.north + r, m.up], [m.east - r, m.north, m.up], 0.95, color);
+        line([m.east - r, m.north, m.up], [m.east, m.north - r, m.up], 0.95, color);
+        line(at, [m.link.east, m.link.north, m.link.up], 0.55, color);
+      } else {
+        line([m.east - r, m.north - r, m.up], [m.east + r, m.north + r, m.up], 0.95, color);
+        line([m.east - r, m.north + r, m.up], [m.east + r, m.north - r, m.up], 0.95, color);
+      }
+    }
   }
   // Graticule labels yield to track labels and don't depend on the Labels toggle.
   if (reference) for (const t of reference.ticks) label([t.x, t.y, 0], t.text, undefined, 0, true, true);

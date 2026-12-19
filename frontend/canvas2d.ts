@@ -2,6 +2,7 @@ import { cam, follow, picks, pos } from "./camera.ts";
 import { type ViewerRenderer } from "./controller.ts";
 import { button, canvas, el } from "./dom.ts";
 import { ellipse2d, type Ellipse2D } from "./ellipse.ts";
+import { detectionMarks } from "./detectionOverlay.ts";
 import { parseSensors } from "./sensors.ts";
 import { graticule, graticuleStep, parseOrigin } from "./ground.ts";
 import { type Frame } from "./history.ts";
@@ -284,6 +285,34 @@ export function createCanvas2DRenderer(): ViewerRenderer {
           );
         } else if (showLabels && x > -80 && x < w + 80 && y > -20 && y < h + 20) {
           tags.push(`<span class="track" style="left:${x + 6}px;top:${y - 6}px">${labelText(nameOf(t.id))}</span>`);
+        }
+      }
+
+      // Detections: a diamond where a tracker used the detection, an X where it did not, and a line to that track.
+      if (state.showDetections) {
+        const usedColor = state.cvdPalette ? (light ? "#007a5a" : "#009e73") : (light ? "#18794e" : "#73f2a0");
+        const unusedColor = state.cvdPalette ? (light ? "#a8420c" : "#d55e00") : (light ? "#b3430d" : "#ff8c59");
+        ctx.lineWidth = 1.5;
+        for (const m of detectionMarks(frame, Number(state.ukf && !!frame?.pair))) {
+          const dx = toX(m.east), dy = toY(m.north);
+          if (dx < -20 || dx > w + 20 || dy < -20 || dy > h + 20) continue;
+          ctx.strokeStyle = m.link ? usedColor : unusedColor;
+          ctx.beginPath();
+          if (m.link) {
+            ctx.moveTo(dx, dy - 5);
+            ctx.lineTo(dx + 5, dy);
+            ctx.lineTo(dx, dy + 5);
+            ctx.lineTo(dx - 5, dy);
+            ctx.closePath();
+            ctx.moveTo(dx, dy);
+            ctx.lineTo(toX(m.link.east), toY(m.link.north));
+          } else {
+            ctx.moveTo(dx - 4, dy - 4);
+            ctx.lineTo(dx + 4, dy + 4);
+            ctx.moveTo(dx - 4, dy + 4);
+            ctx.lineTo(dx + 4, dy - 4);
+          }
+          ctx.stroke();
         }
       }
 
