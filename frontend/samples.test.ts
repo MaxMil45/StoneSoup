@@ -44,7 +44,7 @@ describe("latency.ssr", () => {
     const { readFileSync } = await import("node:fs");
     const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
     const values = [...html.matchAll(/<option value="([^"]*\.ssr)"/g)].map((m) => m[1]);
-    expect(values.slice(0, 2)).toEqual(["manoeuvre.ssr", "latency.ssr"]);
+    expect(values.slice(0, 3)).toEqual(["manoeuvre.ssr", "latency.ssr", "dropout.ssr"]);
     const { openSession } = await import("./frame.ts");
     const { parseStory } = await import("./story.ts");
     const bytes = readFileSync(new URL("../examples/latency.ssr", import.meta.url));
@@ -52,5 +52,21 @@ describe("latency.ssr", () => {
     expect(frames.length).toBe(240);
     const story = parseStory((metadata as Record<string, unknown>).story);
     expect(story?.captions.map((c) => c.tracker)).toEqual(["a", "a", "a", "b", "a", "a"]);
+  });
+});
+
+describe("dropout.ssr", () => {
+  it("carries a story and three road overlays that the viewer accepts", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { openSession } = await import("./frame.ts");
+    const { parseStory } = await import("./story.ts");
+    const { parseOverlays } = await import("./overlays.ts");
+    const bytes = readFileSync(new URL("../examples/dropout.ssr", import.meta.url));
+    const { frames, metadata } = openSession(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+    const meta = metadata as Record<string, unknown>;
+    expect(frames.length).toBe(112);
+    const story = parseStory(meta.story);
+    expect(story?.captions.map((c) => c.tracker)).toEqual([undefined, "b", "a", "b", "b", "a"]);
+    expect(parseOverlays(meta.overlays, undefined).map((o) => o.kind)).toEqual(["road", "line", "road"]);
   });
 });

@@ -35,6 +35,7 @@ body:
       options:
         - Manoeuvre · constant velocity vs turn-aware (manoeuvre.ssr)
         - Find the bug · late timestamps (latency.ssr)
+        - GPS dropout · predicting blind (dropout.ssr)
         - Linear · unmodelled turn (turn.ssr)
         - Radar · EKF vs UKF (radar.ssr)
         - Two trackers · process noise (compare.ssr)

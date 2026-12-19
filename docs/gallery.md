@@ -60,3 +60,16 @@ A delay of exactly 200 ms on every scan would not make A alert: A would be track
 - [Speed-up starts, 30.02 s (frame 60), tracker A](../?recording=samples/latency.ssr&frame=60&tracker=a)
 - [A's first alert, 45.96 s (frame 92), tracker A](../?recording=samples/latency.ssr&frame=92&tracker=a) and [the same scan, tracker B](../?recording=samples/latency.ssr&frame=92&tracker=b)
 - [A's largest mean error, 56.63 s (frame 113, 56 m against B's 16 m), tracker A](../?recording=samples/latency.ssr&frame=113&tracker=a) and [the same scan, tracker B](../?recording=samples/latency.ssr&frame=113&tracker=b)
+
+## 7. GPS dropout: predicting blind
+
+`dropout.ssr` (112 scans 0.5 s apart, from `examples/dropout.py`, seed 31) has 2 vehicles that drive at 15 m/s along a road drawn as an overlay, the second 8 s behind the first. A GNSS-like sensor reports each position with 4 m noise on each axis. A tunnel covers 225 m of the road, so a vehicle inside it is not detected for 15 s, and the road runs straight for 75 m, turns left through 90 degrees (radius 60 m) and runs straight again inside it. Both trackers are the same filter (constant velocity, acceleration noise 8) on the same detections, and they differ only in when they delete a track: tracker A ("Deletes after 3 s") after 3 s without a detection and tracker B ("Coasts through gaps") after 30 s.
+
+Over the recording A has 2 ID switches and B 0. A deletes the first vehicle's track at 23.5 s and starts a new one, T-03, at 36 s after 3 detections, where B keeps T-01. B's position uncertainty (one standard deviation) grows on every one of the 29 scans of the gap, from 4.1 m to 102 m, and is 4.0 m on the scan with a detection again. The turn moves the vehicle off B's straight-line prediction by up to 106 m, and the truth stays inside B's 95% ellipse on every scan of the gap (worst 3.0 against a limit of 5.99). The second vehicle does the same 8 s later: A switches to T-04, and B keeps T-02. `tests/test_dropout.py` checks each of these numbers.
+
+- [Entering the tunnel, 20.00 s (frame 40), tracker B](../?recording=samples/dropout.ssr&frame=40&tracker=b) and [the same scan, tracker A](../?recording=samples/dropout.ssr&frame=40&tracker=a)
+- [B coasting, 22.00 s (frame 44, uncertainty 9.5 m), tracker B](../?recording=samples/dropout.ssr&frame=44&tracker=b)
+- [A's track is gone, 23.50 s (frame 47), tracker A](../?recording=samples/dropout.ssr&frame=47&tracker=a) and [the same scan, tracker B](../?recording=samples/dropout.ssr&frame=47&tracker=b)
+- [Mid-turn, 28.00 s (frame 56, error 33 m), tracker B](../?recording=samples/dropout.ssr&frame=56&tracker=b)
+- [End of the gap, 34.50 s (frame 69, uncertainty 102 m), tracker B](../?recording=samples/dropout.ssr&frame=69&tracker=b)
+- [A's new track, 36.00 s (frame 72), tracker A](../?recording=samples/dropout.ssr&frame=72&tracker=a) and [the same scan, tracker B](../?recording=samples/dropout.ssr&frame=72&tracker=b)
