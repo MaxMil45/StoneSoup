@@ -15,6 +15,10 @@ Use `?producer=ws://host:port/path` or `wss://` to override the default `ws://12
 - The helper binds 127.0.0.1:8765 by default. `frame_server` and `serve_frames` raise `ValueError` for a `host` that is not loopback (127.0.0.0/8, `::1` or `localhost`), so `host="0.0.0.0"` no longer works: forward the port over SSH instead. Both HTTP and WebSocket requests accept loopback browser origins, the hosted viewer at https://maxmil45.github.io and clients without Origin, and refuse a missing, repeated or non-loopback Host header with HTTP 403. Pass exact additional viewer origins in `allow_origins` or use the demo's repeatable `--allow-origin`.
 - **Compatibility change (unreleased, after 0.2.0):** before, `host` accepted any address, including `0.0.0.0`, and the Host header was not checked. A producer that bound a LAN address, or that a browser reached through a non-loopback name, now fails with a clear error or HTTP 403. `monitor()` is unchanged. `stonesoup_webgpu.stream.is_loopback_host(host)` is the check.
 
+## Without Stone Soup
+
+`pip install "git+https://github.com/MaxMil45/StoneSoup#subdirectory=codec"` installs `stonesoup-webgpu-codec`, which needs only numpy and scipy. `FrameEncoder.encode({id: (mean, covariance)}, {id: nis}, seconds, filter_type)` writes an SS01 frame from plain arrays, `pack_frame` writes explicit scores with numpy only, and `pack_recording(packets, metadata)` writes an SSR2 file. The filter type defaults to generic (`0`), so a producer that is not an EKF does not claim to be one; use `FILTER_PARTICLE` for a particle filter, or one code per track with a mapping. The main package ships the same module, and `StoneSoupWebGPUStream` is the encoder with a WebSocket sender (its `plot_tracks` default stays `1`). The named golden frame is in `tests/fixtures/golden_frame.json` (inputs and bytes) and `tests/fixtures/golden.ssr`; `scripts/make_golden.py` rewrites both.
+
 ## Producer API
 
 Create a StoneSoupWebGPUStream per independent sequence. Supply one fresh NIS per track per call. Keep IDs stable and use positive definite covariances. For a custom websockets handler with an iterable of observations, use

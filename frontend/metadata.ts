@@ -1,4 +1,5 @@
 import { el } from "./dom.ts";
+import { clean } from "./text.ts";
 import { history, state } from "./state.ts";
 
 export function showSource() {
@@ -11,9 +12,7 @@ export function showSource() {
         ? scenario.replace(/[^a-z0-9 _.-]/gi, "").trim().slice(0, 32)
         : "") || "UNKNOWN SOURCE";
 }
-export function clean(value: string, length = 16) {
-  return Array.from(value.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").trim()).slice(0, length).join("");
-}
+export { clean };
 export function mergeLabels(old: unknown, incoming: unknown) {
   const labels = new Map<string, string>();
   for (const source of [old, incoming]) {

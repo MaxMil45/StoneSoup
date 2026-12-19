@@ -494,7 +494,7 @@ Radar metadata in `stonesoup_webgpu/demo.py` places the radar at (2200, 400, 0) 
 
 **Done when:** the existing radar recording places the marker correctly in both views, and a missing range, orientation or field of view produces no invented coverage.
 
-### 45. A small Python producer codec (`producers`)
+### 45. (Done) A small Python producer codec (`producers`)
 
 `stonesoup_webgpu/stream.py` already avoids Stone Soup imports, but package initialisation imports the monitor eagerly, so a Stone Soup-free install can't import it. The default filter type 1 (EKF) is wrong for generic and particle producers.
 

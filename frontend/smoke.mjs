@@ -235,6 +235,14 @@ try {
     buffer: Buffer.concat([header, meta, packet]) });
   await page.waitForFunction(() => document.querySelector("#state").textContent.includes("NO SCORE"));
   assert.match(await page.textContent("#metrics"), /NIS\u2014 \/ [0-9.]+ANIS\u2014 \/ \u2014/);
+  // The Stone Soup-free codec's golden recording: a generic and a particle filter are not shown as EKF.
+  await page.setInputFiles("#file", "../tests/fixtures/golden.ssr");
+  await page.waitForFunction(() => document.querySelector("#count").textContent === "3");
+  await page.selectOption("#pick", "1");
+  await page.waitForFunction(() => document.querySelector("#state").textContent.includes("GENERIC"));
+  await page.selectOption("#pick", "2");
+  await page.waitForFunction(() => document.querySelector("#state").textContent.includes("PARTICLE"));
+  assert.doesNotMatch(await page.textContent("#state"), /EKF/);
   // With a lat/lon origin in the metadata the scene gets a graticule and an origin marker.
   const grounded = Buffer.from(JSON.stringify({ scenario: "ADS-B TEST", origin: { lat: 51.47, lon: -0.4543, name: "LHR" } }));
   const groundHeader = Buffer.from(header);

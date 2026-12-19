@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stonesoup-webgpu-codec"
+version = "0.2.0"
+description = "SS01 frame and SSR2 recording codec for the Stone Soup WebGPU viewer, without Stone Soup"
+readme = "README.md"
+license = "MIT"
+authors = [{name = "MaxMil45"}]
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26", "scipy>=1.11"]
+
+[project.urls]
+Source = "https://github.com/MaxMil45/StoneSoup"
+
+[tool.setuptools]
+packages = ["stonesoup_webgpu_codec"]

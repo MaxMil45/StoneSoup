@@ -8,6 +8,7 @@ import { seek } from "./playback.ts";
 import { report } from "./report.ts";
 import { eigen } from "./frame.ts";
 import { type Frame, csv } from "./history.ts";
+import { filterName } from "./filters.ts";
 import { nameOf } from "./metadata.ts";
 import { history, state } from "./state.ts";
 import {
@@ -207,7 +208,7 @@ export function inspect(frame: Frame) {
     gapNote;
   pick.value = String(state.selected);
   el("state").innerHTML =
-    (frame.pair ? "TRACKER " + (state.ukf ? "B" : "A") : t.type === 1 ? "EKF" : t.type === 2 ? "UKF" : "FILTER " + t.type) +
+    (frame.pair ? "TRACKER " + (state.ukf ? "B" : "A") : filterName(t.type, (state.recorded ? state.fileMetadata : state.liveMetadata).filter_labels)) +
     " &nbsp; / &nbsp; " +
     (t.flags & 2 ? "\u25cc COASTING" : t.flags & 4 ? "\u25cb NO SCORE" : t.flags & 1 ? '<span class="warn">⚠ HIGH ANIS</span>' : "● NOMINAL");
   document.querySelector("#meanState tbody")!.innerHTML = ["E", "N", "U"]

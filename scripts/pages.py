@@ -1,10 +1,12 @@
 """Build and check the project-relative Pages artifact after the frontend build."""
 
+import inspect
+import re
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
-import re
+
 import markdown
-import inspect
+
 import stonesoup_webgpu as package
 
 root = Path("frontend/dist")
