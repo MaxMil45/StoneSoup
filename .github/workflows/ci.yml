@@ -15,7 +15,8 @@ jobs:
         run: |
           pipx run --python python --spec cffconvert cffconvert --validate
           git fetch --tags origin
-          python -c "import tomllib,sys; assert 'version: \"'+sys.argv[1][1:]+'\"' in open('CITATION.cff').read().splitlines()" "$(git tag --sort=-version:refname -l 'v*' | head -1)"
+          # The citation names the latest tag, or the version in pyproject.toml once a release is being prepared.
+          python -c "import tomllib,sys; v=tomllib.load(open('pyproject.toml','rb'))['project']['version']; lines=open('CITATION.cff').read().splitlines(); assert any('version: \"'+x+'\"' in lines for x in (sys.argv[1][1:], v)), (v, sys.argv[1])" "$(git tag --sort=-version:refname -l 'v*' | head -1)"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
