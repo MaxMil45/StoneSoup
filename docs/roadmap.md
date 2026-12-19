@@ -503,7 +503,7 @@ Radar metadata in `stonesoup_webgpu/demo.py` places the radar at (2200, 400, 0) 
 
 **Done when:** in a clean environment without Stone Soup the codec generates the named golden frame, the inspector shows the generic and particle filter labels, the viewer opens it, and the existing imports and pinned hashes are unchanged.
 
-### 46. A TypeScript producer (`producer-ts`)
+### 46. (Done) A TypeScript producer (`producer-ts`)
 
 - A small library for browsers (a recording writer or a transport adapter) and for Node (a WebSocket server), using the shared vectors and the same named golden frame as task 45.
 
