@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "examples"))
 
 import crossing  # noqa: E402
+import manoeuvre  # noqa: E402
 
 from stonesoup_webgpu.detections import NONE  # noqa: E402
 from stonesoup_webgpu.reader import open_session  # noqa: E402
@@ -173,6 +174,25 @@ Open a link, press the **Detections** button, and use the left and right arrow k
     )
 
 
+def manoeuvre_section():
+    frames = recording("manoeuvre.ssr")
+    info = manoeuvre.analysis(frames)
+    a, b = info["a"], info["b"]
+    start, first = info["start"], info["first"]
+    sa, sb = info["sums"][0][first], info["sums"][1][first]
+    peak = max(range(start, len(frames)), key=lambda i: info["sums"][0][i][2] if info["sums"][0][i][1] else 0)
+    return f"""## 5. A turn the model does not expect
+
+`manoeuvre.ssr` ({len(frames)} scans at {manoeuvre.STEP:g} s, from `examples/manoeuvre.py`, seed {manoeuvre.SEED}) has {info["tracks"]} targets that fly straight at {manoeuvre.SPEED:g} m/s, turn left at {manoeuvre.TURN_RATE:g} degrees per second from {manoeuvre.TURN_START:g} s to {manoeuvre.TURN_END:g} s, then fly straight again. Both trackers read the same detections. Tracker A ("Constant velocity") assumes targets keep their velocity (acceleration noise {manoeuvre.Q_A:g}). Tracker B ("Turn-aware") is the same filter with acceleration noise {manoeuvre.Q_B:g}, so it allows for a change of velocity. It is not an IMM or a constant-turn filter, which the viewer's one-Gaussian track format cannot carry.
+
+Between {manoeuvre.TURN_START:g} s and {manoeuvre.TURN_END:g} s tracker A has {a["alerts"]} alerting track-scans and tracker B {b["alerts"]}. The mean NEES over those scans is {a["mean_nees"]:.0f} for A and {b["mean_nees"]:.1f} for B, and it is inside the 95% interval for the scan's track count in {a["in_bounds"]} of {a["scored_frames"]} scans for A and {b["in_bounds"]} of {b["scored_frames"]} for B. A first alerts at {frames[first].time:g} s ({sa[0]} of {sa[1]} tracks, mean NEES {sa[2]:.0f} against an upper bound of {sa[4]:.1f}); B at that scan has {sb[0]} alerting and mean NEES {sb[2]:.1f}. A's last alert is at {frames[info["last"]].time:g} s.
+
+- {link("manoeuvre.ssr", start, frames, "a", "Turn starts, " + clock(frames[start]) + f" (frame {start})")}
+- {link("manoeuvre.ssr", first, frames, "a", "A's first alert, " + clock(frames[first]) + f" (frame {first})")} and {link("manoeuvre.ssr", first, frames, "b", "the same scan")}
+- {link("manoeuvre.ssr", peak, frames, "a", "A's highest mean NEES, " + clock(frames[peak]) + f" (frame {peak})")} and {link("manoeuvre.ssr", peak, frames, "b", "the same scan")}
+"""
+
+
 def page():
     return f"""# Guided examples
 
@@ -181,7 +201,8 @@ Each link opens the viewer at a fixed frame of a sample recording on the chosen 
 {turn()}
 {radar()}
 {compare()}
-{crossing_section()}"""
+{crossing_section()}
+{manoeuvre_section()}"""
 
 
 if __name__ == "__main__":
