@@ -37,3 +37,13 @@ Open a link, press the **Detections** button, and use the left and right arrow k
 - [12.50 s (frame 25), tracker B](../?recording=samples/crossing.ssr&frame=25&tracker=b): ID switch: a truth is now followed by a different track. GOSPA 22.6 m, 0 missed, 0 false, 1 ID switches, 0 alerting, 2 of 4 detections used.
 - [17.00 s (frame 34), tracker A](../?recording=samples/crossing.ssr&frame=34&tracker=a): Alert while GOSPA is at most 20 m. GOSPA 18.9 m, 0 missed, 0 false, 0 ID switches, 1 alerting, 2 of 4 detections used.
 - [17.50 s (frame 35), tracker A](../?recording=samples/crossing.ssr&frame=35&tracker=a): Alert while GOSPA is at most 20 m. GOSPA 15.4 m, 0 missed, 0 false, 0 ID switches, 1 alerting, 2 of 4 detections used.
+
+## 5. A turn the model does not expect
+
+`manoeuvre.ssr` (180 scans at 0.5 s, from `examples/manoeuvre.py`, seed 11) has 3 targets that fly straight at 100 m/s, turn left at 3 degrees per second from 30 s to 60 s, then fly straight again. Both trackers read the same detections. Tracker A ("Constant velocity") assumes targets keep their velocity (acceleration noise 0.05). Tracker B ("Turn-aware") is the same filter with acceleration noise 25, so it allows for a change of velocity. It is not an IMM or a constant-turn filter, which the viewer's one-Gaussian track format cannot carry.
+
+Between 30 s and 60 s tracker A has 132 alerting track-scans and tracker B 20. The mean NEES over those scans is 1873 for A and 4.9 for B, and it is inside the 95% interval for the scan's track count in 2 of 58 scans for A and 58 of 61 for B. A first alerts at 33.5 s (1 of 3 tracks, mean NEES 1167 against an upper bound of 10.5); B at that scan has 0 alerting and mean NEES 8.9. A's last alert is at 80.5 s.
+
+- [Turn starts, 30.00 s (frame 60), tracker A](../?recording=samples/manoeuvre.ssr&frame=60&tracker=a)
+- [A's first alert, 33.50 s (frame 67), tracker A](../?recording=samples/manoeuvre.ssr&frame=67&tracker=a) and [the same scan, tracker B](../?recording=samples/manoeuvre.ssr&frame=67&tracker=b)
+- [A's highest mean NEES, 60.00 s (frame 120), tracker A](../?recording=samples/manoeuvre.ssr&frame=120&tracker=a) and [the same scan, tracker B](../?recording=samples/manoeuvre.ssr&frame=120&tracker=b)

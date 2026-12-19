@@ -22,3 +22,19 @@ describe("filterSampleNames", () => {
     expect([...res.keep]).toEqual(["compare.ssr"]);
   });
 });
+
+describe("manoeuvre.ssr", () => {
+  it("is the first sample in the menu and carries a story that the viewer accepts", async () => {
+    const { readFileSync } = await import("node:fs");
+    const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+    const values = [...html.matchAll(/<option value="([^"]*\.ssr)"/g)].map((m) => m[1]);
+    expect(values[0]).toBe("manoeuvre.ssr");
+    const { openSession } = await import("./frame.ts");
+    const { parseStory } = await import("./story.ts");
+    const bytes = readFileSync(new URL("../examples/manoeuvre.ssr", import.meta.url));
+    const { frames, metadata } = openSession(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+    expect(frames.length).toBe(180);
+    const story = parseStory((metadata as Record<string, unknown>).story);
+    expect(story?.captions.map((c) => c.tracker)).toEqual(["a", "a", "b", "a"]);
+  });
+});
