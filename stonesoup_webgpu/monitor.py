@@ -17,7 +17,7 @@ from scipy.spatial.distance import cdist
 from stonesoup.reader.base import GroundTruthReader
 from stonesoup.types.state import GaussianState, ParticleState
 from stonesoup.types.update import GaussianStateUpdate, ParticleStateUpdate
-from stonesoup_webgpu_codec import normalize_story
+from stonesoup_webgpu_codec import normalize_overlays, normalize_story
 
 from . import detections as dets
 from .detections import Tap
@@ -680,6 +680,7 @@ async def _run(
     extensions=False,
     detections=False,
     story=None,
+    overlays=None,
     *,
     handle=None,
 ):
@@ -705,6 +706,8 @@ async def _run(
         info["origin"] = origin
     if story is not None:
         info["story"] = story
+    if overlays:
+        info["overlays"] = overlays
     if detections:
         info["detections"] = {"max_per_scan": dets.MAX_DETECTIONS}
     if truths is None:
@@ -823,6 +826,7 @@ def monitor(
     extensions=False,
     detections=False,
     story=None,
+    overlays=None,
 ):
     """Broadcast one scan per tick on loopback until the tracker ends.
 
@@ -849,6 +853,9 @@ def monitor(
     story={"title", "question", "captions": [{"time", "text", "tracker", "track"}]} adds a scenario story
     (see normalize_story in stonesoup_webgpu_codec). The viewer shows its title and question in a card and
     steps through the captions. Invalid parts are dropped without an error.
+    overlays=[{"kind", "name", "points": [[lat, lon], ...] or "points_enu_m": [[east, north], ...]}] draws ground
+    lines (runways, coast, roads, boundaries) under the tracks; lat/lon points need origin. Invalid entries are
+    skipped (see normalize_overlays in stonesoup_webgpu_codec).
     States are interleaved ENU position/velocity pairs (2D adds zero z/vz with unit variances).
     By default both endpoints receive the same stream. With compare set,
     /compare sends both trackers. Each receives the same scan via update_tracker
@@ -882,6 +889,7 @@ def monitor(
         raise ValueError("detections=True needs extensions=True: the dets block lives in the SSX1 envelope")
     origin = _origin(origin)
     story = normalize_story(story)
+    overlays = normalize_overlays(overlays, origin)
     if compare is not None:
         _validate_pair(tracker, compare)
     args = (
@@ -902,6 +910,7 @@ def monitor(
         extensions,
         detections,
         story,
+        overlays,
     )
     if not block:
         return MonitorHandle(*args)

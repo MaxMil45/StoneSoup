@@ -379,7 +379,57 @@ try {
       await target.waitForSelector("#caption", { state: "hidden" });
     }
   };
+  // Ground overlays from SSR2 metadata: lat/lon and ENU lines drawn under the tracks in either renderer, invalid
+  // entries skipped, and a scale bar whose round distance changes with zoom.
+  const overlayFile = (overlays) => {
+    const metadata = Buffer.from(JSON.stringify({ scenario: "overlay-test", origin: { lat: 51.47, lon: -0.4543, name: "LHR" }, overlays }));
+    const head = Buffer.alloc(8);
+    head.write("SSR2");
+    head.writeUInt32LE(metadata.length, 4);
+    return { name: "overlays.ssr", mimeType: "application/octet-stream", buffer: Buffer.concat([head, metadata, packet]) };
+  };
+  const checkOverlays = async (target, renderer) => {
+    // Pixels that differ from the same recording without overlays (the page may use a light or dark theme).
+    const shot = async () => PNG.sync.read(await target.locator("canvas").screenshot());
+    const changed = (a, b) => {
+      let n = 0;
+      for (let i = 0; i < a.data.length; i += 4)
+        if (Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1]) + Math.abs(a.data[i + 2] - b.data[i + 2]) > 60) n++;
+      return n;
+    };
+    const pixels = renderer === "canvas" || !process.env.CI;
+    await target.setInputFiles("#file", overlayFile(undefined));
+    await target.waitForFunction(() => document.querySelector("#scenario").textContent === "overlay-test");
+    await target.waitForTimeout(300);
+    const bare = pixels ? await shot() : undefined;
+    await target.setInputFiles("#file", overlayFile([
+      { kind: "runway", name: "09L", points: [[51.4775, -0.4614], [51.4777, -0.4333]] },
+      { kind: "runway", points_enu_m: [[-20000, -20000], [20000, 20000]] },
+      { kind: "coast", name: "SHORE", points_enu_m: [[-15000, 5000], [0, 8000], [30000, 4000]] },
+      { kind: "river", name: "NOPE", points_enu_m: [[0, 0], [1, 1]] },
+      { kind: "road", name: "BAD", points_enu_m: [[0, 0]] },
+    ]));
+    await target.waitForFunction(() => document.querySelector("#tags").textContent.includes("SHORE"));
+    const tags = await target.textContent("#tags");
+    assert.ok(tags.includes("09L") && !tags.includes("NOPE") && !tags.includes("BAD"), renderer + ": overlay names: " + tags);
+    await target.waitForTimeout(300);
+    const drawn = pixels ? changed(bare, await shot()) : 0;
+    if (pixels) console.log(renderer, "pixels changed by overlays", drawn);
+    assert.ok(!pixels || drawn > 300, renderer + ": overlays not drawn");
+    // The scale bar is a round 1, 2 or 5 times a power of ten that follows the zoom.
+    const scale = () => target.textContent("#scaleText");
+    const bar = () => target.evaluate(() => document.querySelector("#scaleBar").getBoundingClientRect().width);
+    assert.match(await scale(), /^[125]0* k?m$/, renderer);
+    const first = [await scale(), await bar()];
+    for (let i = 0; i < 6; i++) await target.keyboard.press("+");
+    await target.waitForFunction((was) => document.querySelector("#scaleText").textContent !== was, first[0]);
+    const second = [await scale(), await bar()];
+    assert.match(second[0], /^[125]0* k?m$/, renderer);
+    for (const [, px] of [first, second]) assert.ok(px > 40 && px <= 122, renderer + ": scale bar width " + px);
+    console.log(renderer, "scale bar", first.join(" "), "->", second.join(" "));
+  };
   await checkStory(page, "webgpu");
+  await checkOverlays(page, "webgpu");
   // Two tracks at one spot overlap, so the centre pixel must differ from the empty scene
   // after the order-independent composite pass (and the sorted fallback with ?oit=0).
   const fresh = readFileSync("../examples/turn.ssr");
@@ -518,6 +568,7 @@ try {
   const csv2d = readFileSync(await (await dl2d).path(), "utf8");
   assert.equal(csv2d, csvGpu);
   await checkStory(page, "canvas");
+  await checkOverlays(page, "canvas");
   assert.ok(painted(await centre()), "Canvas 2D drew nothing for rotated ellipse");
 
   // Exercise the same state dimensions in the inspector and the plot.

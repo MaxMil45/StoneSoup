@@ -155,6 +155,12 @@ canvas,
   color: white;
   background: #102432dd;
 }
+#scaleBar {
+  display: inline-block;
+  height: 5px;
+  border: 1px solid;
+  border-top: 0;
+}
 #legend {
   left: 24px;
   top: 20px;

@@ -1,9 +1,10 @@
 import { cam, follow, picks, pos } from "./camera.ts";
 import { type ViewerRenderer } from "./controller.ts";
-import { button, canvas, el } from "./dom.ts";
+import { button, canvas, el, showScale } from "./dom.ts";
 import { ellipse2d, type Ellipse2D } from "./ellipse.ts";
 import { detectionMarks, noteDrawn } from "./detectionOverlay.ts";
 import { parseSensors } from "./sensors.ts";
+import { overlayLines, parseOverlays, style } from "./overlays.ts";
 import { graticule, graticuleStep, parseOrigin } from "./ground.ts";
 import { type Frame } from "./history.ts";
 import { clean, isDemo, nameOf, trackLabels } from "./metadata.ts";
@@ -52,6 +53,7 @@ export function createCanvas2DRenderer(): ViewerRenderer {
 
       const spanM = Math.max(10, cam.range * 1.15);
       const scale = Math.min(w, h) / spanM; // CSS pixels per metre
+      showScale(scale);
       const cx = w / 2,
         cy = h / 2;
       const toX = (east: number) => cx + (east - cam.target[0]) * scale;
@@ -150,6 +152,18 @@ export function createCanvas2DRenderer(): ViewerRenderer {
             tags.push(`<span class="track" style="left:${tx}px;top:${ty}px">${labelText(tick.text)}</span>`);
         }
       }
+
+      // Overlays under the tracks: runways heaviest, the coast in its own hue.
+      for (const { kind, name, xy } of overlayLines(parseOverlays(meta.overlays, origin), origin)) {
+        const { rgb, alpha, width } = style[kind];
+        ctx.strokeStyle = `rgba(${rgb.map((v) => Math.round(v * 255 * (light ? 0.55 : 1)))},${alpha})`;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        xy.forEach(([e, n], i) => (i ? ctx.lineTo(toX(e), toY(n)) : ctx.moveTo(toX(e), toY(n))));
+        ctx.stroke();
+        if (name) tags.push(`<span class="track" style="left:${toX(xy[0][0])}px;top:${toY(xy[0][1])}px">${labelText(name)}</span>`);
+      }
+      ctx.lineWidth = 1;
 
       // Sensor markers: position only, so no coverage is drawn.
       for (const sensor of parseSensors(meta)) {

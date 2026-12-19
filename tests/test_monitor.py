@@ -833,6 +833,30 @@ def test_story_is_validated_and_appears_in_served_metadata():
         handle.stop()
 
 
+def test_overlays_are_validated_against_the_origin_and_appear_in_served_metadata():
+    import json
+    from urllib.request import urlopen
+    overlays = [
+        {"kind": "runway", "name": "09L", "points": [[51.4775, -0.4614], [51.4777, -0.4333]]},
+        {"kind": "road", "points_enu_m": [[0, 0], [10, 5]]},
+        {"kind": "river", "points_enu_m": [[0, 0], [10, 5]]},
+    ]
+    for origin, kept in (((51.47, -0.4543), 2), (None, 1)):
+        handle = monitor(endless(), port=0, rate_hz=1000, block=False, origin=origin, overlays=overlays)
+        try:
+            with urlopen(handle.url.replace("ws://", "http://") + "/metadata", timeout=5) as response:
+                served = json.load(response)["overlays"]
+            assert len(served) == kept and served[-1] == overlays[1]
+        finally:
+            handle.stop()
+    handle = monitor(endless(), port=0, rate_hz=1000, block=False, overlays=[{"kind": "river"}])
+    try:
+        with urlopen(handle.url.replace("ws://", "http://") + "/metadata", timeout=5) as response:
+            assert "overlays" not in json.load(response)
+    finally:
+        handle.stop()
+
+
 def test_slow_notebook_subscriber():
     handle = monitor([(at(i), []) for i in range(5)], port=0, rate_hz=1000, block=False)
     handle.wait()
