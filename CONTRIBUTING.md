@@ -30,7 +30,7 @@ cd frontend; npm ci; cd ..
 
 `pip install -e ".[test]"` installs Stone Soup, SciPy, websockets, NumPy and pytest, so the first install takes a few minutes. The `start` scripts in the README create their own `backend/.venv`, which you don't need for development.
 
-Editable and Git installs do not require Node unless you work on `frontend/` or want the bundled static viewer assets staged locally. To build and stage the viewer into `stonesoup_webgpu/_viewer/` (gitignored, and included automatically in distribution builds via `python -m build`), run `python scripts/stage_viewer.py`. That builds with `STONESOUP_BUNDLE_SAMPLES=0` so the 9.5 MiB of example `.ssr` files stay out of the wheel; pass `--samples=all` if you want to test bundling samples locally, or `--clean` to remove the staged directory.
+Editable and Git installs do not require Node unless you work on `frontend/` or want the bundled static viewer assets staged locally. To build and stage the viewer into `stonesoup_webgpu/_viewer/` (gitignored, and included automatically in distribution builds via `python -m build`), run `python scripts/stage_viewer.py`. That builds with `STONESOUP_BUNDLE_SAMPLES=0` so the 9.8 MiB of example `.ssr` files stay out of the wheel; pass `--samples=all` if you want to test bundling samples locally, or `--clean` to remove the staged directory.
 
 ## Standard checks
 

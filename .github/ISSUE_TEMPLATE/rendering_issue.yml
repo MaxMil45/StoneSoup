@@ -34,6 +34,7 @@ body:
       description: Pick the sample from the Samples menu that shows the problem.
       options:
         - Manoeuvre · constant velocity vs turn-aware (manoeuvre.ssr)
+        - Find the bug · late timestamps (latency.ssr)
         - Linear · unmodelled turn (turn.ssr)
         - Radar · EKF vs UKF (radar.ssr)
         - Two trackers · process noise (compare.ssr)

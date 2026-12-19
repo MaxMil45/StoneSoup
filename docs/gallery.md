@@ -47,3 +47,16 @@ Between 30 s and 60 s tracker A has 132 alerting track-scans and tracker B 20. T
 - [Turn starts, 30.00 s (frame 60), tracker A](../?recording=samples/manoeuvre.ssr&frame=60&tracker=a)
 - [A's first alert, 33.50 s (frame 67), tracker A](../?recording=samples/manoeuvre.ssr&frame=67&tracker=a) and [the same scan, tracker B](../?recording=samples/manoeuvre.ssr&frame=67&tracker=b)
 - [A's highest mean NEES, 60.00 s (frame 120), tracker A](../?recording=samples/manoeuvre.ssr&frame=120&tracker=a) and [the same scan, tracker B](../?recording=samples/manoeuvre.ssr&frame=120&tracker=b)
+
+## 6. Find the bug: late timestamps
+
+`latency.ssr` (240 scans about 0.5 s apart, from `examples/latency.py`, seed 21) has 3 targets that fly straight at 30 m/s, speed up to 200 m/s over 30 s while turning left at 1 degree per second, slow down while turning back, and fly straight again. The sensor delivers each scan 200 ms after it measured it, give or take up to 100 ms. Both trackers are the same filter (acceleration noise 6) on the same detections. Tracker A ("Arrival time (bug)") stamps each scan with its arrival time. Tracker B ("Measurement time (fixed)") updates at the time the scan was measured and reports its tracks at the arrival time. Truth is compared at the arrival time.
+
+On the straight legs (after the first 10 s) neither tracker raises an alert, and their mean position errors are 6.1 m for A and 2.8 m for B, 3.3 m apart. In the delay's 0.2 s a target at 30 m/s moves 6 m. While the targets manoeuvre (30 s to 90 s) A has 107 alerting track-scans and B 0, over the whole recording 107 and 0. The mean position error is 24.4 m for A and 13.0 m for B, and the mean NEES 61 and 13. The picture is 9 km across, so A's worst scan-mean error of 56 m is under 1% of it. A first alerts at 46.0 s.
+
+A delay of exactly 200 ms on every scan would not make A alert: A would be tracking the true path shifted in time, which is as predictable as the true path, so its NIS would match B's and only its distance from truth would show it. The timing jitter is what makes A's measurements disagree with its predictions, and the disagreement grows with speed. `tests/test_latency.py` checks both.
+
+- [Straight leg, 29.52 s (frame 59), tracker A](../?recording=samples/latency.ssr&frame=59&tracker=a) and [the same scan, tracker B](../?recording=samples/latency.ssr&frame=59&tracker=b)
+- [Speed-up starts, 30.02 s (frame 60), tracker A](../?recording=samples/latency.ssr&frame=60&tracker=a)
+- [A's first alert, 45.96 s (frame 92), tracker A](../?recording=samples/latency.ssr&frame=92&tracker=a) and [the same scan, tracker B](../?recording=samples/latency.ssr&frame=92&tracker=b)
+- [A's largest mean error, 56.63 s (frame 113, 56 m against B's 16 m), tracker A](../?recording=samples/latency.ssr&frame=113&tracker=a) and [the same scan, tracker B](../?recording=samples/latency.ssr&frame=113&tracker=b)

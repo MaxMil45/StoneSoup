@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "examples"))
 
 import crossing  # noqa: E402
+import latency  # noqa: E402
 import manoeuvre  # noqa: E402
 
 from stonesoup_webgpu.detections import NONE  # noqa: E402
@@ -193,6 +194,28 @@ Between {manoeuvre.TURN_START:g} s and {manoeuvre.TURN_END:g} s tracker A has {a
 """
 
 
+def latency_section():
+    frames = recording("latency.ssr")
+    info = latency.analysis(frames)
+    a, b = info["a"], info["b"]
+    start, first, peak = info["start"], info["first"], info["peak"]
+    scan = latency.phases()["straight"][0][-1]
+    pa, pb = info["sums"][0][peak], info["sums"][1][peak]
+    return f"""## 6. Find the bug: late timestamps
+
+`latency.ssr` ({len(frames)} scans about {latency.STEP:g} s apart, from `examples/latency.py`, seed {latency.SEED}) has {info["tracks"]} targets that fly straight at {latency.SLOW:g} m/s, speed up to {latency.FAST:g} m/s over 30 s while turning left at {latency.TURN_RATE:g} degree per second, slow down while turning back, and fly straight again. The sensor delivers each scan {latency.DELAY * 1000:.0f} ms after it measured it, give or take up to {latency.JITTER * 1000:.0f} ms. Both trackers are the same filter (acceleration noise {latency.Q:g}) on the same detections. Tracker A ("Arrival time (bug)") stamps each scan with its arrival time. Tracker B ("Measurement time (fixed)") updates at the time the scan was measured and reports its tracks at the arrival time. Truth is compared at the arrival time.
+
+On the straight legs (after the first {latency.STARTUP:g} s) neither tracker raises an alert, and their mean position errors are {a["straight"]["error"]:.1f} m for A and {b["straight"]["error"]:.1f} m for B, {info["gap"]:.1f} m apart. In the delay's {latency.DELAY:g} s a target at {latency.SLOW:g} m/s moves {info["lag"]:g} m. While the targets manoeuvre ({latency.LEGS[0]:g} s to {latency.LEGS[2]:g} s) A has {a["manoeuvre"]["alerts"]} alerting track-scans and B {b["manoeuvre"]["alerts"]}, over the whole recording {a["alerts"]} and {b["alerts"]}. The mean position error is {a["manoeuvre"]["error"]:.1f} m for A and {b["manoeuvre"]["error"]:.1f} m for B, and the mean NEES {a["manoeuvre"]["nees"]:.0f} and {b["manoeuvre"]["nees"]:.0f}. The picture is {info["extent"] / 1000:.0f} km across, so A's worst scan-mean error of {a["manoeuvre"]["worst"]:.0f} m is under 1% of it. A first alerts at {frames[first].time:.1f} s.
+
+A delay of exactly {latency.DELAY * 1000:.0f} ms on every scan would not make A alert: A would be tracking the true path shifted in time, which is as predictable as the true path, so its NIS would match B's and only its distance from truth would show it. The timing jitter is what makes A's measurements disagree with its predictions, and the disagreement grows with speed. `tests/test_latency.py` checks both.
+
+- {link("latency.ssr", scan, frames, "a", "Straight leg, " + clock(frames[scan]) + f" (frame {scan})")} and {link("latency.ssr", scan, frames, "b", "the same scan")}
+- {link("latency.ssr", start, frames, "a", "Speed-up starts, " + clock(frames[start]) + f" (frame {start})")}
+- {link("latency.ssr", first, frames, "a", "A's first alert, " + clock(frames[first]) + f" (frame {first})")} and {link("latency.ssr", first, frames, "b", "the same scan")}
+- {link("latency.ssr", peak, frames, "a", "A's largest mean error, " + clock(frames[peak]) + f" (frame {peak}, {pa['error']:.0f} m against B's {pb['error']:.0f} m)")} and {link("latency.ssr", peak, frames, "b", "the same scan")}
+"""
+
+
 def page():
     return f"""# Guided examples
 
@@ -202,7 +225,8 @@ Each link opens the viewer at a fixed frame of a sample recording on the chosen 
 {radar()}
 {compare()}
 {crossing_section()}
-{manoeuvre_section()}"""
+{manoeuvre_section()}
+{latency_section()}"""
 
 
 if __name__ == "__main__":
