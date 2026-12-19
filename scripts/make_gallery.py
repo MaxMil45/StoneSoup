@@ -249,6 +249,7 @@ def approach_section():
     ra, rb = peak["rows"]
     gaps, most = info["after_gap"], info["coasting"]["most"]
     first = gaps[0]["frame"]
+    coasting = f"{info['coasting']['scans'][most]} of {len(frames[most].pair[0].tracks)}"
     return f"""## 8. Real aircraft near Heathrow
 
 `approach.ssr` ({len(frames)} polls, from `examples/approach.py`) is real data: {len(info["tracks"])} aircraft within 30 nautical miles of Heathrow, polled every {info["interval"]:g} s from {meta["captured_utc"][11:16]} UTC on 19 December 2026 ({frames[-1].time / 60:.1f} minutes, in a westerly wind, so arrivals line up with runways 27L and 27R). Data: adsb.lol (ODbL). The viewer shows that credit as the recording's attribution, and the trimmed polls it was built from are committed as `examples/data/approach_capture.json` with the licence note. Callsigns are as broadcast. Runways are drawn from OurAirports thresholds (public domain). There is no truth, so the numbers below are NIS, alerts and coasting only.
@@ -261,7 +262,7 @@ B is not specific to turns. In straight flight ({straight["scans"]} track-scans)
 
 - {link("approach.ssr", first, frames, "a", "First scan after a gap, " + clock(frames[first]) + f" (frame {first})")} and {link("approach.ssr", first, frames, "b", "the same scan")}
 - {link("approach.ssr", peak["frame"], frames, "a", f"{peak['track']} turning onto runway 27, " + clock(frames[peak["frame"]]) + f" (frame {peak['frame']}, NIS {ra.nis:.0f})")} and {link("approach.ssr", peak["frame"], frames, "b", f"the same scan (NIS {rb.nis:.1f})")}
-- {link("approach.ssr", most, frames, "a", "Most tracks coasting, " + clock(frames[most]) + f" (frame {most}, {info["coasting"]["scans"][most]} of {len(frames[most].pair[0].tracks)})")}
+- {link("approach.ssr", most, frames, "a", "Most tracks coasting, " + clock(frames[most]) + f" (frame {most}, {coasting})")}
 
 To record again, run `python examples/approach.py --capture` once (it polls adsb.lol every 5 s for about four minutes and keeps the default interval, because the API rate limits; do not loop it), check the new capture in `examples/data/`, then `python examples/approach.py --record` and `python scripts/make_gallery.py`. Rewrite the tests' numbers and the Samples text from the new capture. The numbers on this page come from the capture committed with the file, not from a live feed.
 """
