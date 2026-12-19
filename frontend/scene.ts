@@ -4,6 +4,7 @@ import { eigen } from "./frame.ts";
 import type { Frame } from "./history.ts";
 import { clean, isDemo, nameOf, trackLabels } from "./metadata.ts";
 import { graticule, graticuleStep, parseOrigin, type Origin, type Tick } from "./ground.ts";
+import { parseSensors, type Sensor } from "./sensors.ts";
 import { history, state } from "./state.ts";
 
 // 18,724 segments cover the grid (1,830), the origin graticule and marker (<800), 1,024 drops + diamonds + ticks (6,144) and selection (<700).
@@ -108,12 +109,17 @@ function circle(x: number, y: number, z: number, r: number, alpha: number, color
 }
 let step = 0, gridOrigin = cam.origin;
 // Graticule labels and the origin marker, rebuilt together with the grid.
-let reference: { origin: Origin; ticks: Tick[] } | undefined, groundRaw: unknown;
+let reference: { origin: Origin; ticks: Tick[] } | undefined, groundRaw: unknown, sensorRaw: unknown;
+let sensors: Sensor[] = [];
 const graticuleColor = [0.52, 0.66, 0.74], markerColor = [0.85, 0.96, 1];
 function updateGrid() {
-  const rawOrigin = (state.recorded ? state.fileMetadata : state.liveMetadata).origin;
-  const changed = rawOrigin !== groundRaw;
+  const meta = state.recorded ? state.fileMetadata : state.liveMetadata;
+  const rawOrigin = meta.origin;
+  const rawSensors = meta.sensors ?? meta.measurement_model;
+  const changed = rawOrigin !== groundRaw || rawSensors !== sensorRaw;
   groundRaw = rawOrigin;
+  if (rawSensors !== sensorRaw) sensors = parseSensors(meta);
+  sensorRaw = rawSensors;
   const raw = cam.range / 65.5;
   const unit = 10 ** Math.floor(Math.log10(raw));
   const next = unit * (raw < 1.5 * unit ? 1 : raw < 3.5 * unit ? 2 : raw < 7.5 * unit ? 5 : 10);
@@ -144,6 +150,15 @@ function updateGrid() {
     line([0, -r, 0], [0, r, 0], 0.8, markerColor);
     circle(0, 0, 0, r / 2, 0.8, markerColor);
     reference = { origin, ticks };
+  }
+  // Sensor marker: a triangle at the measured height with a drop line to the ground. Position only.
+  const sensorColor = [1, 0.84, 0.4], r = 0.3 * step;
+  for (const { x: sx, y: sy, z: sz } of sensors) {
+    const top = [sx, sy + r, sz], left = [sx - r, sy - r, sz], right = [sx + r, sy - r, sz];
+    line(top, left, 0.95, sensorColor);
+    line(left, right, 0.95, sensorColor);
+    line(right, top, 0.95, sensorColor);
+    line([sx, sy, 0], [sx, sy, sz], 0.5, sensorColor);
   }
   scene.fixed = scene.lineSize;
   const km = half >= 500, width = +(2 * half / (km ? 1000 : 1)).toPrecision(3);
@@ -217,6 +232,7 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
   label([cam.origin[0], cam.origin[1] + 25 * step, 0], "N ↑");
   label([cam.origin[0] + 25 * step, cam.origin[1], 0], "E →");
   if (reference) label([0, 0, 0], clean(reference.origin.name ?? "") || "ORIGIN");
+  for (const sensor of sensors) label([sensor.x, sensor.y, sensor.z], "\u25b2 " + (clean(sensor.name ?? "") || "SENSOR"));
   const actual = focus && frame?.truth?.[frame.tracks.indexOf(focus)];
   if (state.showTruth && actual) {
     const truth = pos(actual);
