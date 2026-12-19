@@ -178,7 +178,7 @@ Task 11 prepared the release. This task tracks the publication steps until `pip 
 
 - [x] 1. **Owner:** pending trusted publisher on pypi.org (project `stonesoup-webgpu`, owner `MaxMil45`, repository `StoneSoup`, workflow `release.yml`, environment `pypi`). Done 2026-12-18.
 - [x] 2. **Owner:** `pypi` environment on GitHub (Settings → Environments), optionally with the owner as required reviewer and a `v*` tag rule. Done 2026-12-18.
-- [ ] 3. Set the date in `CHANGELOG.md`: change `## [0.2.0] - date set when tagged` to the day the tag is pushed. An agent can do this as a one-line PR, merged before step 4.
+- [x] 3. Set the date in `CHANGELOG.md`: change `## [0.2.0] - date set when tagged` to the day the tag is pushed. An agent can do this as a one-line PR, merged before step 4.
 - [ ] 4. **Owner:** push the tag from the latest `main` without touching the working tree: `git fetch origin`, then `git push origin origin/main:refs/tags/v0.2.0`. `release.yml` refuses a tag that disagrees with the version in `pyproject.toml` (0.2.0).
 - [ ] 5. **Owner:** watch the Release workflow in Actions. The `release` job builds, smoke-tests and creates the GitHub release; the `pypi` job publishes (approve it if a required reviewer is set). If `pypi` fails, fix the publisher settings and re-run only that job; don't re-tag.
 - [ ] 6. Verify in a fresh venv outside the checkout: `pip install stonesoup-webgpu==0.2.0`, then `python -c "from stonesoup_webgpu import monitor"`, and check https://pypi.org/project/stonesoup-webgpu/ renders the README with working links.
