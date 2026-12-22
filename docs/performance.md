@@ -1,6 +1,6 @@
 # Performance and results
 
-Scaling, benchmark and radar results. Setup instructions are in the [README](https://github.com/MaxMil45/StoneSoup/blob/main/README.md).
+Scaling, benchmark and radar results. Setup instructions are in [Running the demos](https://github.com/MaxMil45/StoneSoup/blob/main/docs/demos.md).
 
 ## Scaling
 

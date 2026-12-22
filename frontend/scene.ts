@@ -1,5 +1,6 @@
 import { cam, dot, picks, pos } from "./camera.ts";
 import { button, el } from "./dom.ts";
+import { ellipse2d } from "./ellipse.ts";
 import { eigen } from "./frame.ts";
 import type { Frame } from "./history.ts";
 import { clean, isDemo, nameOf, trackLabels } from "./metadata.ts";
@@ -9,17 +10,19 @@ import { detectionMarks, noteDrawn } from "./detectionOverlay.ts";
 import { parseSensors, type Sensor } from "./sensors.ts";
 import { history, state } from "./state.ts";
 
-// 18,724 segments cover the grid (1,830), the origin graticule and marker (<800), overlays (at most 4,096 points, so 4,096 segments, 8,192 for runways drawn double), 1,024 drops + diamonds + ticks (6,144) and selection (<700).
+// 18,724 segments cover the grid (1,162), the origin graticule and marker (<800), overlays (at most 4,096 points, so 4,096 segments, 8,192 for runways drawn double), 1,024 drops + diamonds + ticks (6,144), selection (<700) and 64 alert brackets (1,024). Up to 64 tracks also get a 48-segment ground footprint, in the room the other drops leave.
 export const lines = new Float32Array(1024 * 1024 / 4);
-// lineSize counts floats in lines. The first fixed floats are the grid.
-export const scene = { lineSize: 0, fixed: 0 };
-const blue = [0.25, 0.61, 0.77];
+// lineSize counts floats in lines. The first fixed floats are the grid, which fades out at reach metres.
+export const scene = { lineSize: 0, fixed: 0, reach: 1 };
+const blue = [0.3, 0.62, 0.78];
+// alpha above 1 draws a double-width line with alpha - 1, and below 0 a grid line that fades with distance.
 function line(
   a: number[],
   b: number[],
   alpha: number,
   color = blue,
 ) {
+  if (scene.lineSize + 14 > lines.length) return;
   lines.set(a, scene.lineSize);
   lines.set(color, scene.lineSize + 3);
   lines[scene.lineSize + 6] = alpha;
@@ -29,7 +32,7 @@ function line(
   scene.lineSize += 14;
 }
 const corners = Array.from({ length: 4 }, () => [0, 0, 0]);
-const tip = [0, 0, 0], nominal = [0.23, 0.9, 1], alertColor = [1, 0.67, 0.22], coast = [0.47, 0.61, 0.72];
+const tip = [0, 0, 0], nominal = [0.23, 0.9, 1], alertColor = [1, 0.5, 0.14], coast = [0.47, 0.61, 0.72];
 function marker(t: Frame["tracks"][number], p: number[], pixel: number) {
   // Approximate the 2-sigma diameter using the widest coordinate axis.
   if (4 * Math.sqrt(Math.max(t.cov[0], t.cov[3], t.cov[5])) >= 7 * pixel) return;
@@ -41,7 +44,7 @@ function marker(t: Frame["tracks"][number], p: number[], pixel: number) {
     corners[2][i] = p[i] - cam.right[i] * r;
     corners[3][i] = p[i] - cam.up[i] * r;
   }
-  for (let i = 0; i < 4; i++) line(corners[i], corners[(i + 1) % 4], 1, color);
+  for (let i = 0; i < 4; i++) line(corners[i], corners[(i + 1) % 4], 2, color);
   const x = cam.right[0] * t.mean[1] + cam.right[1] * t.mean[3];
   const y = cam.up[0] * t.mean[1] + cam.up[1] * t.mean[3];
   const speed = Math.hypot(x, y);
@@ -49,6 +52,28 @@ function marker(t: Frame["tracks"][number], p: number[], pixel: number) {
   for (let i = 0; i < 3; i++)
     tip[i] = p[i] + (cam.right[i] * x + cam.up[i] * y) * 13 * pixel / speed;
   line(p, tip, 1, color);
+}
+// Four arcs that face the viewer around an alerting volume. A marker, never smaller than 15 px: it stands outside
+// 3 sigma and its size says nothing about the covariance.
+function brackets(t: Frame["tracks"][number], p: number[], pixel: number) {
+  const r = Math.max(15 * pixel, 3.3 * Math.sqrt(eigen(t.cov)[0]));
+  const at = (angle: number) => p.map((v, i) => v + r * (cam.right[i] * Math.cos(angle) + cam.up[i] * Math.sin(angle)));
+  for (let k = 0; k < 16; k++) {
+    const from = ((k >> 2) + 0.27) * Math.PI / 2 + ((k & 3) * 0.46 * Math.PI) / 8;
+    line(at(from), at(from + (0.46 * Math.PI) / 8), 2, alertColor);
+  }
+}
+// The 2 sigma east/north ellipse of a track on the ground plane: the same covariance, seen from above.
+function footprint(t: Frame["tracks"][number], alpha: number, color: number[], pixel: number) {
+  const { major, minor, angle } = ellipse2d(t.cov);
+  if (2 * major < 5 * pixel) return false;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const at = (i: number) => {
+    const u = 2 * major * Math.cos((i * Math.PI) / 24), w = 2 * minor * Math.sin((i * Math.PI) / 24);
+    return [t.mean[0] + c * u - s * w, t.mean[2] + s * u + c * w, 0];
+  };
+  for (let i = 0; i < 48; i++) line(at(i), at(i + 1), alpha, color);
+  return true;
 }
 function motion(t: Frame["tracks"][number]) {
   const { frames, cursor } = history;
@@ -59,15 +84,15 @@ function motion(t: Frame["tracks"][number]) {
     index = frame.tracks.indexOf(t);
   const actual = frame.truth?.[index];
   if (state.showTruth && actual) {
-    const violet = [0.9, 0.66, 1],
+    const violet = [0.87, 0.6, 1],
       center = pos(actual);
-    line(center, p, 0.65, violet);
+    line(center, p, 1.8, violet);
     for (let j = 0; j < 3; j++) {
       const left = center.slice(),
         high = center.slice();
-      left[j] -= 42 * cam.range / 6550;
-      high[j] += 42 * cam.range / 6550;
-      line(left, high, 1, violet);
+      left[j] -= 0.011 * cam.range;
+      high[j] += 0.011 * cam.range;
+      line(left, high, 2, violet);
     }
     let end = center;
     for (let age = 1; state.trails && age <= Math.min(240, cursor); age++) {
@@ -76,7 +101,7 @@ function motion(t: Frame["tracks"][number]) {
         previous.truth?.[previous.tracks.findIndex((v) => v.id === t.id)];
       if (!state || previous.seq + age !== frame.seq) break;
       const start = pos(state);
-      line(start, end, 0.95, violet);
+      line(start, end, 1.8, violet);
       end = start;
     }
   }
@@ -93,8 +118,8 @@ function motion(t: Frame["tracks"][number]) {
     line(
       last,
       point,
-      1 - age / 300,
-      sample.flags & 1 ? [1, 0.65, 0.2] : [0.28, 1, 0.84],
+      1.95 - age / 300,
+      sample.flags & 1 ? alertColor : [0.28, 1, 0.84],
     );
     last = point;
   }
@@ -109,7 +134,7 @@ function circle(x: number, y: number, z: number, r: number, alpha: number, color
     start[1] = end[1];
   }
 }
-let step = 0, gridOrigin = cam.origin;
+let step = 0, gridOrigin = cam.origin, gridCentre = [0, 0];
 // Graticule labels and the origin marker, rebuilt together with the grid.
 let reference: { origin: Origin; ticks: Tick[] } | undefined, groundRaw: unknown, sensorRaw: unknown, overlayRaw: unknown;
 let overlays: Line[] = [];
@@ -133,15 +158,17 @@ function updateGrid() {
   if (next === step && gridOrigin === cam.origin && !changed) return false;
   step = next;
   gridOrigin = cam.origin;
-  const [x, y] = cam.origin, half = 25 * step;
+  // Grid lines sit on round coordinates. The ones through east 0 and north 0 are drawn strongest.
+  const [x, y] = cam.origin.map((v) => Math.round(v / (5 * step)) * 5 * step), half = 25 * step;
+  gridCentre = [x, y];
+  scene.reach = 2 * half;
   scene.lineSize = 0;
-  for (let i = -25; i <= 25; i++) {
-    const alpha = i === 0 ? 0.62 : i % 5 === 0 ? 0.28 : 0.09;
-    line([x+i*step, y-half, 0], [x+i*step, y+half, 0], alpha);
-    line([x-half, y+i*step, 0], [x+half, y+i*step, 0], alpha);
+  for (let i = -50; i <= 50; i++) {
+    const a = x + i * step, b = y + i * step, major = i % 5 === 0 ? 0.3 : 0.12;
+    line([a, y - 2 * half, 0], [a, y + 2 * half, 0], Math.abs(a) < step / 2 ? -0.75 : -major);
+    line([x - 2 * half, b, 0], [x + 2 * half, b, 0], Math.abs(b) < step / 2 ? -0.75 : -major);
   }
-  for (let i = 1; i <= 4; i++) circle(x, y, i * 2.5 * step, 5 * step, 0.15);
-  for (let i = 1; i <= 5; i++) circle(x, y, 0, i * 5 * step, 0.22);
+  for (let i = 1; i <= 5; i++) circle(x, y, 0, i * 5 * step, -0.2);
   const origin = parseOrigin(rawOrigin);
   reference = undefined;
   if (origin) {
@@ -177,8 +204,7 @@ function updateGrid() {
     line([sx, sy, 0], [sx, sy, sz], 0.5, sensorColor);
   }
   scene.fixed = scene.lineSize;
-  const km = half >= 500, width = +(2 * half / (km ? 1000 : 1)).toPrecision(3);
-  el("extent").textContent = `${width} × ${width} ${km ? "KM" : "M"}`;
+  el("extent").textContent = "Grid " + (step >= 1000 ? step / 1000 + " km" : step + " m");
   return true;
 }
 
@@ -209,18 +235,25 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
   const showLabels = state.labelChoice ?? (!!trackLabels() && tracks.length <= 80);
   button("labels").ariaPressed = String(showLabels);
   occupied.clear();
-  function label(p: number[], text: string, id?: number, radius = 0, secondary = false, always = false) {
+  let bracketed = 0;
+  function label(p: number[], text: string, id?: number, radius = 0, secondary = false, always = false, kind = "") {
     for (let i = 0; i < 3; i++) v[i] = p[i] - eye[i];
     const z = dot(v, forward);
     if (z <= 0) return;
-    const x = w / 2 + (dot(v, cam.right) * focal) / z,
-      y = h / 2 - (dot(v, cam.up) * focal) / z;
+    let x = w / 2 + cam.shift[0] + (dot(v, cam.right) * focal) / z;
+    let y = h / 2 - cam.shift[1] - (dot(v, cam.up) * focal) / z;
     if (id !== undefined) {
       picks.points[picks.size++] = x;
       picks.points[picks.size++] = y;
       picks.points[picks.size++] = id;
     }
     if (!text) return;
+    // Keep the name of the selected track, and of the truth, whole at the right edge.
+    const right = w - 34 - 7 * text.length;
+    if (x < w && x > right && (kind || (id !== undefined && !secondary))) {
+      x = right;
+      if (!kind) y -= 16;
+    }
     const top = y - 18 - (radius * focal) / z;
     if ((showLabels || always) && x > -300 && x < w && top > -30 && top < h) {
       // Reserve small cells for the selected tag and scene annotations first.
@@ -236,7 +269,7 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
     } else if (secondary) return;
     tags +=
       '<span class="' +
-      (secondary ? "track" : id !== undefined ? "selected" : "") +
+      (kind || (secondary ? "track" : id !== undefined ? "selected" : "")) +
       '" style="left:' +
       (x + 10) +
       "px;top:" +
@@ -245,20 +278,25 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
       text.replaceAll("&", "&amp;").replaceAll("<", "&lt;") +
       "</span>";
   }
-  label([cam.origin[0], cam.origin[1] + 25 * step, 0], "N ↑");
-  label([cam.origin[0] + 25 * step, cam.origin[1], 0], "E →");
+  label([gridCentre[0], gridCentre[1] + 25 * step, 0], "N ↑");
+  label([gridCentre[0] + 25 * step, gridCentre[1], 0], "E →");
   if (reference) label([0, 0, 0], clean(reference.origin.name ?? "") || "ORIGIN");
   for (const o of overlays) if (o.name) label([...o.xy[0], 0], clean(o.name, 40), undefined, 0, true, true);
   for (const sensor of sensors) label([sensor.x, sensor.y, sensor.z], "\u25b2 " + (clean(sensor.name ?? "") || "SENSOR"));
   const actual = focus && frame?.truth?.[frame.tracks.indexOf(focus)];
   if (state.showTruth && actual) {
     const truth = pos(actual);
-    label(truth, "✛ TRUTH");
+    if (state.touring) {
+      const estimate = pos(focus.mean), error = Math.hypot(...truth.map((x, i) => x - estimate[i]));
+      const apart = error > 0.2 * cam.range;
+      label(truth, "True position", undefined, apart ? 0 : -0.03 * cam.range, false, false, "real");
+      if (apart) label(truth.map((x, i) => 0.9 * x + 0.1 * estimate[i]), Math.round(error) + " m off", undefined, -0.1 * cam.range, false, false, "real");
+    } else label(truth, "✛ TRUTH", undefined, 0, false, false, "real");
   }
   if (focus) {
     const center = pos(focus.mean);
-    label(center, nameOf(focus.id) + " · " + Math.round(center[2]) + " m",
-      focus.id, 3 * Math.sqrt(eigen(focus.cov)[0]));
+    label(center, state.touring ? "Tracker's estimate" : nameOf(focus.id) + " · " + Math.round(center[2]) + " m",
+      focus.id, (state.touring && focus.flags & 1 ? 4.5 : 3) * Math.sqrt(eigen(focus.cov)[0]));
   }
   for (const t of tracks) {
     ground[0] = p[0] = t.mean[0];
@@ -266,12 +304,16 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
     p[2] = t.mean[4];
     const active = t.id === state.selected;
     values.set(p, offset);
-    values[offset + 3] = t.flags & 3;
+    values[offset + 3] = (t.flags & 3) + (active ? 4 : 0);
     values.set(t.lower, offset + 4);
     offset += 12;
-    line(ground, p, active ? 0.88 : 0.32);
-    if (active) circle(p[0], p[1], 0, 90 * cam.range / 6550, 0.9);
-    if (showMarkers) marker(t, p, (depth(t.mean) - eyeDepth) / focal);
+    const pixel = (depth(t.mean) - eyeDepth) / focal, alert = (t.flags & 3) === 1;
+    const color = alert ? alertColor : blue;
+    line(ground, p, active || alert ? 0.88 : 0.4, color);
+    const footed = tracks.length <= 64 && footprint(t, active ? 1.75 : 0.5, color, pixel);
+    if (active && !footed) circle(p[0], p[1], 0, 0.0137 * cam.range, 0.9, color);
+    if (showMarkers) marker(t, p, pixel);
+    if (alert && pixel > 0 && bracketed++ < 64) brackets(t, p, pixel);
     if (!active) label(p, showLabels ? nameOf(t.id) : "", t.id, 0, true);
   }
   // Detections: a diamond where a tracker used the detection, an X where it did not, and a line to that track.

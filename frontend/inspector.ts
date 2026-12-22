@@ -1,9 +1,10 @@
-import { type PlotMode, summarizePlot } from "./a11y.ts";
+import { type PlotMode, PLOT_HELP, summarizePlot } from "./a11y.ts";
 import { captionMarks, showStory } from "./captions.ts";
-import { band, ensemble, neesWords, nisBound, stateWords } from "./consistency.ts";
+import { claimBars, surpriseBar } from "./bars.ts";
+import { band, ensemble, nisBound, type Verdict, verdict } from "./consistency.ts";
 import { lostFramesBefore } from "./controller.ts";
 import { pos } from "./camera.ts";
-import { button, el, pick, slider } from "./dom.ts";
+import { button, el, pick, remember, slider } from "./dom.ts";
 import { lanes,destination } from "./lifecycle.ts";
 import { seek } from "./playback.ts";
 import { report } from "./report.ts";
@@ -44,36 +45,41 @@ function choose(sigma: boolean) {
   state.revision++;
 }
 
+let summaryMarkup = "";
 function trackerSummary(pair: NonNullable<Frame["pair"]>) {
   const { filters } = state.recorded ? state.fileMetadata : state.liveMetadata;
   const withTruth = pair.some((side) => side.truth && side.tracks.length);
-  const columns = pair.map(({ tracks, truth, scene }, i) => {
+  const columns = pair.map(({ tracks, truth, scene }, i): [string, string][] => {
     const name = Array.isArray(filters) && filters[i];
     button(i ? "ukf" : "ekf").textContent =
       typeof name === "string" && name.trim() ? name : "AB"[i];
-    const column = document.createElement("div");
-    const lines = [tracks.length + " tracks", tracks.filter(t => t.flags & 1).length + " alerts"];
+    const alerts = tracks.filter(t => t.flags & 1).length;
+    const lines: [string, string][] = [["Alerts", alerts ? "\u26a0 " + alerts : "0"], ["Tracks", String(tracks.length)]];
     if (withTruth) {
       const stats = ensemble(tracks,truth);
       let count = 0, distance = 0;
       truth?.forEach((row, j) => {
         if (!row) return;
         count++;
-
         distance += Math.hypot(...pos(tracks[j].mean).map((x, k) => x - row[k * 2]));
       });
-      lines.push(count + " matched",
-        "ANEES " + (Number.isFinite(stats.mean) ? stats.mean.toFixed(2) : "-"),
-        "95% " + (stats.count ? stats.bounds.map(x => x.toFixed(2)).join("-") : "-"),
-        "Mean " + (count ? (distance / count).toFixed(1) + " m" : "-"));
+      lines.push(["Mean error", count ? (distance / count).toFixed(1) + " m" : "-"],
+        ["Matched", String(count)],
+        ["ANEES", Number.isFinite(stats.mean) ? stats.mean.toFixed(2) : "-"],
+        ["95% range", stats.count ? stats.bounds.map(x => x.toFixed(2)).join("-") : "-"]);
     }
     if (scene)
-      lines.push("GOSPA " + scene.gospa.toFixed(1) + " m",
-        scene.missed + " missed · " + scene.false + " false", scene.switches + " ID switches");
-    column.textContent = lines.join("\n");
-    return column;
+      lines.push(["GOSPA", scene.gospa.toFixed(1) + " m"], ["Missed", String(scene.missed)],
+        ["False", String(scene.false)], ["ID switches", String(scene.switches)]);
+    return lines;
   });
-  el("summary").replaceChildren(...columns);
+  // One row per number, so the two trackers read across. Either side may lack truth or scene metrics.
+  const names = [...new Set(columns.flatMap((lines) => lines.map(([name]) => name)))];
+  const markup = names.map((name) => `<tr><th scope="row">${name}</th>` + columns.map((lines, i) => {
+    const value = lines.find(([key]) => key === name)?.[1] ?? "-";
+    return `<td class="${i === Number(state.ukf) ? "chosen" : ""}${value.startsWith("\u26a0") ? " warn" : ""}">${value}</td>`;
+  }).join("") + "</tr>").join("");
+  if (summaryMarkup !== markup) el("summary").innerHTML = summaryMarkup = markup;
 }
 
 let pickerIds: number[] = [];
@@ -115,6 +121,14 @@ function updateLanes() {
   bind("switches",switches,switches.map(i=>mark(i,0,"switch")).join(""));
 }
 
+function showVerdict({ tone, title, words }: Verdict, markup: string) {
+  el("verdict").className = el("verdictBar").className = tone;
+  el("verdictTitle").textContent = title;
+  el("plain").textContent = words.replace(/^./gm, (c) => c.toUpperCase());
+  el("verdictBars").innerHTML = markup;
+  el("verdictBar").textContent = title + " \u203a";
+}
+
 export function inspect(frame: Frame) {
   showStory();
   updateLanes();
@@ -135,12 +149,13 @@ export function inspect(frame: Frame) {
   const t = tracks.find((t) => t.id === state.selected);
   pick.disabled = !tracks.length;
   button("export").disabled = !t;
-  for (const section of document.querySelectorAll<HTMLElement>("aside section ~ section"))
+  for (const section of document.querySelectorAll<HTMLElement>(".needs-track"))
     section.hidden = !t;
   const i = t ? tracks.indexOf(t) : -1,
     actual = frame.truth?.[i];
   const matched = frame.truth?.filter(Boolean).length ?? 0;
-  el("compare").hidden = !frame.pair && !matched && !frame.scene;
+  el("compare").hidden = !frame.pair && !frame.sigma;
+  el("truthNumbers").hidden = !frame.scene && !matched;
   el("filters").hidden = !frame.pair && !frame.sigma;
   el("filterTitle").textContent = frame.pair ? "SELECT TRACKER" : "3D ERROR · SELECT FILTER";
   el("summary").hidden = !frame.pair;
@@ -172,7 +187,7 @@ export function inspect(frame: Frame) {
     pick.selectedIndex = -1;
     el("state").textContent = tracks.length ? "Selected track absent" : "No tracks";
     el("motion").textContent = "";
-    el("plain").textContent = "";
+    showVerdict({ tone: "idle", title: tracks.length ? "Selected track absent" : "No tracks", words: "" }, "");
     renderTrackTable(frame);
     return;
   }
@@ -222,7 +237,7 @@ export function inspect(frame: Frame) {
     (frame.pair ? "TRACKER " + (state.ukf ? "B" : "A") : filterName(t.type, (state.recorded ? state.fileMetadata : state.liveMetadata).filter_labels)) +
     " &nbsp; / &nbsp; " +
     (t.flags & 2 ? "\u25cc COASTING" : t.flags & 4 ? "\u25cb NO SCORE" : t.flags & 1 ? '<span class="warn">⚠ HIGH ANIS</span>' : "● NOMINAL");
-  el("plain").textContent = [stateWords(t.flags), actual ? neesWords(t) : ""].filter(Boolean).join("\n");
+  showVerdict(verdict(t, !!actual), surpriseBar(t) + (actual ? claimBars(t, actual) : ""));
   document.querySelector("#meanState tbody")!.innerHTML = ["E", "N", "U"]
     .map(
       (a, i) =>
@@ -427,9 +442,9 @@ function drawPlot(frame: Frame) {
     });
     return d ? `<path d="${d}" fill="none" stroke-width="1.6" stroke-linecap="round" ${style}/>` : "";
   }
-  const accent = state.cvdPalette ? "#56b4e9" : "#66e6da";
-  const alertStroke = state.cvdPalette ? "#e69f00" : "#ffc06a";
-  const otherStroke = state.cvdPalette ? "#cc79a7" : "#b8caff";
+  const accent = "var(--a)";
+  const alertStroke = "var(--warn)";
+  const otherStroke = "var(--fg-strong)";
   // Non-colour diamond cue at the highest plotted point.
   let peakIndex = -1, peakVal = -Infinity;
   primary.forEach((v, idx) => {
@@ -443,13 +458,13 @@ function drawPlot(frame: Frame) {
         const px = (100 - primary.length + peakIndex) * 2.2;
         const py = y(peakVal);
         const over = mode === "ANIS" && Number.isFinite(limits[peakIndex]) && peakVal > limits[peakIndex];
-        return `<polygon points="${px},${py - 4} ${px + 4},${py} ${px},${py + 4} ${px - 4},${py}" fill="${over ? alertStroke : accent}" stroke="#08121c" stroke-width="0.8"/>`;
+        return `<polygon points="${px},${py - 4} ${px + 4},${py} ${px},${py + 4} ${px - 4},${py}" fill="${over ? alertStroke : accent}" stroke="var(--surface)" stroke-width="0.8"/>`;
       })()
     : "";
   const reference = mode === "NEES"
     ? samples.map(({track},i)=>{
         const [lo,hi]=band(track);
-        return Number.isFinite(hi) ? `<rect x="${(100-samples.length+i)*2.2}" width="2.2" y="${y(hi)}" height="${y(lo)-y(hi)}" fill="${alertStroke}33"/>` : "";
+        return Number.isFinite(hi) ? `<rect x="${(100-samples.length+i)*2.2}" width="2.2" y="${y(hi)}" height="${y(lo)-y(hi)}" fill="${alertStroke}" opacity=".2"/>` : "";
       }).join("")
     : path(limits, `stroke="${alertStroke}" stroke-dasharray="4 4"`);
   el("plot").innerHTML = reference + path(secondary, `stroke="${otherStroke}" opacity=".55"`) +
@@ -463,6 +478,7 @@ function drawPlot(frame: Frame) {
   const faint = frame.sigma ? (state.ukf ? " · EKF faint" : " · UKF faint")
     : gospa && frame.pair ? (state.ukf ? " · A faint" : " · B faint") : "";
   el("plotKey").textContent = key + " / LAST " + seconds + " S" + gap + faint;
+  el("plotHelp").textContent = PLOT_HELP[mode as PlotMode];
   el("plotSummary").textContent = summarizePlot({
     mode: mode as PlotMode,
     values: primary,
@@ -513,6 +529,15 @@ export function initInspector() {
     };
   }
   updateSortHeaders();
+  // The open or closed numbers are remembered. A link or a live tracker opens them, a first visit does not.
+  const numbers = el("numbers") as HTMLDetailsElement;
+  numbers.querySelector("summary")!.onclick = () => remember("numbers", numbers.open ? "closed" : "open");
+  // On a narrow screen the file buttons move from the header into the drawer.
+  const narrow = matchMedia("(max-width: 700px), (max-height: 500px)");
+  const place = () => (narrow.matches ? el("fileActions").append(button("open"), button("save"))
+    : el("files").append(button("open"), button("save")));
+  narrow.addEventListener("change", place);
+  place();
   const drawer = el("inspector");
   const drawerBtn = button("drawerBtn");
   const closeDrawer = button("closeDrawer");
@@ -521,10 +546,10 @@ export function initInspector() {
     drawerBtn.ariaExpanded = String(open);
     if (moveFocus) (open ? closeDrawer : drawerBtn).focus();
   };
-  drawerBtn.onclick = () => setDrawer(!drawer.classList.contains("open"));
+  drawerBtn.onclick = el("verdictBar").onclick = () => setDrawer(!drawer.classList.contains("open"));
   closeDrawer.onclick = () => setDrawer(false);
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && drawer.classList.contains("open")) {
+    if (e.key === "Escape" && drawer.classList.contains("open") && !document.querySelector(".def:popover-open")) {
       e.preventDefault();
       setDrawer(false);
     }

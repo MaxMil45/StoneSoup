@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { band, chiSquare, interval, nees, neesWords, nisBound, stateWords } from "./consistency.ts";
+import { band, chiSquare, interval, nees, neesWords, nisBound, stateWords, verdict } from "./consistency.ts";
 
 // Packed upper triangle (row order) of a diagonal covariance.
 const diag = (v: number[]) => {
@@ -119,5 +119,25 @@ describe("plain-English readouts", () => {
   it("says nothing without a comparable score", () => {
     expect(neesWords(row(NaN))).toBe("");
     expect(neesWords(row(99, 6, 4))).toBe("");
+  });
+});
+
+describe("verdict", () => {
+  const dim = 6, [lo, hi] = interval(1);
+  const row = (flags: number, nees: number) => ({ flags, nees, stateDim: dim, truthDim: dim });
+  it.each([
+    [2, hi + 1, true, "Predicting blind", "idle"],
+    [3, hi + 1, true, "Predicting blind", "idle"],
+    [1, hi + 1, true, "Don't trust this track", "bad"],
+    [1, NaN, false, "Don't trust this track", "bad"],
+    [0, hi + 1, true, "Wrong, but no alert yet", "warn"],
+    [0, hi + 1, false, "Looks consistent", "good"],
+    [4, 6, true, "Can't be judged", "idle"],
+    [0, lo / 2, true, "Cautious", "good"],
+    [0, 6, true, "Looks consistent", "good"],
+  ])("flags %i, NEES %f, truth %s: %s", (flags, score, truth, title, tone) => {
+    const v = verdict(row(flags, score) as Parameters<typeof verdict>[0], truth);
+    expect([v.title, v.tone]).toEqual([title, tone]);
+    if (tone !== "idle") expect(v.words).not.toBe("");
   });
 });

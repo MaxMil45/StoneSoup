@@ -54,8 +54,8 @@ export function createCanvas2DRenderer(): ViewerRenderer {
       const spanM = Math.max(10, cam.range * 1.15);
       const scale = Math.min(w, h) / spanM; // CSS pixels per metre
       showScale(scale);
-      const cx = w / 2,
-        cy = h / 2;
+      const cx = w / 2 + cam.shift[0],
+        cy = h / 2 - cam.shift[1];
       const toX = (east: number) => cx + (east - cam.target[0]) * scale;
       const toY = (north: number) => cy - (north - cam.target[1]) * scale;
 
@@ -82,15 +82,13 @@ export function createCanvas2DRenderer(): ViewerRenderer {
       // Adaptive metric East/North grid.
       const halfW = w / (2 * scale),
         halfH = h / (2 * scale);
-      const minE = cam.target[0] - halfW,
-        maxE = cam.target[0] + halfW;
-      const minN = cam.target[1] - halfH,
-        maxN = cam.target[1] + halfH;
+      const midE = cam.target[0] - cam.shift[0] / scale, midN = cam.target[1] - cam.shift[1] / scale;
+      const minE = midE - halfW,
+        maxE = midE + halfW;
+      const minN = midN - halfH,
+        maxN = midN + halfH;
       const step = niceStep(Math.max(halfW, halfH) * 2);
-      el("extent").textContent =
-        step * 5 >= 1000
-          ? `${((step * 5) / 1000).toFixed(step * 5 % 1000 ? 1 : 0)} × ${((step * 5) / 1000).toFixed(step * 5 % 1000 ? 1 : 0)} KM (2D)`
-          : `${Math.round(step * 5)} × ${Math.round(step * 5)} M (2D)`;
+      el("extent").textContent = "Grid " + (step >= 1000 ? step / 1000 + " km" : step + " m");
 
       ctx.strokeStyle = gridColor;
       ctx.lineWidth = 1;
@@ -290,12 +288,12 @@ export function createCanvas2DRenderer(): ViewerRenderer {
           ctx.moveTo(tx, ty - 6);
           ctx.lineTo(tx, ty + 6);
           ctx.stroke();
-          tags.push(`<span class="selected" style="left:${tx + 8}px;top:${ty - 8}px;color:${truthColor}">✛ TRUTH</span>`);
+          tags.push(`<span class="selected" style="left:${tx + 8}px;top:${ty - 8}px;color:${truthColor}">${state.touring ? "True position" : "✛ TRUTH"}</span>`);
         }
 
         if (isSelected) {
           tags.push(
-            `<span class="selected" style="left:${x}px;top:${y}px">${labelText(nameOf(t.id))} · ${Math.round(t.mean[4])} m</span>`,
+            `<span class="selected" style="left:${state.touring ? Math.min(x, w - 178) : x}px;top:${state.touring ? y - 34 : y}px">${state.touring ? "Tracker's estimate" : `${labelText(nameOf(t.id))} · ${Math.round(t.mean[4])} m`}</span>`,
           );
         } else if (showLabels && x > -80 && x < w + 80 && y > -20 && y < h + 20) {
           tags.push(`<span class="track" style="left:${x + 6}px;top:${y - 6}px">${labelText(nameOf(t.id))}</span>`);

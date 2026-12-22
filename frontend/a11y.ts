@@ -1,5 +1,13 @@
 export type PlotMode = "ANIS" | "NEES" | "Error" | "GOSPA";
 
+// One line under the plot that says how to read it.
+export const PLOT_HELP: Record<PlotMode, string> = {
+  ANIS: "Average measurement surprise. Above the dashed limit the filter is overconfident.",
+  NEES: "Real error, squared, against the filter's own uncertainty. A consistent filter stays in the shaded band.",
+  Error: "Distance from the estimate to the truth. It says nothing about whether the filter admits it.",
+  GOSPA: "One score for the whole scene: distance plus missed and false tracks. Lower is better.",
+};
+
 export interface PlotSummaryInput {
   mode: PlotMode;
   values: number[];
@@ -61,5 +69,5 @@ export const KEYBOARD_SHORTCUTS: [string, string][] = [
   ["T", "Toggle ground truth overlay"],
   ["[ / ]", "Previous or next story caption"],
   ["?", "Open or close this shortcuts list"],
-  ["Esc", "Close shortcuts overlay"],
+  ["Esc", "Close this list or the details, or skip the introduction"],
 ];

@@ -15,6 +15,17 @@ export function playback(on: boolean) {
   el("pause").ariaLabel = on ? "Pause" : "Replay";
 }
 
+// Leave a recording and show the live tracker, even before its first frame.
+export function goLive() {
+  cancelPendingLoad();
+  if (state.recorded) state.autoFit = true;
+  state.recorded = false;
+  history.resumeLive();
+  showSource();
+  slider.max = String(Math.max(0, history.frames.length - 1));
+  playback(true);
+}
+
 export function initPlayback() {
   button("previous").onclick = () =>
     seek(state.peaks.filter((p) => p < history.cursor).at(-1) ?? history.cursor);
@@ -42,13 +53,5 @@ export function initPlayback() {
     if (Number.isFinite(value) && value > 0) state.speed = value;
   };
   slider.oninput = () => seek(+slider.value);
-  el("live").onclick = () => {
-    cancelPendingLoad();
-    if (state.recorded) state.autoFit = true;
-    state.recorded = false;
-    history.resumeLive();
-    showSource();
-    slider.max = String(Math.max(0, history.frames.length - 1));
-    playback(true);
-  };
+  el("live").onclick = goLive;
 }

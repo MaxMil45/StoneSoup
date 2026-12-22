@@ -4,6 +4,10 @@
 
 [Open the viewer](../) or download [radar](../samples/radar.ssr), [comparison](../samples/compare.ssr) and [turn](../samples/turn.ssr) recordings. For Python examples install the wheel, then download the linked scripts into one directory.
 
+## What you are looking at
+
+The viewer opens with a short introduction: one target, a tracker that is wrong and sure of itself, and a second one that copes. **Intro** plays it again. Each volume is where a tracker says its target is, at the size and shape the tracker reports. Orange means the measurements keep landing outside it. The panel starts with a verdict on the selected track, and **NIS**, **ANIS**, **NEES** and the other terms open a definition when clicked.
+
 ## First tracker
 
 Run [stonesoup_tracker.py](stonesoup_tracker.py) with Python. Open the printed URL and select a track. The dashed line projects velocity for three seconds. Turn on truth to compare the estimate with the simulated position. Stop with Ctrl+C.

@@ -15,20 +15,24 @@ export const cam = {
   right: [] as number[],
   up: [] as number[],
   baseScale: 1,
+  // Moves the picture by this many CSS pixels right and up, like a shift lens, so nothing is stretched.
+  shift: [0, 0],
   origin: [0, 0, 0],
 };
 // Screen positions (x, y, id) of the drawn tracks. The scene writes them and clicks read them.
 export const picks = { points: new Float64Array(3 * 1024), size: 0 };
 
-export function follow(on: boolean) {
+export function follow(on: boolean, closer = on) {
   state.following = on;
   button("follow").ariaPressed = String(on);
-  if (on) cam.range = 1550 * cam.baseScale;
+  if (closer) cam.range = 1550 * cam.baseScale;
 }
 
 export function fit(frame: Frame) {
   follow(false);
   const positions = frame.tracks.map(t => pos(t.mean));
+  // Leave room for the volumes themselves, not only their centres.
+  const sizes = frame.tracks.map(t => 2 * Math.sqrt(eigen(t.cov)[0]));
   if (state.showTruth && frame.truth)
     for (const row of frame.truth) if (row) positions.push(pos(row));
   if (!positions.length) return reset();
@@ -36,21 +40,27 @@ export function fit(frame: Frame) {
     const axis = positions.map(p => p[i]);
     return (Math.min(...axis) + Math.max(...axis)) / 2;
   });
-  // A single estimate still needs room for its covariance shell.
-  const minimum = frame.tracks.length === 1 ? 3 * Math.sqrt(eigen(frame.tracks[0].cov)[0]) : 0;
-  const radius = Math.max(2, minimum, ...positions.map(p =>
+  // Keep the camera outside the largest covariance shell.
+  const minimum = 1.5 * Math.max(0, ...sizes);
+  // One track on its own also gets room for the way it goes in 1.5 seconds.
+  const only = frame.tracks.length === 1 ? frame.tracks[0] : undefined;
+  const radius = Math.max(2, only ? Math.max(minimum, 1.5 * Math.hypot(only.mean[1], only.mean[3], only.mean[5])) : 0, ...positions.map(p =>
     Math.hypot(...p.map((v, i) => v - cam.target[i]))));
   cam.range = radius * 2.8;
-  const w = canvas.clientWidth, h = canvas.clientHeight;
+  const w = canvas.clientWidth;
+  // Centre the tracks in the part of the picture above the story and caption cards.
+  const covered = Math.min(el("narration").offsetHeight, 0.45 * canvas.clientHeight), h = canvas.clientHeight - covered;
+  cam.shift = [0, covered / 2];
   if (w && h && !isDemo()) {
     // Solve perspective projection for distance, leaving 10% at each edge.
-    const focal = Math.min(w, h) * 1.03;
+    const focal = Math.min(w, canvas.clientHeight) * 1.03;
     const { horizontal, vertical, forward } = cameraAxes();
     cam.range = Math.max(2.8 * minimum, 5.6, radius * 1.35);
-    for (const point of positions) {
-      const delta = point.map((x, i) => x - cam.target[i]);
-      const span = Math.max(Math.abs(dot(delta, horizontal)) / w,
-        Math.abs(dot(delta, vertical)) / h);
+    for (const [i, point] of positions.entries()) {
+      const delta = point.map((x, j) => x - cam.target[j]);
+      const size = Math.min(sizes[i] ?? 0, radius / 2);
+      const span = Math.max((Math.abs(dot(delta, horizontal)) + size) / w,
+        (Math.abs(dot(delta, vertical)) + size) / h);
       cam.range = Math.max(cam.range, focal * span / 0.4 - dot(delta, forward));
     }
   }
@@ -63,6 +73,7 @@ export function cameraAxes() {
 }
 export function reset() {
   follow(false);
+  cam.shift = [0, 0];
   cam.yaw = 0.27;
   cam.pitch = 0.74;
   cam.baseScale = 1;

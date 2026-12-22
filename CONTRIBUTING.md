@@ -28,7 +28,7 @@ pip install -e ".[test]"
 cd frontend; npm ci; cd ..
 ```
 
-`pip install -e ".[test]"` installs Stone Soup, SciPy, websockets, NumPy and pytest, so the first install takes a few minutes. The `start` scripts in the README create their own `backend/.venv`, which you don't need for development.
+`pip install -e ".[test]"` installs Stone Soup, SciPy, websockets, NumPy and pytest, so the first install takes a few minutes. The `start` scripts ([Running the demos](docs/demos.md)) create their own `backend/.venv`, which you don't need for development.
 
 Editable and Git installs do not require Node unless you work on `frontend/` or want the bundled static viewer assets staged locally. To build and stage the viewer into `stonesoup_webgpu/_viewer/` (gitignored, and included automatically in distribution builds via `python -m build`), run `python scripts/stage_viewer.py`. That builds with `STONESOUP_BUNDLE_SAMPLES=0` so the 12.0 MiB of example `.ssr` files stay out of the wheel; pass `--samples=all` if you want to test bundling samples locally, or `--clean` to remove the staged directory.
 
@@ -52,7 +52,7 @@ Run all four before you open a pull request. CI runs the same ones.
 - Branch from up-to-date `main`, one branch and one pull request per change, with a short kebab-case branch name.
 - Write commit messages as plain imperative sentences, such as `Fix the NIS bound for mixed DOF`.
 - Stay inside the change. If you find something else, open an issue or add it to "Found along the way" in [docs/roadmap.md](docs/roadmap.md).
-- Keep the README accurate and precise. When behaviour changes, change the sentence that describes it, and add a line to `[Unreleased]` in `CHANGELOG.md`. Links in the README must be absolute GitHub URLs, because PyPI renders the README and relative links are dead there.
+- Keep the README short, and it and `docs/` accurate and precise. When behaviour changes, change the sentence that describes it, and add a line to `[Unreleased]` in `CHANGELOG.md`. Links in the README must be absolute GitHub URLs, because PyPI renders the README and relative links are dead there.
 - Fill in the pull request template with the checks you ran.
 
 ## Packet invariants
@@ -78,7 +78,7 @@ git checkout main
 git branch -D rename-turn-sample
 ```
 
-If you submit this as a real change, also update the sample's name in the README and in `.github/ISSUE_TEMPLATE/rendering_issue.yml`.
+If you submit this as a real change, also update the sample's name in `docs/samples.md` and in `.github/ISSUE_TEMPLATE/rendering_issue.yml`.
 
 ## Reporting a problem
 

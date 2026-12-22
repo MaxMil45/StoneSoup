@@ -72,20 +72,20 @@ export function captionFrames(captions: readonly Caption[], frames: readonly { t
   return captions.map((c) => frameAt(frames, c.time));
 }
 
-// The last caption at or before the cursor, or -1 before the first one.
-export function currentCaption(at: readonly number[], cursor: number) {
+// The last caption at or before the cursor, or -1 before the first one. When several captions share that
+// frame, the first one that `fits` wins (the viewer passes the selected tracker), else the last.
+export function currentCaption(at: readonly number[], cursor: number, fits?: (index: number) => boolean) {
   let found = -1;
   at.forEach((frame, i) => {
-    if (frame <= cursor) found = i;
+    if (frame > cursor) return;
+    if (found < 0 || at[found] !== frame || !fits?.(found)) found = i;
   });
   return found;
 }
 
-// Previous or next caption relative to the cursor, or undefined when there is none that way.
-export function stepCaption(at: readonly number[], cursor: number, direction: -1 | 1) {
-  let found: number | undefined;
-  at.forEach((frame, i) => {
-    if (direction < 0 ? frame < cursor : frame > cursor && found === undefined) found = i;
-  });
-  return found;
+// Previous or next caption, or undefined when there is none that way. `now` is the caption on show. Stepping
+// back from a frame past it returns to it, and captions that share a frame are visited one by one.
+export function stepCaption(at: readonly number[], cursor: number, direction: -1 | 1, now = currentCaption(at, cursor)) {
+  const index = direction > 0 ? now + 1 : at[now] < cursor ? now : now - 1;
+  return index >= 0 && index < at.length ? index : undefined;
 }

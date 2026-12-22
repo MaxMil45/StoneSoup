@@ -193,7 +193,7 @@ try {
   await page.waitForFunction(() => document.querySelector("#ekf").textContent === "Nominal");
   await page.locator("input[type=range]").fill("2");
   await page.waitForFunction(() => document.querySelector("#pick").options.length > 0);
-  assert.match(await page.innerText("#summary"), /ANEES [0-9.]+/);
+  assert.match(await page.innerText("#summary"), /ANEES\s+[0-9.]+/);
   assert.equal(await page.textContent("#ukf"), "High Q");
   await page.click("#ukf");
   await page.waitForFunction(() => document.querySelector("#pick").options.length === 0);
@@ -219,7 +219,7 @@ try {
     buffer: Buffer.concat([header, meta, packet]) };
   await page.setInputFiles("#file", labelled);
   await page.waitForFunction(() => document.querySelector("#state").textContent.includes("COASTING"));
-  assert.match(await page.textContent("#plain"), /^no measurement: predicting/);
+  assert.match(await page.textContent("#plain"), /^No measurement: predicting/);
   assert.equal(await page.locator("#pick option").first().textContent(), "<b>TEST</b>");
   assert.equal(await page.getAttribute("#labels", "aria-pressed"), "true");
   assert.ok(await page.locator("#tags .track").count() > 0);
@@ -454,11 +454,14 @@ try {
     context.drawImage(canvas, 0, 0);
     done([...context.getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data]);
   })));
-  const painted = (pixel) => Math.abs(pixel[0] - 6) + Math.abs(pixel[1] - 16) + Math.abs(pixel[2] - 25) > 12;
+  const painted = (pixel) => Math.abs(pixel[0] - 6) + Math.abs(pixel[1] - 16) + Math.abs(pixel[2] - 25) > 60;
   await page.setInputFiles("#file", overlap);
   await page.waitForFunction(() => document.querySelector("#count").textContent === "2");
-  const pixel = await centre();
-  assert.ok(painted(pixel), "overlap pixel is the clear colour: " + pixel);
+  // The CI runner reads a WebGPU canvas back as transparent black, so its picture is only checked on other machines.
+  if (!process.env.CI) {
+    const pixel = await centre();
+    assert.ok(painted(pixel), "overlap pixel is the clear colour: " + pixel);
+  }
   // The same pair with truth and an SM01 scene trailer shows the counts and a GOSPA plot.
   const truth = Buffer.alloc(48);
   for (let i = 6; i < 12; i++) truth.writeFloatLE(NaN, i * 4);
@@ -513,7 +516,7 @@ try {
     null, { timeout: 60000 });
   await page.setInputFiles("#file", overlap);
   await page.waitForFunction(() => document.querySelector("#count").textContent === "2");
-  assert.ok(painted(await centre()), "sorted fallback drew nothing");
+  if (!process.env.CI) assert.ok(painted(await centre()), "sorted fallback drew nothing");
 
   // Canvas 2D fallback checks: forced ?renderer=2d, missing adapter, rejected device, and device loss.
   // Build a rotated-ellipse SSR2 fixture (east/north cross-covariance xy = 60, xx = 100, yy = 64).
@@ -754,6 +757,50 @@ try {
   assert.equal(await pMobile.evaluate(() => document.activeElement?.id), "drawerBtn");
   assert.deepEqual(mobileErrors, []);
   await ctxMobile.close();
+  // A tracker running on this computer comes before the introduction.
+  const local = await browser.newPage({ viewport: { width: 1360, height: 860 } });
+  await local.goto(root);
+  await local.waitForFunction(() => document.querySelector("#status").textContent.includes("LIVE"), null, { timeout: 30000 });
+  assert.equal(await local.isVisible("#tour"), false);
+  await local.close();
+  server.kill();
+  // The introduction: a bare address plays it, each step shows what its words claim, and skipping leaves the viewer.
+  for (const [viewport, query] of [
+    [{ width: 1360, height: 860 }, ""], [{ width: 390, height: 844 }, ""], [{ width: 1360, height: 860 }, "?tour&renderer=2d"],
+  ]) {
+    const intro = await browser.newPage({ viewport });
+    const introErrors = [];
+    intro.on("pageerror", (e) => introErrors.push(e.message));
+    const primary = "#tourActions button:first-child";
+    await intro.goto(root + query);
+    await intro.waitForSelector("#tour", { timeout: 30000 });
+    assert.equal(await intro.textContent("#tourTitle"), "Is this tracker telling the truth?");
+    await runAxeOn(intro, "introduction");
+    // It plays by itself up to the alert.
+    await intro.waitForFunction(() => document.querySelector("#tourTitle").textContent === "Confidently wrong", null, { timeout: 60000 });
+    await intro.waitForFunction(() => document.querySelector("#time").textContent === "35.00 s", null, { timeout: 60000 });
+    assert.match(await intro.textContent("#state"), /TRACKER A.*HIGH ANIS/);
+    await intro.waitForFunction(() => /5\.8 m.*38\.1 m/.test(document.querySelector("#tourBars").textContent));
+    await intro.click(primary);
+    assert.equal(await intro.textContent("#tourTitle"), "Same measurements, honest answer");
+    await intro.waitForFunction(() => /TRACKER B.*NOMINAL/.test(document.querySelector("#state").textContent));
+    assert.equal(await intro.textContent("#time"), "35.00 s");
+    await intro.focus(primary);
+    await intro.keyboard.press("Enter");
+    assert.equal(await intro.isVisible("#tourOwn"), true);
+    await runAxeOn(intro, "introduction end");
+    await intro.keyboard.press("Enter");
+    assert.equal(await intro.isVisible("#tour"), false);
+    await intro.waitForSelector("#story");
+    assert.match(await intro.textContent("#status"), /FILE/);
+    // It can be played again, and Escape leaves it.
+    await intro.click("#intro");
+    await intro.waitForSelector("#tour");
+    await intro.keyboard.press("Escape");
+    assert.equal(await intro.isVisible("#tour"), false);
+    assert.deepEqual(introErrors, []);
+    await intro.close();
+  }
   // The guided examples: every link opens at the documented frame and tracker in both renderers, and the
   // rendered page's links are reachable with the Tab key.
   const tour = await browser.newPage({ viewport: { width: 1360, height: 860 } });

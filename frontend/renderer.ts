@@ -33,7 +33,8 @@ export async function createWebGPURenderer(
     device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
   const camera = buffer(64, GPUBufferUsage.UNIFORM),
     data = buffer(48 * 1024, GPUBufferUsage.STORAGE),
-    mesh = buffer(lines.byteLength, GPUBufferUsage.VERTEX);
+    mesh = buffer(lines.byteLength, GPUBufferUsage.VERTEX),
+    screen = buffer(32, GPUBufferUsage.UNIFORM);
 
   const uniforms = new Float32Array(16);
   let sceneDirty = true, lastYaw = NaN, lastPitch = NaN, lastRange = NaN,
@@ -41,7 +42,7 @@ export async function createWebGPURenderer(
     lastTrails = state.trails, lastFollow = state.following;
   // "grid" draws lines, "cloud" blends sorted volumes, "oit" writes the two order-independent layers.
   async function pipeline(kind: "grid" | "cloud" | "oit") {
-    const grid = kind === "grid";
+    const grid = kind === "grid"; // One instance per segment: two ends of a position and a colour
     const over = {
       color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
       alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
@@ -56,17 +57,18 @@ export async function createWebGPURenderer(
         buffers: grid
           ? [
               {
-                arrayStride: 28,
-                attributes: [
-                  { shaderLocation: 0, offset: 0, format: "float32x3" },
-                  { shaderLocation: 1, offset: 12, format: "float32x4" },
-                ],
+                arrayStride: 56,
+                stepMode: "instance",
+                attributes: [0, 28].flatMap((offset, i) => [
+                  { shaderLocation: 2 * i, offset, format: "float32x3" as const },
+                  { shaderLocation: 2 * i + 1, offset: offset + 12, format: "float32x4" as const },
+                ]),
               },
             ]
           : [],
       },
       primitive: grid
-        ? { topology: "line-list" }
+        ? { topology: "triangle-strip" }
         : { topology: "triangle-strip", cullMode: "back" },
       fragment: {
         module,
@@ -81,10 +83,10 @@ export async function createWebGPURenderer(
     });
     const group = device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
-      entries: (grid ? [camera] : [camera, data]).map((buffer, binding) => ({
-        binding,
-        resource: { buffer },
-      })),
+      entries: [
+        { binding: 0, resource: { buffer: camera } },
+        grid ? { binding: 4, resource: { buffer: screen } } : { binding: 1, resource: { buffer: data } },
+      ],
     });
     return (pass: GPURenderPassEncoder) => {
       pass.setPipeline(pipeline);
@@ -95,6 +97,16 @@ export async function createWebGPURenderer(
   const oit = new URLSearchParams(location.search).get("oit") !== "0";
   const grid = await pipeline("grid"),
     clouds = await pipeline(oit ? "oit" : "cloud");
+  const backdropPipeline = await device.createRenderPipelineAsync({
+    layout: "auto",
+    vertex: { module, entryPoint: "fullscreen" },
+    fragment: { module, entryPoint: "backdrop", targets: [{ format }] },
+  });
+  const backdrop = device.createBindGroup({
+    layout: backdropPipeline.getBindGroupLayout(0),
+    entries: [camera, screen].map((buffer, i) => ({ binding: 4 * i, resource: { buffer } })),
+  });
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
   // The layers are screen sized. composite blends them over the scene.
   const compositePipeline = oit
     ? await device.createRenderPipelineAsync({
@@ -162,16 +174,19 @@ export async function createWebGPURenderer(
         const eye = cam.target.map((x, i) => x - cam.range * forward[i]);
         const focal = Math.min(w, h) * 1.03;
         uniforms.set(eye);
-        uniforms[4] = cam.right[0];
-        uniforms[5] = cam.right[1];
+        // Adding a little of the forward axis shifts the picture after the perspective divide.
+        uniforms.set(cam.right.map((v, i) => v + (forward[i] * cam.shift[0]) / focal), 4);
         uniforms[7] = (2 * focal) / w;
-        uniforms.set(cam.up, 8);
+        uniforms.set(cam.up.map((v, i) => v + (forward[i] * cam.shift[1]) / focal), 8);
         uniforms[11] = (2 * focal) / h;
         uniforms.set(forward, 12);
         uniforms[15] = cam.range; // The shader weights volumes by distance relative to this
         showScale(focal / cam.range);
         const { offset, gridChanged } = buildScene(frame, focus, w, h, eye, forward, focal);
         if (gridChanged) device.queue.writeBuffer(mesh, 0, lines, 0, scene.fixed);
+        device.queue.writeBuffer(screen, 0, new Float32Array([
+          canvas.width, canvas.height, 0.55 * dpr, 0, cam.origin[0], cam.origin[1], 0, scene.reach,
+        ]));
         if (scene.lineSize > scene.fixed)
           device.queue.writeBuffer(mesh, scene.fixed * 4, lines, scene.fixed, scene.lineSize - scene.fixed);
         if (offset) device.queue.writeBuffer(data, 0, values, 0, offset);
@@ -187,7 +202,7 @@ export async function createWebGPURenderer(
         lastFollow = state.following;
         sceneDirty = false;
       }
-      uniforms[3] = now * 0.001;
+      uniforms[3] = still.matches ? 0 : now * 0.001;
       device.queue.writeBuffer(camera, 0, uniforms);
       const encoder = device.createCommandEncoder();
       const view = ctx.getCurrentTexture().createView();
@@ -201,15 +216,27 @@ export async function createWebGPURenderer(
           },
         ],
       });
+      pass.setPipeline(backdropPipeline);
+      pass.setBindGroup(0, backdrop);
+      pass.draw(3);
       grid(pass);
       pass.setVertexBuffer(0, mesh);
-      pass.draw(scene.lineSize / 7);
-      if (tracks.length && !oit) {
-        clouds(pass);
-        pass.draw(14, tracks.length);
+      pass.draw(4, scene.fixed / 14);
+      // Trails, truth and markers go over the volumes, so an error stays visible inside a large one.
+      const marks = (over: GPURenderPassEncoder) => {
+        grid(over);
+        over.setVertexBuffer(0, mesh);
+        over.draw(4, (scene.lineSize - scene.fixed) / 14, 0, scene.fixed / 14);
+      };
+      if (!tracks.length || !layers) {
+        if (tracks.length) {
+          clouds(pass);
+          pass.draw(14, tracks.length);
+        }
+        marks(pass);
       }
       pass.end();
-      if (tracks.length && oit && layers && compositePipeline) {
+      if (tracks.length && layers && compositePipeline) {
         const volumes = encoder.beginRenderPass({
           colorAttachments: [
             { view: layers.accum.createView(), loadOp: "clear", clearValue: [0, 0, 0, 0], storeOp: "store" },
@@ -225,6 +252,7 @@ export async function createWebGPURenderer(
         composite.setPipeline(compositePipeline);
         composite.setBindGroup(0, layers.group);
         composite.draw(3);
+        marks(composite);
         composite.end();
       }
       device.queue.submit([encoder.finish()]);

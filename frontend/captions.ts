@@ -12,6 +12,7 @@ export function activeStory() {
   if (next !== raw) {
     raw = next;
     story = parseStory(next);
+    chosen = -1;
   }
   return story;
 }
@@ -22,6 +23,15 @@ export function captionMarks() {
   return s ? captionFrames(s.captions, history.frames) : [];
 }
 
+// The caption on show. One reached with the buttons stays until the cursor or the tracker changes, and otherwise
+// a caption written for the selected tracker beats one for the other tracker at the same frame.
+let chosen = -1;
+function current(s: Story, at: number[]) {
+  const side = state.ukf ? "b" : "a";
+  const fits = (i: number) => (s.captions[i].tracker ?? side) === side;
+  return at[chosen] === history.cursor && fits(chosen) ? chosen : currentCaption(at, history.cursor, fits);
+}
+
 function go(index: number | undefined) {
   const s = activeStory();
   if (!s || index === undefined || !history.frames.length) return;
@@ -30,19 +40,21 @@ function go(index: number | undefined) {
     button(tracker === "b" ? "ukf" : "ekf").click();
   if (track !== undefined) state.selected = track;
   seek(captionFrames([s.captions[index]], history.frames)[0]);
+  chosen = index;
   state.revision++;
 }
 
 function step(direction: -1 | 1) {
-  go(stepCaption(captionMarks(), history.cursor, direction));
+  const s = activeStory(), at = captionMarks();
+  if (s) go(stepCaption(at, history.cursor, direction, current(s, at)));
 }
 
 // Called with every inspected frame. A recording without a story leaves everything hidden.
 export function showStory() {
   const s = activeStory();
   const card = el("story"), bar = el("caption");
-  card.hidden = !s || dismissed === raw;
-  bar.hidden = !s?.captions.length;
+  card.hidden = !s || state.touring || dismissed === raw;
+  bar.hidden = state.touring || !s?.captions.length;
   if (!s) return;
   if (el("storyTitle").textContent !== s.title) {
     el("storyTitle").textContent = s.title;
@@ -51,13 +63,14 @@ export function showStory() {
   }
   if (bar.hidden) return;
   const at = captionMarks();
-  const now = currentCaption(at, history.cursor);
+  const now = current(s, at);
+  bar.classList.toggle("active", now >= 0);
   const words = now < 0
     ? s.captions.length + (s.captions.length === 1 ? " caption" : " captions") + ". Press next to start."
     : "Caption " + (now + 1) + " of " + s.captions.length + ": " + s.captions[now].text;
   if (el("captionText").textContent !== words) el("captionText").textContent = words;
-  button("captionPrev").disabled = stepCaption(at, history.cursor, -1) === undefined;
-  button("captionNext").disabled = stepCaption(at, history.cursor, 1) === undefined;
+  button("captionPrev").disabled = stepCaption(at, history.cursor, -1, now) === undefined;
+  button("captionNext").disabled = stepCaption(at, history.cursor, 1, now) === undefined;
 }
 
 export function initStory() {
