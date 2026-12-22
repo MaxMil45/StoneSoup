@@ -109,7 +109,7 @@ For figures in a paper, density plots, polar plots or sensor fields of view, use
 |---|---|---|---|
 | Chrome 159 | Windows 11 desktop, Intel graphics | 2026-12-22 | 3D and 2D both work |
 | Edge 159 | Windows 11 desktop, Intel graphics | 2026-12-22 | 3D and 2D both work |
-| Chrome | Ubuntu Linux, CI runner without a GPU | 2026-12-18 | 3D (SwiftShader) and 2D both work |
+| Chrome | Ubuntu Linux, CI runner without a GPU | 2026-12-18 | 2D works. The 3D mode runs without errors, but its picture could not be captured |
 | Firefox | Windows, macOS, Linux | Untested | |
 | Safari | macOS, iOS | Untested | |
 | Chrome | Android | Untested | |
