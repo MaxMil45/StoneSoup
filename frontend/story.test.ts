@@ -38,4 +38,14 @@ describe("caption stepping", () => {
     expect(stepCaption(at, 9, 1)).toBeUndefined();
     expect(stepCaption(at, 4, -1)).toBe(1);
   });
+  it("visits captions that share a frame one by one and prefers the one that fits", () => {
+    const tied = [2, 5, 5, 8];
+    expect(currentCaption(tied, 5)).toBe(2);
+    expect(currentCaption(tied, 6, (i) => i === 1)).toBe(1);
+    expect(currentCaption(tied, 5, (i) => i !== 1)).toBe(2);
+    expect(stepCaption(tied, 5, 1, 1)).toBe(2);
+    expect(stepCaption(tied, 5, -1, 2)).toBe(1);
+    expect(stepCaption(tied, 6, -1, 2)).toBe(2);
+    expect(stepCaption(tied, 5, 1, 2)).toBe(3);
+  });
 });
