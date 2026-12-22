@@ -42,6 +42,12 @@ export function cancelPendingLoad() {
   hideLoadingNotice();
 }
 
+const bundled = typeof __BUNDLED_SAMPLES__ !== "undefined" ? __BUNDLED_SAMPLES__ : undefined;
+export const sampleBundled = (name: string) => !bundled || bundled.includes(name);
+// Open a bundled sample. Resolves to false when something else was opened first. Relative URL so the viewer works from any base path, e.g. GitHub Pages.
+let load: (url: URL) => Promise<boolean>;
+export const openSample = (name: string) => load(new URL("samples/" + name, location.href));
+
 export function initSession() {
   button("save").onclick = () => {
     const link = document.createElement("a");
@@ -119,23 +125,26 @@ export function initSession() {
       const response = await fetch(url, { signal });
       if (!loader.isCurrent(token)) {
         await response.body?.cancel().catch(() => {});
-        return;
+        return false;
       }
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
         throw Error("HTTP " + response.status);
       }
       const buf = await readBoundedResponse(response, MAX_RECORDING_BYTES, signal);
-      if (!loader.isCurrent(token)) return;
+      if (!loader.isCurrent(token)) return false;
       commitSession(buf, start);
+      return true;
     } catch (e) {
-      if (!loader.isCurrent(token) || isAbortError(e)) return;
+      if (!loader.isCurrent(token) || isAbortError(e)) return false;
       hideLoadingNotice();
       throw e;
     } finally {
       loader.finish(token);
     }
   }
+
+  load = openRecording;
 
   // ?recording=<url> opens a shared session on load, e.g. a raw GitHub file.
   if (viewerMode === "widget") {
@@ -153,7 +162,6 @@ export function initSession() {
       alert("Cannot open shared recording. " + e),
     );
   const samples = el("samples") as HTMLSelectElement;
-  const bundled = typeof __BUNDLED_SAMPLES__ !== "undefined" ? __BUNDLED_SAMPLES__ : undefined;
   const { keep, showMenu } = filterSampleNames(
     [...samples.options].map((o) => o.value),
     bundled,
@@ -167,8 +175,7 @@ export function initSession() {
     samples.value = "";
     if (!name) return;
     try {
-      // Relative URL so the viewer works from any base path, e.g. GitHub Pages.
-      await openRecording(new URL("samples/" + name, location.href));
+      await openSample(name);
     } catch (e) {
       alert("Cannot load sample. " + e);
     }

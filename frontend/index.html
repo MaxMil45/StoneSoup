@@ -17,6 +17,8 @@
       <h1>StoneSoup WebGPU</h1>
       <small id="scenario">UNKNOWN SOURCE</small><small id="ended" role="status"></small>
       <span class="spacer"></span>
+      <button id="connect" type="button" title="Connect to a tracker running on this computer at 127.0.0.1:8765" hidden>Connect tracker</button>
+      <button id="intro" type="button" title="Play the guided introduction" hidden>Intro</button>
       <select id="samples" aria-label="Open a sample recording">
         <option value="">Samples</option>
         <option value="manoeuvre.ssr">Manoeuvre · constant velocity vs turn-aware</option>
@@ -37,7 +39,7 @@
       <span class="stat" title="95th percentile of the last 120 frame intervals"><b id="perf">—</b> ms P95</span>
       <span id="engine"><span id="status">Connecting</span><small id="rendererBadge">WEBGPU</small></span>
     </header>
-    <main>
+    <main class="dark">
       <canvas></canvas>
       <div id="tags"></div>
       <div id="legend">
@@ -64,6 +66,19 @@
       </div>
       <div id="narration">
         <button id="verdictBar" type="button" aria-controls="inspector"></button>
+        <section id="tour" aria-label="Introduction" hidden>
+          <div class="tour-head"><span id="tourStep"></span><button id="tourSkip" type="button">Skip intro</button></div>
+          <div aria-live="polite"><h2 id="tourTitle"></h2><p id="tourText"></p></div>
+          <div id="tourBars" class="bars"></div>
+          <div id="tourOwn" hidden>
+            <pre tabindex="0" aria-label="How to monitor your own tracker">pip install stonesoup-webgpu
+
+from stonesoup_webgpu import monitor
+monitor(tracker)  <span># your Stone Soup tracker</span></pre>
+            <a href="https://github.com/MaxMil45/StoneSoup#use-it-on-your-own-tracker">Read how to use it on your own tracker</a>
+          </div>
+          <div id="tourActions"></div>
+        </section>
         <section id="story" aria-labelledby="storyTitle" hidden>
           <button id="storyClose" type="button" aria-label="Dismiss story">×</button>
           <h2 id="storyTitle"></h2>

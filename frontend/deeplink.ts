@@ -11,3 +11,10 @@ export function parseDeepLink(search: string): DeepLink {
   if (tracker === "a" || tracker === "b") link.tracker = tracker;
   return link;
 }
+
+// The introduction plays only for a bare address, so every link that names something opens exactly that.
+const LINK_PARAMETERS = ["recording", "producer", "renderer", "oit", "frame", "tracker", "track"];
+export function tourWanted(search: string, mode: string | undefined, embedded: boolean) {
+  const params = new URLSearchParams(search);
+  return !mode && !embedded && (params.has("tour") || !LINK_PARAMETERS.some((name) => params.has(name)));
+}

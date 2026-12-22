@@ -25,4 +25,5 @@ export const state = {
   labelChoice: undefined as boolean | undefined,
   speed: 1,
   cvdPalette: false,
+  touring: false,
 };

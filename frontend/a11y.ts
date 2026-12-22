@@ -69,5 +69,5 @@ export const KEYBOARD_SHORTCUTS: [string, string][] = [
   ["T", "Toggle ground truth overlay"],
   ["[ / ]", "Previous or next story caption"],
   ["?", "Open or close this shortcuts list"],
-  ["Esc", "Close this list or the details"],
+  ["Esc", "Close this list or the details, or skip the introduction"],
 ];

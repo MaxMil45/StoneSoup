@@ -1,7 +1,8 @@
 import { cam, fit, initCamera, reset } from "./camera.ts";
 import { createCanvas2DRenderer } from "./canvas2d.ts";
-import { connect, kernel } from "./connection.ts";
+import { connect, connectWhenAllowed, kernel } from "./connection.ts";
 import { ViewerController, type ViewerRenderer } from "./controller.ts";
+import { tourWanted } from "./deeplink.ts";
 import { button, el, replaceCanvas, showFailure, viewerMode } from "./dom.ts";
 import { initStory, showStory } from "./captions.ts";
 import { initInspector, inspect } from "./inspector.ts";
@@ -10,13 +11,17 @@ import { initPlayback, playback } from "./playback.ts";
 import { createWebGPURenderer } from "./renderer.ts";
 import { initSession } from "./session.ts";
 import { state } from "./state.ts";
+import { initTour, startTour } from "./tour.ts";
 
 initCamera();
 initInspector();
 initPlayback();
 initStory();
 initSession();
+initTour();
 if (viewerMode === "kernel") kernel();
+const touring = tourWanted(location.search, viewerMode, window.self !== window.top);
+if (touring) void startTour();
 // The 3D view is always dark, so what lies over it keeps the dark colours in a light theme.
 const dark = (on: boolean) => document.querySelector("main")!.classList.toggle("dark", on);
 
@@ -49,6 +54,7 @@ async function boot() {
 
   let renderer: ViewerRenderer;
   if (forced2d) {
+    dark(false);
     renderer = createCanvas2DRenderer();
     showFallbackBanner(
       "2D",
@@ -61,7 +67,6 @@ async function boot() {
           `${lostReason} · Switched to top-down Canvas 2D fallback (WebGPU works in Chrome and Edge)`,
         );
       });
-      dark(true);
       el("rendererBadge").textContent = "WEBGPU";
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -74,7 +79,7 @@ async function boot() {
   active.controller = new ViewerController(renderer, {
     connect: () => {
       if (viewerMode !== "kernel" && viewerMode !== "file" && viewerMode !== "widget" &&
-          !new URLSearchParams(location.search).get("recording")) connect();
+          !new URLSearchParams(location.search).get("recording")) void (touring ? connectWhenAllowed() : connect());
     },
     inspect,
     playback,

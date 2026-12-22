@@ -53,8 +53,8 @@ function step(direction: -1 | 1) {
 export function showStory() {
   const s = activeStory();
   const card = el("story"), bar = el("caption");
-  card.hidden = !s || dismissed === raw;
-  bar.hidden = !s?.captions.length;
+  card.hidden = !s || state.touring || dismissed === raw;
+  bar.hidden = state.touring || !s?.captions.length;
   if (!s) return;
   if (el("storyTitle").textContent !== s.title) {
     el("storyTitle").textContent = s.title;

@@ -754,6 +754,50 @@ try {
   assert.equal(await pMobile.evaluate(() => document.activeElement?.id), "drawerBtn");
   assert.deepEqual(mobileErrors, []);
   await ctxMobile.close();
+  // A tracker running on this computer comes before the introduction.
+  const local = await browser.newPage({ viewport: { width: 1360, height: 860 } });
+  await local.goto(root);
+  await local.waitForFunction(() => document.querySelector("#status").textContent.includes("LIVE"), null, { timeout: 30000 });
+  assert.equal(await local.isVisible("#tour"), false);
+  await local.close();
+  server.kill();
+  // The introduction: a bare address plays it, each step shows what its words claim, and skipping leaves the viewer.
+  for (const [viewport, query] of [
+    [{ width: 1360, height: 860 }, ""], [{ width: 390, height: 844 }, ""], [{ width: 1360, height: 860 }, "?tour&renderer=2d"],
+  ]) {
+    const intro = await browser.newPage({ viewport });
+    const introErrors = [];
+    intro.on("pageerror", (e) => introErrors.push(e.message));
+    const primary = "#tourActions button:first-child";
+    await intro.goto(root + query);
+    await intro.waitForSelector("#tour", { timeout: 30000 });
+    assert.equal(await intro.textContent("#tourTitle"), "Is this tracker telling the truth?");
+    await runAxeOn(intro, "introduction");
+    // It plays by itself up to the alert.
+    await intro.waitForFunction(() => document.querySelector("#tourTitle").textContent === "Confidently wrong", null, { timeout: 60000 });
+    await intro.waitForFunction(() => document.querySelector("#time").textContent === "35.00 s", null, { timeout: 60000 });
+    assert.match(await intro.textContent("#state"), /TRACKER A.*HIGH ANIS/);
+    await intro.waitForFunction(() => /5\.8 m.*38\.1 m/.test(document.querySelector("#tourBars").textContent));
+    await intro.click(primary);
+    assert.equal(await intro.textContent("#tourTitle"), "Same measurements, honest answer");
+    await intro.waitForFunction(() => /TRACKER B.*NOMINAL/.test(document.querySelector("#state").textContent));
+    assert.equal(await intro.textContent("#time"), "35.00 s");
+    await intro.focus(primary);
+    await intro.keyboard.press("Enter");
+    assert.equal(await intro.isVisible("#tourOwn"), true);
+    await runAxeOn(intro, "introduction end");
+    await intro.keyboard.press("Enter");
+    assert.equal(await intro.isVisible("#tour"), false);
+    await intro.waitForSelector("#story");
+    assert.match(await intro.textContent("#status"), /FILE/);
+    // It can be played again, and Escape leaves it.
+    await intro.click("#intro");
+    await intro.waitForSelector("#tour");
+    await intro.keyboard.press("Escape");
+    assert.equal(await intro.isVisible("#tour"), false);
+    assert.deepEqual(introErrors, []);
+    await intro.close();
+  }
   // The guided examples: every link opens at the documented frame and tracker in both renderers, and the
   // rendered page's links are reachable with the Tab key.
   const tour = await browser.newPage({ viewport: { width: 1360, height: 860 } });

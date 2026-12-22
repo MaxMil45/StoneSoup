@@ -288,12 +288,12 @@ export function createCanvas2DRenderer(): ViewerRenderer {
           ctx.moveTo(tx, ty - 6);
           ctx.lineTo(tx, ty + 6);
           ctx.stroke();
-          tags.push(`<span class="selected" style="left:${tx + 8}px;top:${ty - 8}px;color:${truthColor}">✛ TRUTH</span>`);
+          tags.push(`<span class="selected" style="left:${tx + 8}px;top:${ty - 8}px;color:${truthColor}">${state.touring ? "True position" : "✛ TRUTH"}</span>`);
         }
 
         if (isSelected) {
           tags.push(
-            `<span class="selected" style="left:${x}px;top:${y}px">${labelText(nameOf(t.id))} · ${Math.round(t.mean[4])} m</span>`,
+            `<span class="selected" style="left:${state.touring ? Math.min(x, w - 178) : x}px;top:${state.touring ? y - 34 : y}px">${state.touring ? "Tracker's estimate" : `${labelText(nameOf(t.id))} · ${Math.round(t.mean[4])} m`}</span>`,
           );
         } else if (showLabels && x > -80 && x < w + 80 && y > -20 && y < h + 20) {
           tags.push(`<span class="track" style="left:${x + 6}px;top:${y - 6}px">${labelText(nameOf(t.id))}</span>`);

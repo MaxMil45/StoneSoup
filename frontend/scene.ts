@@ -286,12 +286,17 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
   const actual = focus && frame?.truth?.[frame.tracks.indexOf(focus)];
   if (state.showTruth && actual) {
     const truth = pos(actual);
-    label(truth, "✛ TRUTH", undefined, 0, false, false, "real");
+    if (state.touring) {
+      const estimate = pos(focus.mean), error = Math.hypot(...truth.map((x, i) => x - estimate[i]));
+      const apart = error > 0.2 * cam.range;
+      label(truth, "True position", undefined, apart ? 0 : -0.03 * cam.range, false, false, "real");
+      if (apart) label(truth.map((x, i) => 0.9 * x + 0.1 * estimate[i]), Math.round(error) + " m off", undefined, -0.1 * cam.range, false, false, "real");
+    } else label(truth, "✛ TRUTH", undefined, 0, false, false, "real");
   }
   if (focus) {
     const center = pos(focus.mean);
-    label(center, nameOf(focus.id) + " · " + Math.round(center[2]) + " m",
-      focus.id, 3 * Math.sqrt(eigen(focus.cov)[0]));
+    label(center, state.touring ? "Tracker's estimate" : nameOf(focus.id) + " · " + Math.round(center[2]) + " m",
+      focus.id, (state.touring && focus.flags & 1 ? 4.5 : 3) * Math.sqrt(eigen(focus.cov)[0]));
   }
   for (const t of tracks) {
     ground[0] = p[0] = t.mean[0];

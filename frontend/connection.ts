@@ -4,6 +4,7 @@ import { type Frame } from "./history.ts";
 import { mergeLabels, showSource } from "./metadata.ts";
 import { LiveDecodeTracker } from "./recording.ts";
 import { history, state } from "./state.ts";
+import { yieldToLive } from "./tour.ts";
 
 const decodeTracker = new LiveDecodeTracker();
 
@@ -24,6 +25,7 @@ export function connect() {
     state.metadataPending = true;
     state.liveMetadata = {};
     showSource();
+    yieldToLive();
     void refresh();
   };
   async function refresh() {
@@ -63,7 +65,7 @@ export function connect() {
   };
   ws.onclose = () => {
     state.connected = false;
-    if (!state.renderFailed && !state.recorded) {
+    if (!state.renderFailed && !state.recorded && !state.touring) {
       el("notice").textContent = "No producer at " + new URL(ws.url).host +
         " - retrying. Open a sample, drop an .ssr recording, or start a producer";
       el("notice").hidden = false;
@@ -92,6 +94,26 @@ function acceptFrame(data: unknown) {
     if (!state.renderFailed && !state.recorded) el("notice").hidden = true;
     history.push(frame);
     slider.max = String(history.frames.length - 1);
+}
+
+// Chrome and Edge ask before a public page may reach this computer. Nobody should meet that question before they
+// know what the page is, so while it would be asked, connecting waits for the Connect tracker button.
+export async function connectWhenAllowed() {
+  if (!/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(location.hostname))
+    for (const name of ["loopback-network", "local-network-access"])
+      try {
+        const { state: answer } = await navigator.permissions.query({ name: name as PermissionName });
+        if (answer !== "prompt") break;
+        const ask = el("connect") as HTMLButtonElement;
+        ask.hidden = false;
+        ask.onclick = () => {
+          ask.hidden = true;
+          if (!state.recorded) el("notice").textContent = "Connecting to 127.0.0.1:8765";
+          connect();
+        };
+        return;
+      } catch { /* This browser does not know the name, so it does not ask. */ }
+  connect();
 }
 
 export function kernel() {
