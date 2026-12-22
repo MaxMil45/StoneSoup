@@ -1,4 +1,4 @@
-import { cam, fit, initCamera, reset } from "./camera.ts";
+import { cam, fit, follow, initCamera, reset } from "./camera.ts";
 import { createCanvas2DRenderer } from "./canvas2d.ts";
 import { connect, connectWhenAllowed, kernel } from "./connection.ts";
 import { ViewerController, type ViewerRenderer } from "./controller.ts";
@@ -87,6 +87,8 @@ async function boot() {
     fit: (frame) => {
       showStory();
       fit(frame);
+      // A single live target would leave the picture at once.
+      if (!state.recorded && frame.tracks.length === 1) follow(true, false);
     },
     reset,
     isDemo,

@@ -22,10 +22,10 @@ export const cam = {
 // Screen positions (x, y, id) of the drawn tracks. The scene writes them and clicks read them.
 export const picks = { points: new Float64Array(3 * 1024), size: 0 };
 
-export function follow(on: boolean) {
+export function follow(on: boolean, closer = on) {
   state.following = on;
   button("follow").ariaPressed = String(on);
-  if (on) cam.range = 1550 * cam.baseScale;
+  if (closer) cam.range = 1550 * cam.baseScale;
 }
 
 export function fit(frame: Frame) {
@@ -42,7 +42,9 @@ export function fit(frame: Frame) {
   });
   // Keep the camera outside the largest covariance shell.
   const minimum = 1.5 * Math.max(0, ...sizes);
-  const radius = Math.max(2, frame.tracks.length === 1 ? minimum : 0, ...positions.map(p =>
+  // One track on its own also gets room for the way it goes in 1.5 seconds.
+  const only = frame.tracks.length === 1 ? frame.tracks[0] : undefined;
+  const radius = Math.max(2, only ? Math.max(minimum, 1.5 * Math.hypot(only.mean[1], only.mean[3], only.mean[5])) : 0, ...positions.map(p =>
     Math.hypot(...p.map((v, i) => v - cam.target[i]))));
   cam.range = radius * 2.8;
   const w = canvas.clientWidth;
