@@ -2,27 +2,21 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="description" content="See whether a Stone Soup tracker can be trusted while it runs: live 3D uncertainty and an alert when it is overconfident." />
     <link rel="icon" href="data:," />
-    <title>Stone Soup · ENU viewer</title>
+    <title>StoneSoup WebGPU · live tracker monitor</title>
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
     <header>
-      <svg
-        width="36"
-        height="36"
-        viewBox="0 0 36 36"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.6"
-        aria-hidden="true"
-      >
+      <svg width="28" height="28" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
         <path d="M2 13 18 4 34 13 18 22Z M2 19 18 28 34 19 M2 25 18 34 34 25" />
         <circle cx="18" cy="13" r="2" fill="currentColor" />
       </svg>
-      <h1>Stone Soup</h1><small id="rendererBadge">WEBGPU</small
-      ><small id="scenario">UNKNOWN SOURCE</small><small id="ended" role="status"></small><span class="spacer"></span>
+      <h1>StoneSoup WebGPU</h1>
+      <small id="scenario">UNKNOWN SOURCE</small><small id="ended" role="status"></small>
+      <span class="spacer"></span>
       <select id="samples" aria-label="Open a sample recording">
         <option value="">Samples</option>
         <option value="manoeuvre.ssr">Manoeuvre · constant velocity vs turn-aware</option>
@@ -35,20 +29,25 @@
         <option value="compare.ssr">Two trackers · process noise</option>
         <option value="crossing.ssr">Crossing · two trackers, detections</option>
       </select>
-      <button id="save" disabled>Save session</button
-      ><button id="open">Open session</button
-      ><button id="drawerBtn" type="button" aria-expanded="false" aria-controls="inspector" aria-label="Toggle inspector">Inspector</button>
+      <span id="files"><button id="open" title="Open an .ssr recording">Open session</button
+      ><button id="save" title="Save the review window as an .ssr recording" disabled>Save session</button></span
+      ><button id="drawerBtn" type="button" aria-expanded="false" aria-controls="inspector">Details</button>
       <input type="file" hidden id="file" accept=".ssr" />
-      <span id="status">Connecting</span><span class="stat"><b id="count">—</b> TRACKS</span>
-      <span class="stat"><b id="perf">—</b> MS P95</span>
+      <span class="stat"><b id="count">—</b> tracks</span>
+      <span class="stat" title="95th percentile of the last 120 frame intervals"><b id="perf">—</b> ms P95</span>
+      <span id="engine"><span id="status">Connecting</span><small id="rendererBadge">WEBGPU</small></span>
     </header>
     <main>
       <canvas></canvas>
       <div id="tags"></div>
       <div id="legend">
+        <div><i class="one"></i> 1σ <i class="two"></i> 2σ uncertainty
+          <button class="term" popovertarget="def-sigma" aria-label="What is σ?">?</button></div>
+        <div><em>◆</em> <span>Alert: overconfident</span></div>
+        <div class="truth-key"><span class="cross">✛</span> True position</div>
         <div id="credit"></div>
-        LOCAL ENU &nbsp; / &nbsp; <span id="extent">5 × 5 KM</span><br /><i></i> 1σ &nbsp; ◎ 2σ &nbsp;
-        <em>◌</em> ANIS ALERT<br /><span id="scale" role="img" aria-label="Distance scale"><b id="scaleBar"></b> <span id="scaleText"></span></span>
+        <div><span id="extent">Grid 100 m</span> · <span title="East, north and up in metres from the scene origin">local ENU</span></div>
+        <span id="scale" role="img" aria-label="Distance scale"><b id="scaleBar"></b> <span id="scaleText"></span></span>
       </div>
       <div id="fallbackInfo" role="status" hidden></div>
       <div id="notice">Waiting for telemetry…</div>
@@ -60,20 +59,23 @@
         <button id="follow" aria-pressed="false">Follow</button>
         <button id="fit">Fit view</button>
         <button id="reset">Reset view</button>
-        <button id="palette" aria-pressed="false" title="Colour-vision-safe palette">CVD</button>
+        <button id="palette" aria-pressed="false" title="Colour-vision-safe palette">Colour-safe</button>
         <button id="helpBtn" aria-label="Keyboard shortcuts" aria-haspopup="dialog" title="Keyboard shortcuts (?)">?</button>
       </div>
-      <section id="story" aria-labelledby="storyTitle" hidden>
-        <button id="storyClose" type="button" aria-label="Dismiss story">×</button>
-        <h2 id="storyTitle"></h2>
-        <p id="storyQuestion"></p>
-      </section>
-      <div id="caption" role="group" aria-label="Story captions" hidden>
-        <button id="captionPrev" type="button" aria-label="Previous caption" title="Previous caption ([)">‹</button>
-        <div id="captionText" role="status"></div>
-        <button id="captionNext" type="button" aria-label="Next caption" title="Next caption (])">›</button>
+      <div id="narration">
+        <button id="verdictBar" type="button" aria-controls="inspector"></button>
+        <section id="story" aria-labelledby="storyTitle" hidden>
+          <button id="storyClose" type="button" aria-label="Dismiss story">×</button>
+          <h2 id="storyTitle"></h2>
+          <p id="storyQuestion"></p>
+        </section>
+        <div id="caption" role="group" aria-label="Story captions" hidden>
+          <button id="captionPrev" type="button" aria-label="Previous caption" title="Previous caption ([)">‹</button>
+          <div id="captionText" role="status"></div>
+          <button id="captionNext" type="button" aria-label="Next caption" title="Next caption (])">›</button>
+        </div>
+        <div id="motion"></div>
       </div>
-      <div id="motion"></div>
       <div id="shortcuts" role="dialog" aria-modal="true" aria-labelledby="shortcutsTitle" hidden>
         <div class="shortcuts-card">
           <div class="shortcuts-head">
@@ -86,71 +88,94 @@
     </main>
     <aside id="inspector" aria-label="Track inspector">
       <div class="drawer-head">
-        <span>TRACK INSPECTOR</span>
+        <h2>Details</h2>
         <button id="closeDrawer" type="button" aria-label="Close inspector">×</button>
       </div>
       <section>
-        TRACK INSPECTOR<select aria-label="Track" id="pick"></select>
+        <select aria-label="Track" id="pick"></select>
+        <div id="verdict">
+          <h2 id="verdictTitle"></h2>
+          <div id="plain"></div>
+          <div id="verdictBars" class="bars"></div>
+        </div>
         <div id="state"></div>
-        <div id="plain" class="key"></div>
-        <div id="compare">
-          <div id="filters">
-            <div class="key" id="filterTitle">3D ERROR · SELECT FILTER</div>
-            <div class="filters">
-              <button id="ekf" aria-pressed="true">EKF</button
-              ><button id="ukf" aria-pressed="false">UKF</button>
-            </div>
-            <div id="summary" hidden></div>
-            <div class="key" id="delta"></div>
+      </section>
+      <section id="compare">
+        <div id="filters">
+          <h3 id="filterTitle">3D ERROR · SELECT FILTER</h3>
+          <div class="filters">
+            <button id="ekf" aria-pressed="true">EKF</button
+            ><button id="ukf" aria-pressed="false">UKF</button>
           </div>
-          <div id="nees"></div>
-          <div id="anees"></div>
-          <div class="key" id="bounds"></div>
-          <div class="key" id="scene" hidden></div>
+          <div class="key" id="delta"></div>
+          <table id="summary" aria-label="Tracker comparison" hidden></table>
         </div>
       </section>
-      <section>
-        MEAN STATE
-        <table id="meanState" aria-label="Mean state in ENU coordinates">
-          <thead>
-            <tr>
-              <th scope="col">Axis</th>
-              <th scope="col">m</th>
-              <th scope="col">m/s</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </section>
-      <section>
-        POSITION EIGENVALUES · m²
-        <div id="eig"></div>
-      </section>
-      <section>
-        INNOVATION · 95% χ²
-        <div id="metrics"></div>
+      <section class="needs-track">
+        <h3>Trend</h3>
         <div class="filters" id="modes">
-          <button aria-pressed="true">ANIS</button>
-          <button aria-pressed="false" disabled>NEES</button>
-          <button aria-pressed="false" disabled>Error</button>
-          <button aria-pressed="false" disabled>GOSPA</button>
+          <button aria-pressed="true" title="Average measurement surprise">ANIS</button>
+          <button aria-pressed="false" title="Error against truth, in the filter's own uncertainty" disabled>NEES</button>
+          <button aria-pressed="false" title="3D position error in metres" disabled>Error</button>
+          <button aria-pressed="false" title="One score for the whole scene" disabled>GOSPA</button>
         </div>
         <svg id="plot" viewBox="0 0 220 68" role="img" aria-labelledby="plotKey" aria-describedby="plotSummary"></svg>
         <div class="key" id="plotKey">ANIS</div>
+        <div class="key" id="plotHelp"></div>
         <div class="key" id="plotSummary"></div>
       </section>
-      <section id="trackTableSection">
-        TRACKS
+      <details id="numbers" open>
+        <summary>All numbers</summary>
+        <section class="needs-track">
+          <h3>Innovation · 95% χ²</h3>
+          <div id="metrics"></div>
+          <div class="terms">What is
+            <button class="term" popovertarget="def-nis">NIS</button>
+            <button class="term" popovertarget="def-anis">ANIS</button>
+          </div>
+        </section>
+        <section id="truthNumbers">
+          <h3>Against ground truth</h3>
+          <div id="nees"></div>
+          <div id="anees"></div>
+          <div id="bounds"></div>
+          <div id="scene" hidden></div>
+          <div class="terms">What is
+            <button class="term" popovertarget="def-nees">NEES</button>
+            <button class="term" popovertarget="def-anees">ANEES</button>
+            <button class="term" popovertarget="def-gospa">GOSPA</button>
+          </div>
+        </section>
+        <section class="needs-track">
+          <h3>Mean state</h3>
+          <table id="meanState" aria-label="Mean state in ENU coordinates">
+            <thead>
+              <tr>
+                <th scope="col">Axis</th>
+                <th scope="col">m</th>
+                <th scope="col">m/s</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </section>
+        <section class="needs-track">
+          <h3>Position eigenvalues · m² <button class="term" popovertarget="def-sigma" aria-label="What are these?">?</button></h3>
+          <div id="eig"></div>
+        </section>
+      </details>
+      <section id="trackTableSection" class="needs-track">
+        <h3>Tracks</h3>
         <div class="track-table-wrap">
           <table id="trackTable" aria-label="Tracked targets">
             <thead>
               <tr>
-                <th scope="col" aria-sort="ascending"><button type="button" data-sort="id">ID</button></th>
-                <th scope="col" aria-sort="none"><button type="button" data-sort="label">Label</button></th>
-                <th scope="col" aria-sort="none"><button type="button" data-sort="nis">NIS</button></th>
-                <th scope="col" aria-sort="none"><button type="button" data-sort="anis">ANIS</button></th>
-                <th scope="col" aria-sort="none"><button type="button" data-sort="nees">NEES</button></th>
-                <th scope="col" aria-sort="none"><button type="button" data-sort="alert">State</button></th>
+                <th scope="col" aria-sort="ascending"><button type="button" data-sort="id" title="Track ID">ID</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="label" title="Track label">Label</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="nis" title="Surprise of the latest measurement">NIS</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="anis" title="Average surprise over up to 10 measurements">ANIS</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="nees" title="Error against truth in the filter's own uncertainty">NEES</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="alert" title="Alert state">State</button></th>
               </tr>
             </thead>
             <tbody id="trackTableBody"></tbody>
@@ -160,6 +185,7 @@
       <div class="help">
         Drag to orbit · Shift-drag to pan<br />Scroll to zoom · Click to inspect · Press ? for shortcuts
       </div>
+      <div id="fileActions"></div>
       <button id="report" disabled>Save HTML report</button>
       <button id="export" disabled>Export track CSV</button>
     </aside>
@@ -197,6 +223,12 @@
         ›</button
       ><button id="live">● LIVE</button>
     </footer>
+    <div popover id="def-sigma" class="def"><b>σ (sigma)</b> A filter's estimate is a cloud, not a point, and σ is the size of that cloud: one standard deviation. If the filter is right, the target is inside the 1σ shell 20% of the time, inside 2σ 74% and inside 3σ 97%. The three eigenvalues are σ² along the cloud's own axes.</div>
+    <div popover id="def-nis" class="def"><b>NIS</b> Normalised innovation squared: how surprising the latest measurement was. It is the gap between measurement and prediction, in units of the uncertainty the filter predicted, squared. For a 3D measurement a consistent filter averages 3 and stays below 7.81 95% of the time. It needs no ground truth.</div>
+    <div popover id="def-anis" class="def"><b>ANIS</b> The average of up to the last 10 NIS values. One surprise can be bad luck. A high average means the filter is overconfident, and the alert fires when it passes the 95% limit. A consistent filter still crosses the limit now and then, because 5% of the time is chance. It needs no ground truth.</div>
+    <div popover id="def-nees" class="def"><b>NEES</b> Normalised estimation error squared: the real error in units of the filter's own uncertainty, squared. Above the range, the filter is more wrong than it believes. Below it, the filter is more careful than it needs to be. It needs ground truth, so it is for simulations and test ranges.</div>
+    <div popover id="def-anees" class="def"><b>ANEES</b> The average NEES of all the tracks matched to truth at this moment, with the range that 95% of consistent filters would fall in.</div>
+    <div popover id="def-gospa" class="def"><b>GOSPA</b> One distance for the whole scene: how far the tracks are from the truth, plus a penalty for each missed target and each false track. Lower is better.</div>
     <script type="module" src="/main.ts"></script>
   </body>
 </html>

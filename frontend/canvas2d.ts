@@ -54,8 +54,8 @@ export function createCanvas2DRenderer(): ViewerRenderer {
       const spanM = Math.max(10, cam.range * 1.15);
       const scale = Math.min(w, h) / spanM; // CSS pixels per metre
       showScale(scale);
-      const cx = w / 2,
-        cy = h / 2;
+      const cx = w / 2 + cam.shift[0],
+        cy = h / 2 - cam.shift[1];
       const toX = (east: number) => cx + (east - cam.target[0]) * scale;
       const toY = (north: number) => cy - (north - cam.target[1]) * scale;
 
@@ -82,15 +82,13 @@ export function createCanvas2DRenderer(): ViewerRenderer {
       // Adaptive metric East/North grid.
       const halfW = w / (2 * scale),
         halfH = h / (2 * scale);
-      const minE = cam.target[0] - halfW,
-        maxE = cam.target[0] + halfW;
-      const minN = cam.target[1] - halfH,
-        maxN = cam.target[1] + halfH;
+      const midE = cam.target[0] - cam.shift[0] / scale, midN = cam.target[1] - cam.shift[1] / scale;
+      const minE = midE - halfW,
+        maxE = midE + halfW;
+      const minN = midN - halfH,
+        maxN = midN + halfH;
       const step = niceStep(Math.max(halfW, halfH) * 2);
-      el("extent").textContent =
-        step * 5 >= 1000
-          ? `${((step * 5) / 1000).toFixed(step * 5 % 1000 ? 1 : 0)} × ${((step * 5) / 1000).toFixed(step * 5 % 1000 ? 1 : 0)} KM (2D)`
-          : `${Math.round(step * 5)} × ${Math.round(step * 5)} M (2D)`;
+      el("extent").textContent = "Grid " + (step >= 1000 ? step / 1000 + " km" : step + " m");
 
       ctx.strokeStyle = gridColor;
       ctx.lineWidth = 1;

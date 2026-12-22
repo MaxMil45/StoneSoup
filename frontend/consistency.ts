@@ -156,3 +156,15 @@ export function neesWords(t: Score) {
   if (t.nees > hi) return "error larger than the filter believes";
   return t.nees < lo ? "conservative: uncertainty larger than the error" : "";
 }
+
+// The headline over those words: can this track's uncertainty be trusted right now? Same flags and band again.
+export type Verdict = { tone: "bad" | "warn" | "good" | "idle"; title: string; words: string };
+export function verdict(t: Score & { flags: number }, truth: boolean): Verdict {
+  const words = [stateWords(t.flags), truth ? neesWords(t) : ""].filter(Boolean).join("\n");
+  if (t.flags & 2) return { tone: "idle", title: "Predicting blind", words };
+  if (t.flags & 1) return { tone: "bad", title: "Don't trust this track", words };
+  if (truth && t.nees > band(t)[1]) return { tone: "warn", title: "Wrong, but no alert yet", words };
+  if (t.flags & 4) return { tone: "idle", title: "Can't be judged", words: words || "this update has no usable measurement score" };
+  if (truth && t.nees < band(t)[0]) return { tone: "good", title: "Cautious", words };
+  return { tone: "good", title: "Looks consistent", words: "measurements land where the filter expects them" };
+}

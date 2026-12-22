@@ -64,6 +64,7 @@ export function showStory() {
   if (bar.hidden) return;
   const at = captionMarks();
   const now = current(s, at);
+  bar.classList.toggle("active", now >= 0);
   const words = now < 0
     ? s.captions.length + (s.captions.length === 1 ? " caption" : " captions") + ". Press next to start."
     : "Caption " + (now + 1) + " of " + s.captions.length + ": " + s.captions[now].text;

@@ -236,18 +236,24 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
   button("labels").ariaPressed = String(showLabels);
   occupied.clear();
   let bracketed = 0;
-  function label(p: number[], text: string, id?: number, radius = 0, secondary = false, always = false) {
+  function label(p: number[], text: string, id?: number, radius = 0, secondary = false, always = false, kind = "") {
     for (let i = 0; i < 3; i++) v[i] = p[i] - eye[i];
     const z = dot(v, forward);
     if (z <= 0) return;
-    const x = w / 2 + (dot(v, cam.right) * focal) / z,
-      y = h / 2 - (dot(v, cam.up) * focal) / z;
+    let x = w / 2 + cam.shift[0] + (dot(v, cam.right) * focal) / z;
+    let y = h / 2 - cam.shift[1] - (dot(v, cam.up) * focal) / z;
     if (id !== undefined) {
       picks.points[picks.size++] = x;
       picks.points[picks.size++] = y;
       picks.points[picks.size++] = id;
     }
     if (!text) return;
+    // Keep the name of the selected track, and of the truth, whole at the right edge.
+    const right = w - 34 - 7 * text.length;
+    if (x < w && x > right && (kind || (id !== undefined && !secondary))) {
+      x = right;
+      if (!kind) y -= 16;
+    }
     const top = y - 18 - (radius * focal) / z;
     if ((showLabels || always) && x > -300 && x < w && top > -30 && top < h) {
       // Reserve small cells for the selected tag and scene annotations first.
@@ -263,7 +269,7 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
     } else if (secondary) return;
     tags +=
       '<span class="' +
-      (secondary ? "track" : id !== undefined ? "selected" : "") +
+      (kind || (secondary ? "track" : id !== undefined ? "selected" : "")) +
       '" style="left:' +
       (x + 10) +
       "px;top:" +
@@ -280,7 +286,7 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
   const actual = focus && frame?.truth?.[frame.tracks.indexOf(focus)];
   if (state.showTruth && actual) {
     const truth = pos(actual);
-    label(truth, "✛ TRUTH");
+    label(truth, "✛ TRUTH", undefined, 0, false, false, "real");
   }
   if (focus) {
     const center = pos(focus.mean);

@@ -3,7 +3,7 @@ import { createCanvas2DRenderer } from "./canvas2d.ts";
 import { connect, kernel } from "./connection.ts";
 import { ViewerController, type ViewerRenderer } from "./controller.ts";
 import { button, el, replaceCanvas, showFailure, viewerMode } from "./dom.ts";
-import { initStory } from "./captions.ts";
+import { initStory, showStory } from "./captions.ts";
 import { initInspector, inspect } from "./inspector.ts";
 import { isDemo, nameOf } from "./metadata.ts";
 import { initPlayback, playback } from "./playback.ts";
@@ -17,6 +17,8 @@ initPlayback();
 initStory();
 initSession();
 if (viewerMode === "kernel") kernel();
+// The 3D view is always dark, so what lies over it keeps the dark colours in a light theme.
+const dark = (on: boolean) => document.querySelector("main")!.classList.toggle("dark", on);
 
 function showFallbackBanner(badge: string, reason: string) {
   el("rendererBadge").textContent = badge;
@@ -32,6 +34,7 @@ async function boot() {
   const switchToCanvas = (reason: string, badge = "2D FALLBACK") => {
     try {
       replaceCanvas();
+      dark(false);
       const fallback = createCanvas2DRenderer();
       state.renderFailed = false;
       if (state.recorded || state.connected) el("notice").hidden = true;
@@ -58,6 +61,7 @@ async function boot() {
           `${lostReason} · Switched to top-down Canvas 2D fallback (WebGPU works in Chrome and Edge)`,
         );
       });
+      dark(true);
       el("rendererBadge").textContent = "WEBGPU";
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -74,7 +78,11 @@ async function boot() {
     },
     inspect,
     playback,
-    fit,
+    // The story card takes its place first, so the tracks are framed clear of it.
+    fit: (frame) => {
+      showStory();
+      fit(frame);
+    },
     reset,
     isDemo,
     baseScale: () => cam.baseScale,

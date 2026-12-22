@@ -8,6 +8,14 @@ export let canvas = document.querySelector("canvas")!;
 export const pick = el("pick") as HTMLSelectElement;
 export const slider = document.querySelector<HTMLInputElement>("input[type=range]")!;
 
+// Per-browser conveniences. Storage can be blocked, and the viewer works the same without it.
+export function remember(key: string, value: string) {
+  try { localStorage.setItem("stonesoup-" + key, value); } catch { /* blocked */ }
+}
+export function recall(key: string) {
+  try { return localStorage.getItem("stonesoup-" + key); } catch { return null; }
+}
+
 const canvasListeners: ((next: HTMLCanvasElement) => void)[] = [];
 
 export function onCanvasChange(listener: (next: HTMLCanvasElement) => void) {

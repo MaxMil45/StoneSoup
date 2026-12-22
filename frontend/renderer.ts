@@ -174,10 +174,10 @@ export async function createWebGPURenderer(
         const eye = cam.target.map((x, i) => x - cam.range * forward[i]);
         const focal = Math.min(w, h) * 1.03;
         uniforms.set(eye);
-        uniforms[4] = cam.right[0];
-        uniforms[5] = cam.right[1];
+        // Adding a little of the forward axis shifts the picture after the perspective divide.
+        uniforms.set(cam.right.map((v, i) => v + (forward[i] * cam.shift[0]) / focal), 4);
         uniforms[7] = (2 * focal) / w;
-        uniforms.set(cam.up, 8);
+        uniforms.set(cam.up.map((v, i) => v + (forward[i] * cam.shift[1]) / focal), 8);
         uniforms[11] = (2 * focal) / h;
         uniforms.set(forward, 12);
         uniforms[15] = cam.range; // The shader weights volumes by distance relative to this

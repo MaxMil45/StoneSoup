@@ -193,7 +193,7 @@ try {
   await page.waitForFunction(() => document.querySelector("#ekf").textContent === "Nominal");
   await page.locator("input[type=range]").fill("2");
   await page.waitForFunction(() => document.querySelector("#pick").options.length > 0);
-  assert.match(await page.innerText("#summary"), /ANEES [0-9.]+/);
+  assert.match(await page.innerText("#summary"), /ANEES\s+[0-9.]+/);
   assert.equal(await page.textContent("#ukf"), "High Q");
   await page.click("#ukf");
   await page.waitForFunction(() => document.querySelector("#pick").options.length === 0);
@@ -219,7 +219,7 @@ try {
     buffer: Buffer.concat([header, meta, packet]) };
   await page.setInputFiles("#file", labelled);
   await page.waitForFunction(() => document.querySelector("#state").textContent.includes("COASTING"));
-  assert.match(await page.textContent("#plain"), /^no measurement: predicting/);
+  assert.match(await page.textContent("#plain"), /^No measurement: predicting/);
   assert.equal(await page.locator("#pick option").first().textContent(), "<b>TEST</b>");
   assert.equal(await page.getAttribute("#labels", "aria-pressed"), "true");
   assert.ok(await page.locator("#tags .track").count() > 0);

@@ -15,6 +15,8 @@ export const cam = {
   right: [] as number[],
   up: [] as number[],
   baseScale: 1,
+  // Moves the picture by this many CSS pixels right and up, like a shift lens, so nothing is stretched.
+  shift: [0, 0],
   origin: [0, 0, 0],
 };
 // Screen positions (x, y, id) of the drawn tracks. The scene writes them and clicks read them.
@@ -43,10 +45,13 @@ export function fit(frame: Frame) {
   const radius = Math.max(2, frame.tracks.length === 1 ? minimum : 0, ...positions.map(p =>
     Math.hypot(...p.map((v, i) => v - cam.target[i]))));
   cam.range = radius * 2.8;
-  const w = canvas.clientWidth, h = canvas.clientHeight;
+  const w = canvas.clientWidth;
+  // Centre the tracks in the part of the picture above the story and caption cards.
+  const covered = Math.min(el("narration").offsetHeight, 0.45 * canvas.clientHeight), h = canvas.clientHeight - covered;
+  cam.shift = [0, covered / 2];
   if (w && h && !isDemo()) {
     // Solve perspective projection for distance, leaving 10% at each edge.
-    const focal = Math.min(w, h) * 1.03;
+    const focal = Math.min(w, canvas.clientHeight) * 1.03;
     const { horizontal, vertical, forward } = cameraAxes();
     cam.range = Math.max(2.8 * minimum, 5.6, radius * 1.35);
     for (const [i, point] of positions.entries()) {
@@ -66,6 +71,7 @@ export function cameraAxes() {
 }
 export function reset() {
   follow(false);
+  cam.shift = [0, 0];
   cam.yaw = 0.27;
   cam.pitch = 0.74;
   cam.baseScale = 1;

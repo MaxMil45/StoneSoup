@@ -19,11 +19,15 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 - The 3D view draws covariance volumes as lit, translucent ellipsoids: a 2 sigma shell with its 1 sigma core inside, both outlined, and a glow that ends at 3 sigma. Opacity is now measured in standard deviations, so a 3 m volume is as solid as a 300 m one (it used to depend on metres, which left small volumes almost invisible). Size, shape and position are still exactly the covariance's. Alerting volumes are orange, banded and pulsing (still under `prefers-reduced-motion`) with brackets around them that are a fixed-size marker outside 3 sigma. With up to 64 tracks each one also gets its 2 sigma east/north ellipse on the ground. Lines have a width, trails and truth are drawn over the volumes, and the grid sits on round coordinates and fades with distance. The shader benchmark is level with 0.2.0.
 - **Fit view** leaves room for the volumes, not only for their centres.
+- The inspector opens with a verdict on the selected track in plain words ("Don't trust this track", "Wrong, but no alert yet", "Looks consistent" and so on) over bars for the ANIS against its limit and, with truth, the 2 sigma the filter claims against its real error. They use the same flags and bounds as the numbers, which are all still there: trackers are compared in a table, and NIS, NEES, bounds, mean state and eigenvalues sit under **All numbers**, open unless you close it. Each trend says what it shows, and NIS, ANIS, NEES, ANEES, GOSPA and sigma have a definition one click away.
+- Phones and short windows get their own layout: one row in the header, a scrolling row of view buttons, controls at least 38 px high, the verdict over the scene, the inspector as a sheet, and Open and Save session inside it. The header no longer wraps or crowds at any width.
+- Tracks are framed clear of the story and caption cards, and the name of the selected track stays inside the picture.
+- In a light theme the 3D view's own controls keep the dark colours they are drawn over, and the trend plot uses the theme's colours, which were too pale on white.
+- The bundle budget baseline moved to the measured sizes (JavaScript 30,003 to 35,456 gzip bytes, CSS 3,148 to 4,219) for the new shader, the verdict, the definitions and the phone layout. The build before was 32,094 and 3,370 bytes, and the 10% allowance is unchanged.
 
 ### Fixed
 
 - The camera no longer starts inside a large volume, which filled the screen with one colour (the GPS dropout sample at 34.5 s).
-
 - Story captions that share a frame are now all reachable. In the manoeuvre sample the caption for tracker A's first alert (33.5 s) was always replaced by tracker B's, also when A was selected, and the next button skipped B's.
 
 ## [0.2.0] - 2026-12-19
