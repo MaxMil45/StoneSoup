@@ -1,6 +1,6 @@
 # Wire and recording formats
 
-Byte-level specification for the live feed and for recordings. The [README](https://github.com/MaxMil45/StoneSoup/blob/main/README.md) covers using the viewer. All multi-byte integers and IEEE-754 floats are little-endian unless noted as raw ASCII bytes.
+Byte-level specification for the live feed and for recordings. [Using the viewer](https://github.com/MaxMil45/StoneSoup/blob/main/docs/viewer.md) covers the viewer itself. All multi-byte integers and IEEE-754 floats are little-endian unless noted as raw ASCII bytes.
 
 ## SS01 binary format
 

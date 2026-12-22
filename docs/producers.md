@@ -1,6 +1,6 @@
 # Writing a producer
 
-How to feed the viewer from your own code. For Stone Soup trackers, `monitor()` in the [README](https://github.com/MaxMil45/StoneSoup/blob/main/README.md#monitor-your-own-stone-soup-tracker) does this for you. Byte layouts are in [formats.md](formats.md).
+How to feed the viewer from your own code. For Stone Soup trackers, `monitor()` (see [Monitoring a Stone Soup tracker](https://github.com/MaxMil45/StoneSoup/blob/main/docs/monitor.md)) does this for you. Byte layouts are in [formats.md](formats.md).
 
 ## External producers
 
