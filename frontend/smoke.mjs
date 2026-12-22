@@ -454,7 +454,7 @@ try {
     context.drawImage(canvas, 0, 0);
     done([...context.getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data]);
   })));
-  const painted = (pixel) => Math.abs(pixel[0] - 6) + Math.abs(pixel[1] - 16) + Math.abs(pixel[2] - 25) > 12;
+  const painted = (pixel) => Math.abs(pixel[0] - 6) + Math.abs(pixel[1] - 16) + Math.abs(pixel[2] - 25) > 60;
   await page.setInputFiles("#file", overlap);
   await page.waitForFunction(() => document.querySelector("#count").textContent === "2");
   const pixel = await centre();

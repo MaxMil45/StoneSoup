@@ -15,7 +15,14 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - Plain-English readouts in the inspector, from the same flags and bounds as the numbers: "no measurement: predicting" when coasting, "overconfident: measurements fall outside the predicted uncertainty" on an ANIS alert, and with truth "error larger than the filter believes" or "conservative: uncertainty larger than the error" outside the NEES band.
 - Ground overlays and a scale bar: the optional metadata `overlays` (at most 32 entries and 4,096 points; `kind` `runway`, `coast`, `road`, `boundary` or `line`; `points` as `[lat, lon]` with an `origin`, or `points_enu_m` as `[east, north]`; optional `name`) is validated in Python (`stonesoup_webgpu_codec.normalize_overlays`) and TypeScript (`frontend/overlays.ts`), with invalid entries skipped and never raised. `monitor(..., overlays=)` and `pack_recording(..., overlays=)` accept it. WebGPU and Canvas 2D draw the lines on the ground plane under the tracks, styled by kind, and show a distance scale bar (1, 2 or 5 times a power of ten) that follows the zoom. A recording without overlays is unchanged.
 
+### Changed
+
+- The 3D view draws covariance volumes as lit, translucent ellipsoids: a 2 sigma shell with its 1 sigma core inside, both outlined, and a glow that ends at 3 sigma. Opacity is now measured in standard deviations, so a 3 m volume is as solid as a 300 m one (it used to depend on metres, which left small volumes almost invisible). Size, shape and position are still exactly the covariance's. Alerting volumes are orange, banded and pulsing (still under `prefers-reduced-motion`) with brackets around them that are a fixed-size marker outside 3 sigma. With up to 64 tracks each one also gets its 2 sigma east/north ellipse on the ground. Lines have a width, trails and truth are drawn over the volumes, and the grid sits on round coordinates and fades with distance. The shader benchmark is level with 0.2.0.
+- **Fit view** leaves room for the volumes, not only for their centres.
+
 ### Fixed
+
+- The camera no longer starts inside a large volume, which filled the screen with one colour (the GPS dropout sample at 34.5 s).
 
 - Story captions that share a frame are now all reachable. In the manoeuvre sample the caption for tracker A's first alert (33.5 s) was always replaced by tracker B's, also when A was selected, and the next button skipped B's.
 

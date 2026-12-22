@@ -29,6 +29,8 @@ export function follow(on: boolean) {
 export function fit(frame: Frame) {
   follow(false);
   const positions = frame.tracks.map(t => pos(t.mean));
+  // Leave room for the volumes themselves, not only their centres.
+  const sizes = frame.tracks.map(t => 2 * Math.sqrt(eigen(t.cov)[0]));
   if (state.showTruth && frame.truth)
     for (const row of frame.truth) if (row) positions.push(pos(row));
   if (!positions.length) return reset();
@@ -36,9 +38,9 @@ export function fit(frame: Frame) {
     const axis = positions.map(p => p[i]);
     return (Math.min(...axis) + Math.max(...axis)) / 2;
   });
-  // A single estimate still needs room for its covariance shell.
-  const minimum = frame.tracks.length === 1 ? 3 * Math.sqrt(eigen(frame.tracks[0].cov)[0]) : 0;
-  const radius = Math.max(2, minimum, ...positions.map(p =>
+  // Keep the camera outside the largest covariance shell.
+  const minimum = 1.5 * Math.max(0, ...sizes);
+  const radius = Math.max(2, frame.tracks.length === 1 ? minimum : 0, ...positions.map(p =>
     Math.hypot(...p.map((v, i) => v - cam.target[i]))));
   cam.range = radius * 2.8;
   const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -47,10 +49,11 @@ export function fit(frame: Frame) {
     const focal = Math.min(w, h) * 1.03;
     const { horizontal, vertical, forward } = cameraAxes();
     cam.range = Math.max(2.8 * minimum, 5.6, radius * 1.35);
-    for (const point of positions) {
-      const delta = point.map((x, i) => x - cam.target[i]);
-      const span = Math.max(Math.abs(dot(delta, horizontal)) / w,
-        Math.abs(dot(delta, vertical)) / h);
+    for (const [i, point] of positions.entries()) {
+      const delta = point.map((x, j) => x - cam.target[j]);
+      const size = Math.min(sizes[i] ?? 0, radius / 2);
+      const span = Math.max((Math.abs(dot(delta, horizontal)) + size) / w,
+        (Math.abs(dot(delta, vertical)) + size) / h);
       cam.range = Math.max(cam.range, focal * span / 0.4 - dot(delta, forward));
     }
   }
