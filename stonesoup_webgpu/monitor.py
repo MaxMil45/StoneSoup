@@ -418,7 +418,7 @@ class _Encoder:
         self.skipped = 0  # Tracks the latest scan could not draw
         self.warned: set = set()
         self.explain = explain
-        self.updates: list | None = None  # Set to a list to collect (time, key, NIS, DOF, sensor_id) per update
+        self.updates: list | None = None  # Set to a list to collect (seconds, key, NIS, DOF, sensor_id) per update
         self.misses: dict = {}
         self.causes = b""
         self.previous = None
@@ -478,10 +478,10 @@ class _Encoder:
                 out.append(state)
         return out[::-1]
 
-    def _observe(self, key, measurement, score, dof, stamp):
+    def _observe(self, key, measurement, score, dof, time):
         if self.updates is not None:
             sensor = (getattr(measurement, "metadata", None) or {}).get("sensor_id")
-            self.updates.append((stamp, key, score, dof, sensor))
+            self.updates.append((time, key, score, dof, sensor))
 
     def encode(self, tick, stamp, seconds, tracks, truths, scan=None):
         previous, self.previous = self.previous, stamp
@@ -587,7 +587,7 @@ class _Encoder:
                     scores[key] = score
                     self.noscore.discard(key)
                     if not held:
-                        self._observe(key, measurement, score, dof, state.timestamp)
+                        self._observe(key, measurement, score, dof, seconds + (state.timestamp - stamp).total_seconds())
             if stream is None:
                 self.stream = stream = StoneSoupWebGPUStream(dof=dof or 3)
                 stream.seq = tick
@@ -596,7 +596,7 @@ class _Encoder:
                 extra, size, source = _update_score(update)
                 if extra is not None:
                     stream.history.setdefault(key, deque(maxlen=stream.window)).append((extra, size))
-                    self._observe(key, source, extra, size, update.timestamp)
+                    self._observe(key, source, extra, size, seconds + (update.timestamp - stamp).total_seconds())
             mean, covar = self._view(state)
             jitter = 0.0
             finite = np.isfinite(np.asarray(mean, dtype=float)).all() and np.isfinite(np.asarray(covar, float)).all()
@@ -997,13 +997,11 @@ def _viewer_url(url):
     return "https://maxmil45.github.io/StoneSoup/?producer=" + quote(url, safe="")
 
 
-async def _run(
+def _source(
     tracker,
     truths,
-    port,
     rate_hz,
     name,
-    allow_origins,
     compare,
     compare_name,
     truth_gate,
@@ -1011,17 +1009,16 @@ async def _run(
     label,
     attribution,
     gospa,
-    origin=None,
-    extensions=False,
-    detections=False,
-    story=None,
-    overlays=None,
-    mapping=None,
-    strict=False,
-    linger=False,
-    *,
-    handle=None,
+    origin,
+    extensions,
+    detections,
+    story,
+    overlays,
+    mapping,
+    strict,
+    updates=None,
 ):
+    """The metadata and the packets of a run. The metadata changes while the packets are read."""
     info = {
         "session_id": uuid4().hex,  # Tells a viewer that reconnects whether this is still the same run
         "format_version": 2 if extensions else 1,
@@ -1032,7 +1029,6 @@ async def _run(
         "filters": [name],
         "producer": {"name": name},
     }
-    feed = SharedFeed(backlog=1600)  # As many scans as the viewer keeps
     if compare is not None:
         labels = [
             re.sub(r"[^a-zA-Z0-9 _.-]", "", label).strip()[:14] or fallback
@@ -1067,7 +1063,15 @@ async def _run(
         explain=True,
         mapping=mapping,
         strict=strict,
+        updates=updates,
     )
+    return info, frames
+
+
+async def _run(settings, port, allow_origins, linger=False, recorder=None, *, handle=None):
+    info, frames = _source(**settings)
+    name, compare = settings["name"], settings["compare"]
+    feed = SharedFeed(backlog=1600)  # As many scans as the viewer keeps
     loop = asyncio.get_running_loop()
     stopping = asyncio.Event()
     try:
@@ -1094,7 +1098,7 @@ async def _run(
             handle._started(url, loop, stopping)
         scans = _ScanThread(frames)
         try:
-            finished = await _broadcast(scans, feed, info, rate_hz, compare is not None, detections, stopping, handle)
+            finished = await _broadcast(scans, feed, info, settings, stopping, handle, recorder)
             if finished:
                 info["status"] = "finished"
                 if linger:
@@ -1110,10 +1114,13 @@ async def _run(
             raise
         finally:
             scans.close(0.5)
+            if recorder is not None:
+                recorder.close()
 
 
-async def _broadcast(scans, feed, info, rate_hz, compare, detections, stopping, handle):
+async def _broadcast(scans, feed, info, settings, stopping, handle, recorder):
     """Publish one scan per tick. True when the tracker ended, False when it was stopped."""
+    rate_hz, compare, detections = settings["rate_hz"], settings["compare"] is not None, settings["detections"]
     loop = asyncio.get_running_loop()
     stopper = asyncio.ensure_future(stopping.wait())
     try:
@@ -1154,6 +1161,8 @@ async def _broadcast(scans, feed, info, rate_hz, compare, detections, stopping, 
                         extra["near"] = blocks["near"][: 4 * active[0]]
                     single = envelope(single, DIMS=blocks["DIMS"][: 10 * active[0]], **extra)
             feed.publish(single, packet)
+            if recorder is not None:
+                recorder.add(packet, info)
             if handle is not None:
                 import json
 
@@ -1185,6 +1194,75 @@ def _origin(origin):
     return {"lat": lat, "lon": lon, **({"name": name} if name else {})}
 
 
+def _settings(
+    tracker,
+    *,
+    truths=None,
+    rate_hz=20,
+    name="tracker",
+    compare=None,
+    compare_name="B",
+    truth_gate=None,
+    coast=True,
+    label=None,
+    attribution=None,
+    scene_metrics=True,
+    gospa_cutoff=None,
+    gospa_order=1.0,
+    origin=None,
+    extensions=None,
+    detections=False,
+    story=None,
+    overlays=None,
+    position_mapping=None,
+    velocity_mapping=None,
+    strict=False,
+):
+    """Check the options monitor(), record() and score() share, and return the arguments of _source."""
+    if truth_gate is not None and (not isfinite(truth_gate) or truth_gate <= 0):
+        raise ValueError("truth_gate must be positive and finite")
+    if not isfinite(rate_hz) or rate_hz <= 0:
+        raise ValueError("rate_hz must be positive and finite")
+    cutoff = gospa_cutoff if gospa_cutoff is not None else truth_gate or DEFAULT_GATE
+    if not isfinite(cutoff) or cutoff <= 0:
+        raise ValueError("gospa_cutoff must be positive and finite")
+    if scene_metrics and cutoff > MAX_GOSPA_CUTOFF:
+        raise ValueError(f"gospa_cutoff must be at most {MAX_GOSPA_CUTOFF:g} so the trailer fits in float32")
+    if not isfinite(gospa_order) or not 1 <= gospa_order <= MAX_GOSPA_ORDER:
+        raise ValueError(f"gospa_order must be finite and between 1 and {MAX_GOSPA_ORDER:g}")
+    gospa = (float(cutoff), float(gospa_order)) if scene_metrics else None
+    if detections and not extensions:
+        raise ValueError("detections=True needs extensions=True: the dets block lives in the SSX1 envelope")
+    mapping = _mapping(position_mapping, velocity_mapping)
+    origin = _origin(origin)
+    story = normalize_story(story)
+    overlays = normalize_overlays(overlays, origin)
+    if compare is not None:
+        _validate_pair(tracker, compare)
+    if len(json.dumps([overlays, story, attribution])) > 60000:
+        warnings.warn("The overlays and story leave no room for labels: this session can't be saved", stacklevel=3)
+    return dict(
+        tracker=tracker,
+        truths=truths,
+        rate_hz=rate_hz,
+        name=name,
+        compare=compare,
+        compare_name=compare_name,
+        truth_gate=truth_gate,
+        coast=coast,
+        label=label,
+        attribution=attribution,
+        gospa=gospa,
+        origin=origin,
+        extensions=extensions,
+        detections=detections,
+        story=story,
+        overlays=overlays,
+        mapping=mapping,
+        strict=strict,
+    )
+
+
 def monitor(
     tracker,
     *,
@@ -1212,12 +1290,14 @@ def monitor(
     velocity_mapping=None,
     strict=False,
     linger=None,
+    record=None,
 ):
     """Broadcast one scan per tick on loopback until the tracker ends.
 
     A viewer that opens late first gets the scans so far (the last 1,600 within 32 MiB). With linger=True the
     viewer stays available after the tracker ends, until Ctrl+C or stop(). That is the default for a blocking call
     from a terminal. Everywhere else the monitor ends with the tracker.
+    record="run.ssr" also writes every scan to a recording (see record() for the files and for a run without a viewer).
 
     By default a message is wrapped in SSX1 when it carries a likely cause of a high ANIS alert
     or when truths is given and the scan has a 2D state or truth (for 4D NEES bounds). Set extensions=True to
@@ -1271,49 +1351,36 @@ def monitor(
     tracks and ID switches in an SM01 trailer; scans with any between-scan
     update withhold the trailer instead of scoring across time.
     """
-    if truth_gate is not None and (not isfinite(truth_gate) or truth_gate <= 0):
-        raise ValueError("truth_gate must be positive and finite")
-    if not isfinite(rate_hz) or rate_hz <= 0:
-        raise ValueError("rate_hz must be positive and finite")
-    cutoff = gospa_cutoff if gospa_cutoff is not None else truth_gate or DEFAULT_GATE
-    if not isfinite(cutoff) or cutoff <= 0:
-        raise ValueError("gospa_cutoff must be positive and finite")
-    if scene_metrics and cutoff > MAX_GOSPA_CUTOFF:
-        raise ValueError(f"gospa_cutoff must be at most {MAX_GOSPA_CUTOFF:g} so the trailer fits in float32")
-    if not isfinite(gospa_order) or not 1 <= gospa_order <= MAX_GOSPA_ORDER:
-        raise ValueError(f"gospa_order must be finite and between 1 and {MAX_GOSPA_ORDER:g}")
-    gospa = (float(cutoff), float(gospa_order)) if scene_metrics else None
-    if detections and not extensions:
-        raise ValueError("detections=True needs extensions=True: the dets block lives in the SSX1 envelope")
-    mapping = _mapping(position_mapping, velocity_mapping)
-    origin = _origin(origin)
-    story = normalize_story(story)
-    overlays = normalize_overlays(overlays, origin)
-    if compare is not None:
-        _validate_pair(tracker, compare)
-    args = (
+    settings = _settings(
         tracker,
-        truths,
-        port,
-        rate_hz,
-        name,
-        allow_origins,
-        compare,
-        compare_name,
-        truth_gate,
-        coast,
-        label,
-        attribution,
-        gospa,
-        origin,
-        extensions,
-        detections,
-        story,
-        overlays,
-        mapping,
-        strict,
-        linger if linger is not None else block and sys.stdin is not None and sys.stdin.isatty(),
+        truths=truths,
+        rate_hz=rate_hz,
+        name=name,
+        compare=compare,
+        compare_name=compare_name,
+        truth_gate=truth_gate,
+        coast=coast,
+        label=label,
+        attribution=attribution,
+        scene_metrics=scene_metrics,
+        gospa_cutoff=gospa_cutoff,
+        gospa_order=gospa_order,
+        origin=origin,
+        extensions=extensions,
+        detections=detections,
+        story=story,
+        overlays=overlays,
+        position_mapping=position_mapping,
+        velocity_mapping=velocity_mapping,
+        strict=strict,
     )
+    linger = linger if linger is not None else block and sys.stdin is not None and sys.stdin.isatty()
+    recorder = None
+    if record is not None:
+        from .recording import Recorder
+
+        recorder = Recorder(record)
+    args = settings, port, allow_origins, linger, recorder
     if not block:
         return MonitorHandle(*args)
     try:
