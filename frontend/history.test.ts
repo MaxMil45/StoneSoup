@@ -192,3 +192,16 @@ describe("csv", () => {
     expect(fields[9]).toBe("0.3");
   });
 });
+
+it("drops the old run's frames when a new run takes over", () => {
+  const h = new HistoryBuffer();
+  filled(4).forEach((f) => h.push(f));
+  const next = filled(2);
+  next.forEach((f) => h.push(f));
+  h.seek(1);
+  h.restart(next[0]);
+  expect(h.live).toEqual(next);
+  expect(h.atLive).toBe(true);
+  h.restart();
+  expect(h.live).toHaveLength(0);
+});

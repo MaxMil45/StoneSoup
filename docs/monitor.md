@@ -27,7 +27,7 @@ from stonesoup_webgpu import monitor
 
 tracker = MultiTargetTracker(initiator=..., deleter=..., detector=...,
                              data_associator=..., updater=...)
-monitor(tracker, name="My tracker")  # streams ws://127.0.0.1:8765 until the tracker ends
+monitor(tracker, name="My tracker")  # streams ws://127.0.0.1:8765
 ```
 
 For a complete runnable example with clutter, GNN association, initiation and deletion, run `python examples/stonesoup_tracker.py` from the repository.
@@ -59,7 +59,7 @@ For a complete runnable example with clutter, GNN association, initiation and de
 
 Scans with no tracks appear as an empty scene. A scan with more than 1,024 tracks shows the 1,024 oldest.
 
-By default, `monitor` blocks until the tracker finishes. Stop an endless simulation with Ctrl+C.
+By default, `monitor` blocks until the tracker finishes. From a terminal it then keeps the viewer available until Ctrl+C, so a short simulation can still be looked at. `linger=False` ends with the tracker, and `linger=True` stays open in a script or with `block=False` too. A viewer that opens late first gets the scans so far (the last 1,600, within 32 MiB). When a new run starts on the same port, the viewer drops the old one, so save a session you want to keep.
 
 ### Compare two trackers
 
@@ -98,7 +98,7 @@ Run the [example notebook](https://github.com/MaxMil45/StoneSoup/blob/main/examp
 With the notebook extra and bundled assets, display `handle.show()` for live binary frames through the kernel. One view per handle is supported. Rerunning replaces the comm. Slow views retain the newest two scans, then display stop or error after draining. JupyterLab 4.7.0 with anywidget 0.11.0 on Windows passed live delivery, replacement (the prior comm closed) and stop notification in Chromium with only the Jupyter server reachable. VS Code and Colab are untested.
 
 Display the handle to see the viewer. If the browser blocks the embed, use the **Open viewer** link.
-In a later cell, call `handle.stop()` to release the port or `handle.wait()` to wait for completion.
+In a later cell, call `handle.stop()` to release the port (a scan in progress has `timeout=2.0` seconds to finish) or `handle.wait()` to wait for completion.
 Both methods re-raise tracker errors.
 
 ```python

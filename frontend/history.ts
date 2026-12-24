@@ -34,6 +34,13 @@ export class HistoryBuffer {
     this.live.push(frame);
     if (follow) this.cursor = this.live.length - 1;
   }
+  // Forget the frames before `first`, or all of them: a new run took over the connection.
+  restart(first?: Frame) {
+    const attached = this.frames === this.live;
+    const at = first ? Math.max(0, this.live.indexOf(first)) : this.live.length;
+    for (const frame of this.live.splice(0, at)) this.bytes -= cost(frame);
+    if (attached) this.resumeLive();
+  }
   seek(index: number) {
     this.playing = false;
     this.cursor = Math.max(0, Math.min(index, this.frames.length - 1));

@@ -5,6 +5,8 @@ import ipaddress
 import json
 import re
 import socket
+from collections import deque
+from urllib.parse import parse_qs
 
 import numpy as np
 from stonesoup_webgpu_codec import HEADER, ROW, UPPER, FrameEncoder, _bound, unpack_frame  # noqa: F401
@@ -108,30 +110,76 @@ def _loopback_authority(value):
     return (port is None or 1 <= int(port) <= 65535) and (ipv4 is None or _loopback_address(ipv4))
 
 
-class SharedFeed:
-    """Keep a snapshot for late joiners and drop old packets for slow clients."""
+BACKLOG_BYTES = 32 * 1024 * 1024
 
-    def __init__(self):
+
+class SharedFeed:
+    """Keep a snapshot for late joiners and drop old packets for slow clients.
+
+    With ``backlog`` the feed keeps up to that many packets (within 32 MiB) for a late joiner that asks for them.
+    """
+
+    def __init__(self, backlog=0):
         self.clients = {}
         self.latest = None
+        self.backlog = backlog
+        self.log: deque[tuple[bytes, bytes]] = deque()
+        self.first = 0  # Number of the oldest packet in the log
+        self.bytes = 0
+        self.ending = None  # (close code, reason) once the feed is over
+        self.joining = 0  # Clients still reading the backlog
 
-    async def send(self, socket, compare):
-        queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=2)
+    async def send(self, socket, compare, after=None):
+        """Send the kept packets numbered above ``after``, or the newest one if None, then follow the live ones."""
+        queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=2)
+        if after is not None:
+            self.joining += 1
+            try:
+                index = after + 1
+                while (index := max(index, self.first)) < self.first + len(self.log):
+                    await socket.send(self.log[index - self.first][compare])
+                    index += 1
+            finally:
+                self.joining -= 1
+        # No await between the end of the backlog and this line, so no packet is missed or sent twice.
         self.clients[queue] = compare
         try:
-            if self.latest:
+            if self.latest and after is None:
                 await socket.send(self.latest[compare])
             while socket.close_code is None:
+                if self.ending is not None and queue.empty():
+                    return await socket.close(*self.ending)
                 try:
                     packet = await asyncio.wait_for(queue.get(), timeout=1)
                 except TimeoutError:
                     continue
-                await socket.send(packet)
+                if packet is not None:
+                    await socket.send(packet)
         finally:
             del self.clients[queue]
 
+    async def finish(self, code, reason, timeout=2.0):
+        """Tell every client why the feed ends, and give them up to ``timeout`` seconds to read the rest."""
+        # A close reason holds at most 123 bytes.
+        self.ending = code, reason.encode()[:120].decode(errors="ignore")
+        for queue in self.clients:
+            if not queue.full():
+                queue.put_nowait(None)
+        deadline = asyncio.get_running_loop().time() + timeout
+        while (self.clients or self.joining) and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.02)
+
+    def _size(self, pair):
+        return len(pair[0]) + (0 if pair[1] is pair[0] else len(pair[1]))
+
     def publish(self, single, paired):
         self.latest = single, paired
+        if self.backlog:
+            self.log.append(self.latest)
+            self.bytes += self._size(self.latest)
+            while len(self.log) > self.backlog or (self.bytes > BACKLOG_BYTES and len(self.log) > 1):
+                self.bytes -= self._size(self.log.popleft())
+                self.first += 1
         for queue, compare in self.clients.items():
             if queue.full():
                 queue.get_nowait()
@@ -153,9 +201,18 @@ def frame_server(
 
     async def client(socket):
         try:
-            compare = socket.request.path.partition("?")[0] == "/compare"
+            path, _, query = socket.request.path.partition("?")
+            compare = path == "/compare"
             if isinstance(factory, SharedFeed):
-                return await factory.send(socket, compare)
+                # The viewer asks for the scans so far with after=-1. One that reconnects names the run and the
+                # last packet it has.
+                asked = parse_qs(query)
+                info = metadata() if callable(metadata) else metadata
+                after = None
+                if factory.backlog and re.fullmatch("-1|[0-9]{1,10}", asked.get("after", [""])[0]):
+                    same = asked.get("session", [None])[0] == info.get("session_id")
+                    after = int(asked["after"][0]) if same else -1
+                return await factory.send(socket, compare, after)
             frames = factory(compare)
             if asyncio.iscoroutine(frames):
                 frames = await frames
@@ -194,7 +251,14 @@ def frame_server(
             return response
         return None
 
-    return serve(client, bind[0] if len(bind) == 1 else bind, port, compression=None, process_request=process_request)
+    return serve(
+        client,
+        bind[0] if len(bind) == 1 else bind,
+        port,
+        compression=None,
+        process_request=process_request,
+        close_timeout=1,  # A client that doesn't answer must not hold up stop() for long.
+    )
 
 
 async def serve_frames(factory, *, metadata, host="127.0.0.1", port=8765, allow_origins=()):
