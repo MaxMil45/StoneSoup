@@ -4,9 +4,12 @@ import { type Frame } from "./history.ts";
 import { mergeLabels, showSource } from "./metadata.ts";
 import { LiveDecodeTracker } from "./recording.ts";
 import { history, state } from "./state.ts";
+import { clean } from "./text.ts";
 import { yieldToLive } from "./tour.ts";
 
 const decodeTracker = new LiveDecodeTracker();
+// The producer's run, the first frame since the connection opened and why the last connection ended.
+let session: string | undefined, joined: Frame | undefined, ended = "";
 
 export function connect() {
   let ws: WebSocket;
@@ -14,6 +17,10 @@ export function connect() {
     const url = new URL(new URLSearchParams(location.search).get("producer")
       ?? (viewerMode ? "ws://" + location.host + (viewerMode === "compare" ? "/compare" : "/") : "ws://127.0.0.1:8765/compare"));
     if (!["ws:", "wss:"].includes(url.protocol)) throw Error();
+    const last = history.live.at(-1);
+    // Ask for the scans so far, or only the missing ones when coming back to the same run.
+    url.searchParams.set("after", String(session && last ? last.seq : -1));
+    if (session) url.searchParams.set("session", session);
     ws = new WebSocket(url);
   } catch {
     el("notice").textContent = "Invalid producer URL - Use ws:// or wss://";
@@ -22,6 +29,8 @@ export function connect() {
   }
   ws.onopen = () => {
     decodeTracker.reset();
+    joined = undefined;
+    ended = "";
     state.metadataPending = true;
     state.liveMetadata = {};
     showSource();
@@ -44,6 +53,14 @@ export function connect() {
           el("notice").hidden = false;
           return;
         }
+        if (typeof data.session_id === "string") {
+          if (session && session !== data.session_id) {
+            history.restart(joined);
+            state.autoFit = true;
+            slider.max = String(Math.max(0, history.frames.length - 1));
+          }
+          session = data.session_id;
+        }
         state.liveMetadata = data;
         if (!state.recorded) state.revision++;
         if (data.status === "computing" && !state.connected && !state.recorded && !state.renderFailed)
@@ -63,10 +80,14 @@ export function connect() {
   ws.onmessage = (e) => {
     acceptFrame(e.data);
   };
-  ws.onclose = () => {
+  ws.onclose = (event) => {
     state.connected = false;
+    const reason = clean(event.reason, 120);
+    if (reason === "finished") ended = "The run finished. Scrub back through it, or save the session";
+    else if (reason === "stopped") ended = "The monitor was stopped. Scrub back through the run, or save the session";
+    else if (reason.startsWith("failed: ")) ended = "The tracker stopped with an error: " + reason.slice(8);
     if (!state.renderFailed && !state.recorded && !state.touring) {
-      el("notice").textContent = "No producer at " + new URL(ws.url).host +
+      el("notice").textContent = ended || "No producer at " + new URL(ws.url).host +
         " - retrying. Open a sample, drop an .ssr recording, or start a producer";
       el("notice").hidden = false;
     }
@@ -92,6 +113,7 @@ function acceptFrame(data: unknown) {
     decodeTracker.recordValid();
     state.connected = true;
     if (!state.renderFailed && !state.recorded) el("notice").hidden = true;
+    joined ??= frame;
     history.push(frame);
     slider.max = String(history.frames.length - 1);
 }

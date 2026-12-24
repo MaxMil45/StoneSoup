@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
+- A viewer that opens late gets the scans so far, and one that reconnects gets only what it missed. `monitor(linger=True)` keeps the viewer available after the tracker ends, which is the default for a blocking call from a terminal (`linger=False` ends with the tracker, as before).
+- The viewer says whether a run finished, was stopped or failed, with the tracker's error. It used to say "No producer" in all three cases.
 - "Losing its target?" in the inspector: when a track coasts although a detection landed 3 to 20 standard deviations from its prediction, the viewer says so instead of "Predicting blind". A tight gate hides a manoeuvre from the ANIS alert, and this shows it. Sent in an optional `near` block.
 - A "Too cautious" verdict without ground truth, for a full window whose ANIS is below the 1% point of its chi-square distribution. An inflated R or Q used to read "Looks consistent".
 - `monitor(position_mapping=, velocity_mapping=)` for constant-acceleration, constant-turn and other state layouts.
@@ -37,6 +39,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Fixed
 
+- Restarting a producer starts a new history. The old run's scans used to stay and were saved under the new run's name and labels. `/metadata` has a `session_id` for this.
+- `stop()` returns within a few seconds when a browser doesn't answer or the detector is blocked (`stop(timeout=)`). It could take 10 s or never return.
 - Tracks without a measurement prediction are drawn and counted. New tracks from `SimpleMeasurementInitiator` were left out, so in a cluttered scene the viewer showed 0.23 false tracks per scan and a GOSPA of 26 m where Stone Soup counts 9.98 and 268 m, and PHD filters gave an empty scene.
 - A 2D constant-acceleration state is no longer read as 3D constant velocity, which drew targets kilometres away. It is refused with the mapping to pass.
 - Every update a track received since the last scan enters its ANIS window, not only the newest.

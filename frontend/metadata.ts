@@ -5,12 +5,13 @@ import { history, state } from "./state.ts";
 export function showSource() {
   const credit = (state.recorded ? state.fileMetadata : state.liveMetadata).attribution;
   el("credit").textContent = typeof credit === "string" ? clean(credit, 96) : "";
-  const { scenario, seed, mode, skipped } = state.recorded ? state.fileMetadata : state.liveMetadata;
+  const { scenario, seed, mode, skipped, status } = state.recorded ? state.fileMetadata : state.liveMetadata;
   el("scenario").textContent = scenario === "linear" || scenario === "radar"
     ? (mode === "live" ? "LIVE \u00b7 " : "") + scenario.toUpperCase() + (Number.isInteger(seed) ? " · seed " + seed : "")
     : (typeof scenario === "string"
         ? scenario.replace(/[^a-z0-9 _.-]/gi, "").trim().slice(0, 32)
         : "") || "UNKNOWN SOURCE";
+  if (status === "finished" && !state.recorded) el("scenario").textContent += " \u00b7 finished";
   if (typeof skipped === "number" && Number.isInteger(skipped) && skipped > 0)
     el("scenario").textContent += " \u00b7 " + skipped + (skipped === 1 ? " track" : " tracks") + " can't be drawn";
 }

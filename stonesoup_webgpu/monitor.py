@@ -5,12 +5,15 @@ import errno
 import json
 import re
 import struct
+import sys
 import warnings
 from collections import deque
 from html import escape
 from math import isfinite, sqrt
+from queue import SimpleQueue
 from threading import Event, Thread
 from urllib.parse import quote
+from uuid import uuid4
 
 import numpy as np
 from scipy.linalg import solve_triangular
@@ -859,6 +862,47 @@ def _frames(
         yield packet, [first[1], second[1]], [first[2], second[2]]
 
 
+class _ScanThread:
+    """Run the tracker in one daemon thread, so a detector that never returns can't keep the process alive."""
+
+    def __init__(self, frames):
+        self.frames = frames
+        self.loop = asyncio.get_running_loop()
+        self.requests: SimpleQueue = SimpleQueue()
+        self.thread = Thread(target=self._work, daemon=True)
+        self.thread.start()
+
+    def next(self):
+        future = self.loop.create_future()
+        self.requests.put(future)
+        return future
+
+    def close(self, timeout):
+        self.requests.put(None)
+        self.thread.join(timeout)
+
+    def _deliver(self, future, result, error):
+        if not future.done():
+            if error is None:
+                future.set_result(result)
+            else:
+                future.set_exception(error)
+
+    def _work(self):
+        try:
+            while (future := self.requests.get()) is not None:
+                result = error = None
+                try:
+                    result = next(self.frames, None)
+                except BaseException as exc:
+                    error = exc
+                self.loop.call_soon_threadsafe(self._deliver, future, result, error)
+        except RuntimeError:
+            pass  # The loop closed while a scan was running.
+        finally:
+            self.frames.close()
+
+
 class MonitorHandle:
     """A background monitor returned by monitor(block=False)."""
 
@@ -867,6 +911,7 @@ class MonitorHandle:
 
         self._pending: deque = deque(maxlen=2)
         self._widget = None
+        self._grace = 2.0
         self._ready = Event()
         self._error = None
         self._thread = Thread(target=self._serve, args=args, daemon=True)
@@ -917,8 +962,12 @@ class MonitorHandle:
         if self._error is not None:
             raise self._error
 
-    def stop(self):
-        """Finish any in-flight scan, close the server and wait for shutdown."""
+    def stop(self, timeout=2.0):
+        """Close the server and wait for shutdown. A scan in progress has timeout seconds to finish.
+
+        A detector that is still blocked after that is left behind in a daemon thread, with a warning.
+        """
+        self._grace = timeout
         if self.running:
             try:
                 self._loop.call_soon_threadsafe(self._stopping.set)
@@ -969,10 +1018,12 @@ async def _run(
     overlays=None,
     mapping=None,
     strict=False,
+    linger=False,
     *,
     handle=None,
 ):
     info = {
+        "session_id": uuid4().hex,  # Tells a viewer that reconnects whether this is still the same run
         "format_version": 2 if extensions else 1,
         "mode": "live",
         "scenario": name,
@@ -981,7 +1032,7 @@ async def _run(
         "filters": [name],
         "producer": {"name": name},
     }
-    feed = SharedFeed()
+    feed = SharedFeed(backlog=1600)  # As many scans as the viewer keeps
     if compare is not None:
         labels = [
             re.sub(r"[^a-zA-Z0-9 _.-]", "", label).strip()[:14] or fallback
@@ -1039,14 +1090,47 @@ async def _run(
         if handle is None:
             print(f"Streaming {name} at {url}", flush=True)
         else:
+            handle._info = info
             handle._started(url, loop, stopping)
+        scans = _ScanThread(frames)
+        try:
+            finished = await _broadcast(scans, feed, info, rate_hz, compare is not None, detections, stopping, handle)
+            if finished:
+                info["status"] = "finished"
+                if linger:
+                    print("The tracker finished. The viewer stays open until Ctrl+C.", flush=True)
+                    try:
+                        await stopping.wait()
+                    except asyncio.CancelledError:
+                        pass  # Ctrl+C ends the wait, not the script.
+            await feed.finish(1000, "finished" if finished else "stopped")
+        except Exception as exc:
+            info["status"] = "failed"
+            await feed.finish(1011, f"failed: {type(exc).__name__}: {exc}")
+            raise
+        finally:
+            scans.close(0.5)
+
+
+async def _broadcast(scans, feed, info, rate_hz, compare, detections, stopping, handle):
+    """Publish one scan per tick. True when the tracker ended, False when it was stopped."""
+    loop = asyncio.get_running_loop()
+    stopper = asyncio.ensure_future(stopping.wait())
+    try:
         deadline = loop.time()
         tick = 0
         while not stopping.is_set():
             deadline = max(deadline, loop.time() - 1 / rate_hz) + 1 / rate_hz
-            result = await asyncio.to_thread(next, frames, None)
+            scan = scans.next()
+            await asyncio.wait({scan, stopper}, return_when=asyncio.FIRST_COMPLETED)
+            if not scan.done():
+                await asyncio.wait({scan}, timeout=handle._grace if handle is not None else 2.0)
+                if not scan.done():
+                    warnings.warn("The tracker is still busy with a scan. monitor() stopped without it", stacklevel=2)
+                    return False
+            result = scan.result()
             if result is None:
-                return
+                return True
             packet, active, total = result
             info.update(
                 tick=tick,
@@ -1057,7 +1141,7 @@ async def _run(
             if packet[:4] == b"SSX1":
                 info["format_version"] = 2
             single = packet
-            if compare is not None:
+            if compare:
                 from .envelope import envelope, unwrap
 
                 message, blocks = unwrap(packet)
@@ -1077,10 +1161,10 @@ async def _run(
             tick += 1
             delay = deadline - loop.time()
             if delay > 0:
-                try:
-                    await asyncio.wait_for(stopping.wait(), delay)
-                except TimeoutError:
-                    pass
+                await asyncio.wait({stopper}, timeout=delay)
+        return False
+    finally:
+        stopper.cancel()
 
 
 def _origin(origin):
@@ -1127,8 +1211,13 @@ def monitor(
     position_mapping=None,
     velocity_mapping=None,
     strict=False,
+    linger=None,
 ):
     """Broadcast one scan per tick on loopback until the tracker ends.
+
+    A viewer that opens late first gets the scans so far (the last 1,600 within 32 MiB). With linger=True the
+    viewer stays available after the tracker ends, until Ctrl+C or stop(). That is the default for a blocking call
+    from a terminal. Everywhere else the monitor ends with the tracker.
 
     By default a message is wrapped in SSX1 when it carries a likely cause of a high ANIS alert
     or when truths is given and the scan has a 2D state or truth (for 4D NEES bounds). Set extensions=True to
@@ -1223,6 +1312,7 @@ def monitor(
         overlays,
         mapping,
         strict,
+        linger if linger is not None else block and sys.stdin is not None and sys.stdin.isatty(),
     )
     if not block:
         return MonitorHandle(*args)
