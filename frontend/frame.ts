@@ -36,6 +36,7 @@ function unpack(buf: ArrayBuffer, offset: number, size: number) {
       id: u(p),
       type: d.getUint8(p + 4),
       flags: d.getUint8(p + 5),
+      cause: 0,
       dof: d.getUint16(p + 6, true),
       mean: floats.subarray(p / 4 + 2, p / 4 + 8),
       upper,
@@ -144,6 +145,14 @@ export function decode(raw: ArrayBuffer, ukf = false): Frame {
       Object.assign(row,{stateDim:n,truthDim:m,jitter,legacy:false});
       row.nees = actual && n===m ? nees(row.mean,actual,row.upper,n) : NaN;
     });
+  }
+  const diag = blocks.get("diag");
+  if (diag) {
+    const sides = frame.pair ?? [frame];
+    if (diag.length !== sides.reduce((n, side) => n + side.tracks.length, 0))
+      throw Error("Invalid diag length");
+    let i = 0;
+    for (const side of sides) for (const row of side.tracks) row.cause = diag[i++];
   }
   const dets = blocks.get("dets");
   if (dets) {

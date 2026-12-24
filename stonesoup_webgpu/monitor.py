@@ -23,7 +23,8 @@ from stonesoup_webgpu_codec import normalize_overlays, normalize_story
 
 from . import detections as dets
 from .detections import Tap
-from .stream import HEADER, SharedFeed, StoneSoupWebGPUStream, frame_server, radar_residual
+from .diagnosis import diagnose, sample
+from .stream import HEADER, ROW, SharedFeed, StoneSoupWebGPUStream, frame_server, radar_residual
 
 FLOAT32_MAX = float(np.finfo(np.float32).max)
 # Aggregate GOSPA is at most cutoff x (tracks + truths) / 2 for order 1, so this leaves room for 3e7 of them.
@@ -277,7 +278,13 @@ def _nees_available(covar):
 
 
 def _innovation_score(delta, covar):
-    """delta' S^-1 delta from a float64 Cholesky factor of S, or None.
+    """Squared norm of the whitened innovation (NIS), or None."""
+    solved = _whiten(delta, covar)
+    return None if solved is None else float(solved @ solved)
+
+
+def _whiten(delta, covar):
+    """Whiten the innovation with a float64 Cholesky factor of S, or return None.
 
     None means delta or S is not finite, S is not symmetric to 1e-6 of its largest variance, or
     a pivot fails the PIVOT_RATIO test (S is singular to working precision). The result is
@@ -294,8 +301,7 @@ def _innovation_score(delta, covar):
     factor = _cholesky(0.5 * covar + 0.5 * covar.T)
     if factor is None:
         return None
-    solved = solve_triangular(factor, delta, lower=True)
-    return float(solved @ solved)
+    return solve_triangular(factor, delta, lower=True)
 
 
 def _drawable(covar):
@@ -322,7 +328,10 @@ def _label(track):
 
 
 class _Encoder:
-    def __init__(self, truth_gate, coast, label, gospa=None):
+    def __init__(self, truth_gate, coast, label, gospa=None, explain=False):
+        self.explain = explain
+        self.misses: dict = {}
+        self.causes = b""
         self.previous = None
         self.before = None  # The last scan time earlier than `previous`
         self.shown = {}  # Track ID -> the state object drawn at the latest scan time
@@ -352,6 +361,7 @@ class _Encoder:
         truth_dims: dict = {}
         states, scores, coasting, unscored = {}, {}, set(), set()
         used = {}
+        misses = {}
         for track in tracks:
             measurement = None
             state = track.state
@@ -407,7 +417,8 @@ class _Encoder:
                     self.stream = stream = StoneSoupWebGPUStream(dof=dof)
                     stream.seq = tick
                 if delta is not None:
-                    score = _innovation_score(delta, covar)
+                    solved = _whiten(delta, covar)
+                    score = None if solved is None else float(solved @ solved)
                     if score is None and not particle:
                         if np.isfinite(delta).all() and np.isfinite(covar).all():
                             raise np.linalg.LinAlgError(
@@ -430,6 +441,10 @@ class _Encoder:
                 else:
                     scores[key] = score
                     self.noscore.discard(key)
+                    if self.explain and not (particle or held or repeat) and state.timestamp == stamp:
+                        miss = sample(measurement, delta, solved, state)
+                        if miss is not None:
+                            misses[key] = self.misses.get(key, [])[-9:] + [miss]
             jitter = 0.0
             if particle:
                 mean, covar = _moments(state)
@@ -485,6 +500,15 @@ class _Encoder:
                 unscored=unscored,
                 dofs={k: self.dofs[k] for k in states if k in self.dofs},
             )
+        if self.explain:
+            # Read the actual SS01 flag after scoring. A gap, coast, repeated
+            # stamp or unsupported update breaks the directional evidence.
+            self.misses = misses
+            alerts = {
+                k: misses[k] for i, k in enumerate(states) if k in misses and packet[HEADER.size + i * ROW.size + 5] & 1
+            }
+            causes = diagnose(alerts) if alerts else {}
+            self.causes = bytes(causes.get(k, 0) for k in states) if any(causes.values()) else b""
         if truths is not None:
             vectors = _truth_vectors(truths, stamp, truth_dims)
             packet += _truth_rows(vectors, states, self.links, self.truth_gate, stamp)
@@ -572,13 +596,14 @@ def _frames(
     gospa=None,
     extensions=False,
     detections=False,
+    explain=False,
 ):
     from .envelope import envelope
 
     if truths is not None and not callable(truths) and not isinstance(truths, GroundTruthReader):
         if iter(truths) is truths:
             truths = tuple(truths)
-    a, b = (_Encoder(truth_gate, coast, label, gospa) for _ in range(2))
+    a, b = (_Encoder(truth_gate, coast, label, gospa, explain and extensions is not False) for _ in range(2))
     previous = None
     for tick, (stamp, groups, scan) in enumerate(_scans(tracker, compare, detections)):
         if not tick:
@@ -596,7 +621,9 @@ def _frames(
         ordered_scan = dets.ordered(scan) if detections else None
         if compare is None:
             extra = {"dets": dets.pack(ordered_scan, [a.measured])} if detections else {}
-            wrap = _needs_dims(a.dims, truths) if extensions is None else extensions
+            if a.causes:
+                extra["diag"] = a.causes
+            wrap = (_needs_dims(a.dims, truths) or bool(a.causes)) if extensions is None else extensions
             yield (envelope(first[0], DIMS=a.dims, **extra), first[1], first[2]) if wrap else first
             continue
         second = b.encode(tick, stamp, seconds, groups[1], paths)
@@ -604,8 +631,11 @@ def _frames(
             metadata["compare_labels"] = b.labels.copy()
         left, right = first[0], second[0]
         packet = b"SSP1" + struct.pack("<I", len(left)) + left + struct.pack("<I", len(right)) + right
-        if _needs_dims(a.dims + b.dims, truths) if extensions is None else extensions:
+        causes = a.causes or b.causes
+        if (_needs_dims(a.dims + b.dims, truths) or causes) if extensions is None else extensions:
             extra = {"dets": dets.pack(ordered_scan, [a.measured, b.measured])} if detections else {}
+            if causes:
+                extra["diag"] = (a.causes or bytes(first[1])) + (b.causes or bytes(second[1]))
             packet = envelope(packet, DIMS=a.dims + b.dims, **extra)
         yield packet, [first[1], second[1]], [first[2], second[2]]
 
@@ -762,6 +792,7 @@ async def _run(
         gospa=gospa,
         extensions=extensions,
         detections=detections,
+        explain=True,
     )
     loop = asyncio.get_running_loop()
     stopping = asyncio.Event()
@@ -810,6 +841,8 @@ async def _run(
                 single = message[8 : 8 + struct.unpack_from("<I", message, 4)[0]]
                 if "DIMS" in blocks:
                     extra = {"dets": dets.first_side(blocks["dets"])} if detections else {}
+                    if "diag" in blocks:
+                        extra["diag"] = blocks["diag"][: active[0]]
                     single = envelope(single, DIMS=blocks["DIMS"][: 10 * active[0]], **extra)
             feed.publish(single, packet)
             if handle is not None:
@@ -869,9 +902,9 @@ def monitor(
 ):
     """Broadcast one scan per tick on loopback until the tracker ends.
 
-    By default a message is wrapped in SSX1 only when truths is given and the scan has a 2D (4-dimensional)
-    state or truth, so that the viewer scores NEES against 4D bounds and not 6D ones. Set extensions=True to
-    wrap each complete stream message, or False to never wrap one (NEES bounds are then 6D for every track).
+    By default a message is wrapped in SSX1 when it carries a likely cause of a high ANIS alert
+    or when truths is given and the scan has a 2D state or truth (for 4D NEES bounds). Set extensions=True to
+    wrap each message, or False to disable wrapping and diagnosis (then all NEES bounds are 6D).
     With detections=True (which needs extensions=True) each message also carries the optional dets block: the
     scan's detections as ENU points (NaN for coordinates they do not determine, at most 4,096 per scan) and which track of each tracker used
     each one. The tracker's detector is read once per scan: a single tracker's detector is wrapped while

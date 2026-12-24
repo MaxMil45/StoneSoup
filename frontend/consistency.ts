@@ -157,12 +157,22 @@ export function neesWords(t: Score) {
   return t.nees < lo ? "conservative: uncertainty larger than the error" : "";
 }
 
+function explanation(code = 0) {
+  if (code === 1 || code === 2) {
+    const side = code === 1 ? "left" : "right";
+    return `The target may be turning ${side} as its course bends and six misses in a row fall to the ${side}.`;
+  }
+  if (code === 3) return "A sensor offset is likely because at least three tracks on different courses shifted together.";
+  if (code === 4) return "Noise may be set too low because the misses spread much wider than expected in both horizontal directions.";
+  return "The cause is unclear from the available measurements.";
+}
+
 // The headline over those words: can this track's uncertainty be trusted right now? Same flags and band again.
 export type Verdict = { tone: "bad" | "warn" | "good" | "idle"; title: string; words: string };
-export function verdict(t: Score & { flags: number }, truth: boolean): Verdict {
+export function verdict(t: Score & { flags: number; cause?: number }, truth: boolean): Verdict {
   const words = [stateWords(t.flags), truth ? neesWords(t) : ""].filter(Boolean).join("\n");
   if (t.flags & 2) return { tone: "idle", title: "Predicting blind", words };
-  if (t.flags & 1) return { tone: "bad", title: "Don't trust this track", words };
+  if (t.flags & 1) return { tone: "bad", title: "Don't trust this track", words: words + "\n" + explanation(t.cause) };
   if (truth && t.nees > band(t)[1]) return { tone: "warn", title: "Wrong, but no alert yet", words };
   if (t.flags & 4) return { tone: "idle", title: "Can't be judged", words: words || "this update has no usable measurement score" };
   if (truth && t.nees < band(t)[0]) return { tone: "good", title: "Cautious", words };
