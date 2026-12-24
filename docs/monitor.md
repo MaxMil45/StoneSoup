@@ -61,6 +61,24 @@ Scans with no tracks appear as an empty scene. A scan with more than 1,024 track
 
 By default, `monitor` blocks until the tracker finishes. From a terminal it then keeps the viewer available until Ctrl+C, so a short simulation can still be looked at. `linger=False` ends with the tracker, and `linger=True` stays open in a script or with `block=False` too. A viewer that opens late first gets the scans so far (the last 1,600, within 32 MiB). When a new run starts on the same port, the viewer drops the old one, so save a session you want to keep.
 
+### Record, score and replay without a viewer
+
+```python
+from stonesoup_webgpu import Replay, monitor, monte_carlo, record, score
+
+record(tracker, "run.ssr", truths=truth)      # writes run.ssr, and run-2.ssr after 1,600 scans or 32 MiB
+print(score(tracker, truths=truth))           # NIS with a verdict, per track and sensor, and the truth metrics
+monitor(Replay(tracks))                       # tracks from a run that is already over
+monitor(Replay(tracks_a), compare=Replay(tracks_b))
+print(monte_carlo(lambda seed: make_tracker(seed), runs=50))
+```
+
+A tracker can be read once, so make a new one for each call. All of them take the options of `monitor()` that describe the run, such as `compare`, `truth_gate` and `position_mapping`. `monitor(record="run.ssr")` writes the recording beside the live view.
+
+- **Score:** `score()` divides the summed NIS by the summed DOF, so 1 is right, above the 95% range is "overconfident" and below it "too cautious". Over a long run the range is narrow, so look at the ratio as well as the verdict. `score(tracker).nis.verdict` works in a test. Give detections a `metadata["sensor_id"]` to see each sensor's own ratio in `score.sensors`. With `compare` it returns two scores.
+- **Monte Carlo:** `make(seed)` returns a tracker or `(tracker, truths)`, with noise that depends on the seed. `anis` and `anees` have a row per scan time (seconds, ratio, low, high), and about 95% of the rows should be in their range. The NEES of one run gets no range, because its errors are correlated in time.
+- **Replay:** every distinct time in the tracks is a scan. A track is shown from its first state to its last, and is left out of scans at which it has no state.
+
 ### Compare two trackers
 
 ```python

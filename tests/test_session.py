@@ -39,7 +39,7 @@ def test_a_late_viewer_gets_the_whole_run_and_a_returning_one_the_rest():
         assert asyncio.run(read(handle.url + "/?after=-1", 30))[0] == list(range(30))
         session = handle._info["session_id"]
         assert asyncio.run(read(f"{handle.url}/?session={session}&after=26", 3))[0] == [27, 28, 29]
-        assert asyncio.run(read(f"{handle.url}/?session=other&after=26", 1))[0] == [0]
+        assert asyncio.run(read(f"{handle.url}/?session=other&after=26", 30))[0] == list(range(30))
         assert asyncio.run(read(handle.url, 1))[0] == [29]  # A client that doesn't ask gets the newest scan.
     finally:
         handle.stop()
