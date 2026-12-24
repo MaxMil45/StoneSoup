@@ -33,6 +33,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ### Fixed
 
 - The camera no longer starts inside a large volume, which filled the screen with one colour (the GPS dropout sample at 34.5 s).
+- Trackers with PDA or JPDA association and square-root Kalman filters are drawn. `monitor()` showed an empty scene for them without a message, a particle filter with PDA stopped it with an error, and a track that began with a single-detection update read "no measurement: predicting" while it was being updated. PDA and JPDA updates have no NIS (no single innovation is chi-square distributed), and square-root filters are scored like any Kalman filter. Tracks with a state the viewer can't draw, such as an ensemble, now give a warning.
 - Story captions that share a frame are now all reachable. In the manoeuvre sample the caption for tracker A's first alert (33.5 s) was always replaced by tracker B's, also when A was selected, and the next button skipped B's.
 
 ## [0.2.0] - 2026-12-19

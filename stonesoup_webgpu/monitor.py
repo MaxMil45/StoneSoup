@@ -5,6 +5,7 @@ import errno
 import json
 import re
 import struct
+import warnings
 from html import escape
 from math import isfinite, sqrt
 from threading import Event, Thread
@@ -15,8 +16,9 @@ from scipy.linalg import solve_triangular
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial.distance import cdist
 from stonesoup.reader.base import GroundTruthReader
+from stonesoup.types.multihypothesis import MultipleHypothesis
 from stonesoup.types.state import GaussianState, ParticleState
-from stonesoup.types.update import GaussianStateUpdate, ParticleStateUpdate
+from stonesoup.types.update import Update
 from stonesoup_webgpu_codec import normalize_overlays, normalize_story
 
 from . import detections as dets
@@ -346,17 +348,28 @@ class _Encoder:
             measurement = None
             state = track.state
             particle = isinstance(state, ParticleState)
+            if not (particle or isinstance(state, GaussianState)):
+                warnings.warn(
+                    f"monitor() leaves out tracks with a {type(state).__name__}: it draws Gaussian and particle states",
+                    stacklevel=2,
+                )
+                continue
             if (
-                not (particle or isinstance(state, GaussianState))
-                or state.timestamp is None
+                state.timestamp is None
                 or state.timestamp > stamp
                 or (previous is not None and state.timestamp <= previous)
             ):
                 continue
-            hypothesis = state.hypothesis if isinstance(state, (GaussianStateUpdate, ParticleStateUpdate)) else None
-            prediction = getattr(hypothesis, "measurement_prediction", None)
+            hypothesis = state.hypothesis if isinstance(state, Update) else None
+            # PDA and JPDA blend several detections (and the chance of a miss) into one update. No single
+            # innovation is chi-square distributed then, so the row is drawn without a score.
+            blended = False
+            if isinstance(hypothesis, MultipleHypothesis):
+                blended = True
+                hypothesis = next((h for h in hypothesis if h), None)
+            prediction = None if blended else getattr(hypothesis, "measurement_prediction", None)
             score = None
-            if not hypothesis or (prediction is None and not particle):
+            if not hypothesis or (prediction is None and not particle and not blended):
                 key = ids.get(str(track.id))
                 if state.timestamp != stamp or not self.coast or key is None:
                     continue
@@ -376,7 +389,7 @@ class _Encoder:
                     if dof != delta.size:
                         raise ValueError("Measurement dimension must match the innovation and fit uint16")
                 else:
-                    # A particle update without a predicted measurement has no innovation.
+                    # A blended update, or a particle one without a predicted measurement, has no innovation.
                     delta = None
                     dof = getattr(measurement.measurement_model, "ndim_meas", measurement.state_vector.size)
                 if not 1 <= dof <= 65535:
@@ -428,7 +441,7 @@ class _Encoder:
             if not particle and not _viewable(state.state_vector, state.covar):
                 raise ValueError(f"Track {track.id} has a state or covariance the viewer cannot draw")
             states[key] = state
-            if measurement is not None and state.timestamp == stamp:
+            if measurement is not None and not blended and state.timestamp == stamp:
                 used[id(measurement)] = key
             self.noscore |= unscored
             value = self.label(track)
@@ -839,7 +852,9 @@ def monitor(
     with url, viewer_url, running, stop() and wait().
 
     Measurement dimensions may vary by update and track.
-    Supply datetime-stamped Gaussian or particle updates. Each frame's
+    Supply datetime-stamped Gaussian (also square-root) or particle updates.
+    PDA and JPDA updates are drawn without a NIS. Tracks with any other kind of
+    state are left out with a warning. Each frame's
     transmitted timestamp is the scan time (elapsed seconds from the first
     scan); scan timestamps must not move backwards. Updates after the previous
     scan and up to and including the current scan (or up to the first scan) are
