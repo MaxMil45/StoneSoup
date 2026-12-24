@@ -106,3 +106,10 @@ describe("graticule", () => {
     expect(far.ticks.length).toBeLessThanOrEqual(6);
   });
 });
+
+it("stays small however far a track has flown", () => {
+  for (const r of [1e8, 1e11, 1e20, 3e38]) {
+    const b = { xmin: -r, xmax: r, ymin: -r, ymax: r };
+    expect(graticule({ lat: 51, lon: 0 }, b, graticuleStep(b, 51)).segments.length).toBeLessThan(2000);
+  }
+});

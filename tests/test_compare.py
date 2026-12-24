@@ -21,7 +21,7 @@ def test_truth_gate_and_row_limit():
             update = next(t.state for t in rows if getattr(t.state, "hypothesis", None))
             many = [SimpleNamespace(id=i, state=update) for i in range(1025)]
             with pytest.raises(ValueError) as exc:
-                next(_frames([(stamp, many)]))
+                next(_frames([(stamp, many)], strict=True))
             assert "1025" in str(exc.value) and "1,024" in str(exc.value)
             break
     else:

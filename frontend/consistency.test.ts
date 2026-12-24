@@ -141,3 +141,13 @@ describe("verdict", () => {
     if (tone !== "idle") expect(v.words).not.toBe("");
   });
 });
+
+it("names a cautious filter and a detection the gate turned away", () => {
+  const row = { nees: NaN, stateDim: 6, truthDim: 0, dof: 3, limit: Math.fround(chiSquare(0.95, 30) / 10) };
+  expect(verdict({ ...row, flags: 0, avg: 0.42 }, false).title).toBe("Too cautious");
+  expect(verdict({ ...row, flags: 0, avg: 3 }, false).title).toBe("Looks consistent");
+  // Three updates are too few to call.
+  expect(verdict({ ...row, flags: 0, avg: 0.1, limit: chiSquare(0.95, 9) / 3 }, false).title).toBe("Looks consistent");
+  expect(verdict({ ...row, flags: 2, near: 6.2 }, false).words).toContain("6.2\u03c3");
+  expect(verdict({ ...row, flags: 2, near: 45 }, false).title).toBe("Predicting blind");
+});

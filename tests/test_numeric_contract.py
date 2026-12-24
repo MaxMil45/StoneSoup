@@ -91,7 +91,7 @@ def test_an_indefinite_innovation_covariance_cannot_earn_a_nominal_score():
     # Residual (2, 0) with diag(4, -4) used to be scored as NIS 1.
     state = gaussian_with_innovation(np.diag([4., -4.]))
     with pytest.raises(np.linalg.LinAlgError, match="positive definite"):
-        one([(at(0), [track("g", state)])])
+        one([(at(0), [track("g", state)])], strict=True)
 
 
 def test_a_particle_track_with_an_indefinite_innovation_has_no_score():
@@ -104,7 +104,7 @@ def test_a_particle_track_with_an_indefinite_innovation_has_no_score():
 
 def test_a_nan_innovation_covariance_is_invalid():
     with pytest.raises(ValueError, match="Invalid NIS"):
-        one([(at(0), [track("g", gaussian_with_innovation(np.full((2, 2), np.nan)))])])
+        one([(at(0), [track("g", gaussian_with_innovation(np.full((2, 2), np.nan)))])], strict=True)
 
 
 def test_a_badly_asymmetric_innovation_covariance_is_invalid():
@@ -127,14 +127,14 @@ def test_gaussian_state_the_viewer_would_reject_is_refused_by_the_producer():
     state = update(0)
     state.covar[0, 0] = -1.
     with pytest.raises(ValueError, match="covariance"):
-        one([(at(0), [track("g", state)])])
+        one([(at(0), [track("g", state)])], strict=True)
     big = update(0)
     big.covar[0, 0] = 1e39  # Infinite as a float32
     with pytest.raises(ValueError, match="covariance"):
-        one([(at(0), [track("g", big)])])
+        one([(at(0), [track("g", big)])], strict=True)
     nan = update(0, state=(float("nan"), 1., 20., 2.))
     with pytest.raises(ValueError, match="covariance"):
-        one([(at(0), [track("g", nan)])])
+        one([(at(0), [track("g", nan)])], strict=True)
 
 
 def test_a_valid_gaussian_covariance_passes_unchanged():
@@ -210,7 +210,7 @@ def test_a_gaussian_track_with_zero_velocity_variance_is_drawn():
 def test_a_non_finite_residual_is_an_error_for_gaussian_and_unscored_for_particles():
     state = gaussian_with_innovation(np.eye(2) * 4, residual=(float("nan"), 0.))
     with pytest.raises(ValueError, match="Invalid NIS"):
-        one([(at(0), [track("g", state)])])
+        one([(at(0), [track("g", state)])], strict=True)
     particle = cloud(0)
     particle.hypothesis.measurement.state_vector[:] = np.array([[np.inf], [0.]])
     (rows, n), = one([(at(0), [track("p", particle)])])
@@ -302,7 +302,7 @@ def test_spurious_pivot_innovation_fails_gaussian_and_unscores_particle(cov):
     residual = (sqrt(2.), sqrt(2.))
     state = gaussian_with_innovation(np.array(cov), residual=residual)
     with pytest.raises(np.linalg.LinAlgError, match="positive definite"):
-        one([(at(0), [track("g", state)])])
+        one([(at(0), [track("g", state)])], strict=True)
     particle = particle_with_innovation(np.array(cov), residual=residual)
     (rows, n), = one([(at(0), [track("p", particle)])])
     assert n == 1 and rows[0][2] == NO_SCORE and np.isnan(rows[0][NIS])
@@ -313,7 +313,7 @@ def test_spurious_pivot_innovation_fails_gaussian_and_unscores_particle(cov):
 def test_r1_innovations_fail_gaussian_and_unscore_particle(case):
     state = gaussian_with_innovation(case["covariance"], residual=case["residual"])
     with pytest.raises(np.linalg.LinAlgError, match="positive definite"):
-        one([(at(0), [track("g", state)])])
+        one([(at(0), [track("g", state)])], strict=True)
     particle = particle_with_innovation(case["covariance"], residual=case["residual"])
     (rows, n), = one([(at(0), [track("p", particle)])])
     assert n == 1 and rows[0][2] == NO_SCORE and np.isnan(rows[0][NIS])
@@ -331,7 +331,7 @@ def test_k4013_state_and_innovation_through_encoders():
     block3 = cov6[:3, :3]
     g_innov = gaussian_with_innovation(block3, residual=(1., 0., 1.))
     with pytest.raises(np.linalg.LinAlgError, match="positive definite"):
-        one([(at(0), [track("g", g_innov)])])
+        one([(at(0), [track("g", g_innov)])], strict=True)
     p_innov = particle_with_innovation(block3, residual=(1., 0., 1.))
     (rows, n), = one([(at(0), [track("p", p_innov)])])
     assert n == 1 and rows[0][2] == NO_SCORE and np.isnan(rows[0][NIS])

@@ -6,6 +6,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
+- "Losing its target?" in the inspector: when a track coasts although a detection landed 3 to 20 standard deviations from its prediction, the viewer says so instead of "Predicting blind". A tight gate hides a manoeuvre from the ANIS alert, and this shows it. Sent in an optional `near` block.
+- A "Too cautious" verdict without ground truth, for a full window whose ANIS is below the 1% point of its chi-square distribution. An inflated R or Q used to read "Looks consistent".
+- `monitor(position_mapping=, velocity_mapping=)` for constant-acceleration, constant-turn and other state layouts.
+- With an alert, the inspector says how many tracks alert and how many would with a correct filter. The GOSPA line shows its cut-off, and the monitor warns when the default 200 m truth gate is wider than the space between targets.
 - The live inspector explains high ANIS when ten position updates suggest a turn, a shared sensor offset or noise set too low. Otherwise it says the cause is unclear. An optional `diag` block preserves the explanation in saved sessions.
 - An introduction of four steps when the viewer is opened without link parameters (and with `?tour`, or **Intro** in the header). It plays `manoeuvre.ssr` from 28.5 s to 35 s: the constant-velocity tracker claims to be within 5.8 m and is 38.1 m off, the alert fires, and the turn-aware tracker at the same moment is 6.3 m off and claims 11.1 m. Every number is read from the frame on screen, and only the camera moves. **Skip intro** or Esc leaves it at any point. A tracker running on this computer is shown instead as soon as it answers. Links with `recording`, `producer`, `renderer`, `oit`, `frame`, `tracker` or `track`, embedded viewers and the viewer in the Python package open as before. With `prefers-reduced-motion` nothing plays by itself.
 - **Connect tracker** in the header of the hosted viewer. Chrome and Edge ask for permission before a public page may reach this computer, and that question used to be the first thing a visitor saw. Without link parameters, the page now asks only after a click. A `?producer=` link and a viewer on localhost connect at once, as before.
@@ -33,6 +37,11 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Fixed
 
+- Tracks without a measurement prediction are drawn and counted. New tracks from `SimpleMeasurementInitiator` were left out, so in a cluttered scene the viewer showed 0.23 false tracks per scan and a GOSPA of 26 m where Stone Soup counts 9.98 and 268 m, and PHD filters gave an empty scene.
+- A 2D constant-acceleration state is no longer read as 3D constant velocity, which drew targets kilometres away. It is refused with the mapping to pass.
+- Every update a track received since the last scan enters its ANIS window, not only the newest.
+- One track that can't be drawn, or a 1,025th track, no longer ends the run. It is left out with a warning and a count in the viewer. `strict=True` keeps the error.
+- A recording with an origin and a track very far away no longer hangs the page while it draws the lat/lon grid.
 - NEES and ANEES of 2D trackers (`[x, vx, y, vy]` states) are judged by 4-dimensional chi-square limits by default. `monitor(tracker, truths=...)` did not tell the viewer that the rows were padded to 6D, so a consistent 2D filter read "Cautious" on 13% of its scans instead of 2.5%, and the ANEES of 25 consistent tracks fell outside its "95%" range on 90% of scans. The monitor now wraps scans with truth and a 2D state in SSX1, which viewers since 0.2.0 read. 3D streams and streams without truth are unchanged byte for byte, and `extensions=False` keeps bare frames for consumers that only read SS01.
 - The camera no longer starts inside a large volume, which filled the screen with one colour (the GPS dropout sample at 34.5 s).
 - Trackers with PDA or JPDA association and square-root Kalman filters are drawn. `monitor()` showed an empty scene for them without a message, a particle filter with PDA stopped it with an error, and a track that began with a single-detection update read "no measurement: predicting" while it was being updated. PDA and JPDA updates have no NIS (no single innovation is chi-square distributed), and square-root filters are scored like any Kalman filter. Tracks with a state the viewer can't draw, such as an ensemble, now give a warning.

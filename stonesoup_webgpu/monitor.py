@@ -6,6 +6,7 @@ import json
 import re
 import struct
 import warnings
+from collections import deque
 from html import escape
 from math import isfinite, sqrt
 from threading import Event, Thread
@@ -15,8 +16,10 @@ import numpy as np
 from scipy.linalg import solve_triangular
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial.distance import cdist
+from stonesoup.models.measurement.linear import LinearGaussian
 from stonesoup.reader.base import GroundTruthReader
 from stonesoup.types.multihypothesis import MultipleHypothesis
+from stonesoup.types.prediction import Prediction
 from stonesoup.types.state import GaussianState, ParticleState
 from stonesoup.types.update import Update
 from stonesoup_webgpu_codec import normalize_overlays, normalize_story
@@ -26,6 +29,8 @@ from .detections import Tap
 from .diagnosis import diagnose, sample
 from .stream import HEADER, ROW, SharedFeed, StoneSoupWebGPUStream, frame_server, radar_residual
 
+MAX_TRACKS = 1024
+DEFAULT_GATE = 200.0  # metres
 FLOAT32_MAX = float(np.finfo(np.float32).max)
 # Aggregate GOSPA is at most cutoff x (tracks + truths) / 2 for order 1, so this leaves room for 3e7 of them.
 MAX_GOSPA_CUTOFF = 1e30
@@ -35,7 +40,7 @@ MAX_GOSPA_ORDER = 10.0
 SCENE = struct.Struct("<4s5f")  # SM01 trailer: GOSPA, localisation, missed, false, switches
 
 
-def _truth_vectors(source, stamp, dimensions=None):
+def _truth_vectors(source, stamp, dimensions=None, mapping=None):
     if isinstance(source, GroundTruthReader):
         paths = source.groundtruth_paths  # Never advance the detector's simulator.
     else:
@@ -47,6 +52,8 @@ def _truth_vectors(source, stamp, dimensions=None):
         except IndexError:
             continue
         v = np.asarray(state.state_vector, dtype="<f4").ravel()
+        if mapping is not None and v.size > max(mapping):
+            v = v[list(mapping)]
         if v.size not in (4, 6) or not np.isfinite(v).all():
             raise ValueError("Expected a finite 4D or 6D ground truth state")
         if dimensions is not None:
@@ -322,14 +329,93 @@ def _drawable(covar):
     return None
 
 
+def _update_score(state):
+    """(NIS or None, DOF, measurement) of an update from a single detection."""
+    hypothesis = state.hypothesis
+    prediction = getattr(hypothesis, "measurement_prediction", None)
+    if isinstance(hypothesis, MultipleHypothesis) or not hypothesis or prediction is None:
+        return None, 0, None
+    mean, covar = _moments(prediction)
+    delta = radar_residual(hypothesis.measurement.state_vector, mean)
+    score = _innovation_score(delta, covar)
+    return score if score is not None and score <= FLOAT32_MAX else None, delta.size, hypothesis.measurement
+
+
 def _label(track):
     metadata = getattr(track, "metadata", {}) or {}
     return next((metadata[k] for k in ("label", "name", "callsign") if metadata.get(k)), None)
 
 
+def _mapping(position, velocity):
+    """Interleaved state indices (x, vx, y, vy[, z, vz]) from position_mapping and velocity_mapping, or None."""
+    if position is None:
+        if velocity is not None:
+            raise ValueError("velocity_mapping needs position_mapping")
+        return None
+    position = tuple(int(i) for i in position)
+    # Stone Soup's own models put each velocity right after its position.
+    velocity = tuple(i + 1 for i in position) if velocity is None else tuple(int(i) for i in velocity)
+    pairs = tuple(i for pair in zip(position, velocity) for i in pair)
+    if len(position) not in (2, 3) or len(velocity) != len(position) or min(pairs) < 0 or len(set(pairs)) != len(pairs):
+        raise ValueError("position_mapping and velocity_mapping need 2 or 3 different state indices each")
+    return pairs
+
+
+def _check_layout(model, ndim):
+    """Refuse a state that a measurement model shows is not [x, vx, y, vy(, z, vz)].
+
+    A 2D constant-acceleration state has six components too, and would be drawn in the wrong place.
+    """
+    mapping = getattr(model, "mapping", None)
+    if mapping is None:
+        return
+    used = {int(i) for i in mapping if i is not None}
+    if isinstance(model, LinearGaussian):
+        # A linear sensor may measure velocity as well, or only velocity. A lone odd index beside a position is neither.
+        even = {i for i in used if i % 2 == 0}
+        wrong = bool(even) and any(i - 1 not in used for i in used - even)
+    else:
+        wrong = not used <= {0, 2, 4}
+    if wrong:
+        found = tuple(int(i) for i in mapping if i is not None)
+        raise ValueError(
+            f"The measurement model reads position from state indices {found}, so this {ndim}-component state is not "
+            f"[x, vx, y, vy, z, vz]. Pass monitor(..., position_mapping={found})"
+        )
+
+
+def _gate_distance(state, here, scan, points, taken):
+    """How many standard deviations a coasting track's prediction is from the closest free detection, or NaN.
+
+    ``state`` is the tracker's own prediction and ``here`` its east and north. ``taken`` marks the detections used
+    by tracks that already existed when this one was last updated: a track started from the detection that the gate
+    turned away does not count.
+    """
+    gaps = np.where(taken, np.nan, np.hypot(points[:, 0] - here[0], points[:, 1] - here[1]))
+    if not np.isfinite(gaps).any():
+        return np.nan
+    detection = scan[int(np.nanargmin(gaps))]
+    model = detection.measurement_model
+    try:
+        jacobian = np.asarray(model.jacobian(state), dtype=float)
+        covar = jacobian @ np.asarray(state.covar, dtype=float) @ jacobian.T + np.asarray(model.covar(), dtype=float)
+        score = _innovation_score(radar_residual(detection.state_vector, model.function(state, noise=False)), covar)
+    except (AttributeError, NotImplementedError, TypeError, ValueError, np.linalg.LinAlgError):
+        return np.nan
+    return np.nan if score is None else sqrt(score)
+
+
 class _Encoder:
-    def __init__(self, truth_gate, coast, label, gospa=None, explain=False):
+    def __init__(self, truth_gate, coast, label, gospa=None, explain=False, mapping=None, strict=False):
+        self.mapping = mapping
+        self.strict = strict
+        self.near = b""
+        self.last: dict = {}  # Track ID -> the newest state already handled
+        self.since: dict = {}  # Key -> number of tracks that existed at its last update
+        self.skipped = 0  # Tracks the latest scan could not draw
+        self.warned: set = set()
         self.explain = explain
+        self.updates: list | None = None  # Set to a list to collect (time, key, NIS, DOF, sensor_id) per update
         self.misses: dict = {}
         self.causes = b""
         self.previous = None
@@ -340,7 +426,8 @@ class _Encoder:
         self.coast = coast
         self.label = label or _label
         self.labels = {}
-        self.truth_gate = truth_gate
+        self.check_gate = truth_gate is None  # Warn when the default doesn't suit the scene
+        self.truth_gate = truth_gate or DEFAULT_GATE
         self.ids = {}
         self.noscore = set()  # Keys whose latest row has no NIS
         self.dofs = {}  # Key -> DOF of its latest measurement
@@ -348,7 +435,52 @@ class _Encoder:
         self.measured = {}  # id(detection) -> track ID that used it in the latest scan
         self.stream = None
 
-    def encode(self, tick, stamp, seconds, tracks, truths):
+    def _skip(self, track, reason):
+        """Leave one track out of the scan, or raise when strict."""
+        if self.strict:
+            raise ValueError(f"Track {track.id} {reason}")
+        self.skipped += 1
+        if reason not in self.warned:
+            self.warned.add(reason)
+            warnings.warn(f"monitor() left out track {track.id}: it {reason}", stacklevel=2)
+
+    def _view(self, state):
+        """The state as [x, vx, y, vy(, z, vz)]: the mapped components, or the state itself."""
+        mean, covar = _moments(state)
+        if self.mapping is not None:
+            index = list(self.mapping)
+            if len(mean) <= max(index):
+                raise ValueError(f"position_mapping reads index {max(index)} of a {len(mean)}-component state")
+            mean, covar = np.asarray(mean)[index], np.asarray(covar)[np.ix_(index, index)]
+        elif len(mean) not in (4, 6):
+            raise ValueError(
+                f"Expected [x, vx, y, vy] or [x, vx, y, vy, z, vz], not {len(mean)} components. "
+                "Pass position_mapping, for example (0, 3) for [x, vx, ax, y, vy, ay]"
+            )
+        return mean, covar
+
+    def _earlier(self, track, previous, stamp):
+        """Updates the track received since the last scan before its newest state, oldest first (at most 10)."""
+        last = self.last.get(track.id)
+        states = getattr(track, "states", None)
+        if last is None or not isinstance(states, list) or states[-1] is last:
+            return []
+        out: list = []
+        for state in states[-2::-1]:
+            if state is last or len(out) == 10:
+                break
+            if state.timestamp is None or (previous is not None and state.timestamp <= previous):
+                break
+            if state.timestamp <= stamp and isinstance(state, Update):
+                out.append(state)
+        return out[::-1]
+
+    def _observe(self, key, measurement, score, dof, stamp):
+        if self.updates is not None:
+            sensor = (getattr(measurement, "metadata", None) or {}).get("sensor_id")
+            self.updates.append((stamp, key, score, dof, sensor))
+
+    def encode(self, tick, stamp, seconds, tracks, truths, scan=None):
         previous, self.previous = self.previous, stamp
         # Several sensors can report at one time. Their scans share a stamp, and a track may have a new state in each.
         repeat = previous == stamp
@@ -362,6 +494,9 @@ class _Encoder:
         states, scores, coasting, unscored = {}, {}, set(), set()
         used = {}
         misses = {}
+        predictions = {}
+        last = {}
+        self.skipped = 0
         for track in tracks:
             measurement = None
             state = track.state
@@ -372,6 +507,7 @@ class _Encoder:
                     f"monitor() leaves out tracks with a {type(state).__name__}: it draws Gaussian and particle states",
                     stacklevel=2,
                 )
+                self.skipped += 1
                 continue
             if (
                 state.timestamp is None
@@ -379,6 +515,8 @@ class _Encoder:
                 or (previous is not None and state.timestamp <= previous)
             ):
                 continue
+            earlier = self._earlier(track, previous, stamp)
+            last[track.id] = state
             hypothesis = state.hypothesis if isinstance(state, Update) else None
             # PDA and JPDA blend several detections (and the chance of a miss) into one update. No single
             # innovation is chi-square distributed then, so the row is drawn without a score.
@@ -388,47 +526,51 @@ class _Encoder:
                 hypothesis = next((h for h in hypothesis if h), None)
             prediction = None if blended else getattr(hypothesis, "measurement_prediction", None)
             score = None
-            if not hypothesis or (prediction is None and not particle and not blended):
-                key = ids.get(str(track.id))
-                if state.timestamp != stamp or not self.coast or key is None:
+            dof = None
+            if not hypothesis:
+                # A prediction coasts. Any other state without a detection, such as one from a PHD filter or a
+                # filter that keeps no hypotheses, is a real estimate that can't be scored.
+                predicted = isinstance(state, Prediction) or isinstance(state, Update)
+                if predicted and (state.timestamp != stamp or not self.coast):
                     continue
-                if stream is not None and key in stream.history:
+                key = ids.setdefault(str(track.id), len(ids) + 1)
+                if predicted:
                     coasting.add(key)
-                elif key in self.noscore:
-                    coasting.add(key)
+                if not predicted or stream is None or key not in stream.history or key in self.noscore:
                     unscored.add(key)
-                else:
-                    continue
             else:
                 measurement = hypothesis.measurement
+                model = getattr(measurement, "measurement_model", None)
+                if self.mapping is None:
+                    _check_layout(model, state.ndim)
                 if prediction is not None:
                     mean, covar = _moments(prediction)
                     delta = radar_residual(measurement.state_vector, mean)
-                    dof = getattr(measurement.measurement_model, "ndim_meas", delta.size)
+                    dof = getattr(model, "ndim_meas", delta.size)
                     if dof != delta.size:
                         raise ValueError("Measurement dimension must match the innovation and fit uint16")
                 else:
-                    # A blended update, or a particle one without a predicted measurement, has no innovation.
+                    # A blended update, or one without a predicted measurement, has no innovation.
                     delta = None
-                    dof = getattr(measurement.measurement_model, "ndim_meas", measurement.state_vector.size)
+                    dof = getattr(model, "ndim_meas", measurement.state_vector.size)
                 if not 1 <= dof <= 65535:
                     raise ValueError("Measurement dimension must match the innovation and fit uint16")
-                if stream is None:
-                    self.stream = stream = StoneSoupWebGPUStream(dof=dof)
-                    stream.seq = tick
                 if delta is not None:
                     solved = _whiten(delta, covar)
                     score = None if solved is None else float(solved @ solved)
-                    if score is None and not particle:
-                        if np.isfinite(delta).all() and np.isfinite(covar).all():
-                            raise np.linalg.LinAlgError(
-                                f"Innovation covariance of track {track.id} is not positive definite"
-                            )
-                        raise ValueError(f"Invalid NIS for track {track.id}")
-                    if score is not None and not 0 <= score <= np.finfo(np.float32).max:
-                        if not particle:
-                            raise ValueError(f"Invalid NIS for track {track.id}")
+                    if score is not None and not 0 <= score <= FLOAT32_MAX:
                         score = None
+                    if score is None and not particle:
+                        reason = (
+                            "has an innovation covariance that is not positive definite, or a NIS that is not finite"
+                        )
+                        if self.strict:
+                            if np.isfinite(delta).all() and np.isfinite(covar).all():
+                                raise np.linalg.LinAlgError(f"Track {track.id} {reason}")
+                            raise ValueError(f"Invalid NIS for track {track.id}")
+                        if reason not in self.warned:
+                            self.warned.add(reason)
+                            warnings.warn(f"monitor() can't score track {track.id}: it {reason}", stacklevel=2)
                 key = ids.setdefault(str(track.id), len(ids) + 1)
                 self.dofs[key] = dof  # Each row carries its own measurement's DOF
                 if held:  # Scored in an earlier scan at this time, and this scan didn't use the track.
@@ -441,38 +583,52 @@ class _Encoder:
                 else:
                     scores[key] = score
                     self.noscore.discard(key)
-                    if self.explain and not (particle or held or repeat) and state.timestamp == stamp:
-                        miss = sample(measurement, delta, solved, state)
-                        if miss is not None:
-                            misses[key] = self.misses.get(key, [])[-9:] + [miss]
+                    if not held:
+                        self._observe(key, measurement, score, dof, state.timestamp)
+            if stream is None:
+                self.stream = stream = StoneSoupWebGPUStream(dof=dof or 3)
+                stream.seq = tick
+            for update in earlier:
+                # Several updates in one scan: the row shows the newest, and the ANIS window takes them all.
+                extra, size, source = _update_score(update)
+                if extra is not None:
+                    stream.history.setdefault(key, deque(maxlen=stream.window)).append((extra, size))
+                    self._observe(key, source, extra, size, update.timestamp)
+            mean, covar = self._view(state)
             jitter = 0.0
-            if particle:
-                mean, covar = _moments(state)
+            finite = np.isfinite(np.asarray(mean, dtype=float)).all() and np.isfinite(np.asarray(covar, float)).all()
+            if particle and finite:
                 original = covar
                 covar = _drawable(covar)
-                with np.errstate(over="ignore"):
-                    mean_ok = np.isfinite(np.asarray(mean, dtype=float).astype(np.float32)).all()
-                if covar is None or not mean_ok:
-                    coasting.discard(key)
-                    unscored.discard(key)
-                    scores.pop(key, None)
-                    continue
-                jitter = float(np.max(np.diag(covar - original)))
+                if covar is not None:
+                    jitter = float(np.max(np.diag(covar - original)))
+            if not finite or covar is None or not _viewable(mean, covar):
+                coasting.discard(key)
+                unscored.discard(key)
+                scores.pop(key, None)
+                self._skip(track, "has a state or covariance the viewer cannot draw")
+                continue
+            seen = state
+            if particle or self.mapping is not None:
                 state = GaussianState(mean, covar, timestamp=state.timestamp)
+            if self.explain and score is not None and not (particle or held or repeat) and state.timestamp == stamp:
+                miss = sample(measurement, delta, solved, state, self.mapping)
+                if miss is not None:
+                    misses[key] = ([] if earlier else self.misses.get(key, [])[-9:]) + [miss]
             dimensions[key] = state.ndim, jitter
             if state.ndim == 4:
                 # The viewer requires a positive definite position covariance.
                 covar = np.pad(state.covar, ((0, 2), (0, 2)))
                 covar[4:, 4:] = np.eye(2)
                 state = GaussianState(np.pad(state.state_vector, ((0, 2), (0, 0))), covar, timestamp=state.timestamp)
-            elif state.ndim != 6:
-                raise ValueError("Expected [x, vx, y, vy] or [x, vx, y, vy, z, vz]")
-            if not particle and not _viewable(state.state_vector, state.covar):
-                raise ValueError(f"Track {track.id} has a state or covariance the viewer cannot draw")
             states[key] = state
+            if key in coasting:
+                if isinstance(seen, Prediction):
+                    predictions[key] = seen
+            else:
+                self.since[key] = len(ids)
             if measurement is not None and not blended and state.timestamp == stamp:
                 used[id(measurement)] = key
-            self.noscore |= unscored
             self.shown[track.id] = track.state
             value = self.label(track)
             if isinstance(value, str):
@@ -480,14 +636,25 @@ class _Encoder:
                 if value:
                     self.labels.pop(str(key), None)
                     self.labels[str(key)] = value
+        self.last = {track.id: last.get(track.id, self.last.get(track.id)) for track in tracks}
+        self.noscore |= unscored
         # Bound escaped JSON even for non-ASCII labels.
         while len(self.labels) > 2048:
             self.labels.pop(next(iter(self.labels)))
         while len(json.dumps(self.labels)) > 30000:
             for old in list(self.labels)[: max(1, len(self.labels) // 20)]:
                 del self.labels[old]
-        if len(states) > 1024:
-            raise ValueError(f"Scan contains {len(states)} tracks, exceeding the limit of 1,024")
+        if len(states) > MAX_TRACKS:
+            if self.strict:
+                raise ValueError(f"Scan contains {len(states)} tracks, exceeding the limit of 1,024")
+            # Keep the longest-lived tracks, so the drawn set is stable from scan to scan.
+            keep = set(sorted(states)[:MAX_TRACKS])
+            self.skipped += len(states) - MAX_TRACKS
+            if "limit" not in self.warned:
+                self.warned.add("limit")
+                warnings.warn(f"monitor() draws the first 1,024 of {len(states)} tracks", stacklevel=2)
+            states = {k: v for k, v in states.items() if k in keep}
+            used = {k: v for k, v in used.items() if v in keep}
         if stream is None:
             # Initial empty scans have no measurement dimension yet.
             packet = HEADER.pack(b"SS01", tick, 0, seconds)
@@ -509,11 +676,30 @@ class _Encoder:
             }
             causes = diagnose(alerts) if alerts else {}
             self.causes = bytes(causes.get(k, 0) for k in states) if any(causes.values()) else b""
+        self.near = self._near(states, predictions, scan, used) if self.explain and scan and predictions else b""
         if truths is not None:
-            vectors = _truth_vectors(truths, stamp, truth_dims)
+            vectors = _truth_vectors(truths, stamp, truth_dims, self.mapping)
+            if self.check_gate and len(vectors) > 1:
+                self.check_gate = False
+                places = np.asarray(list(vectors.values()), dtype=float)[:, ::2]
+                gaps = cdist(places, places)
+                np.fill_diagonal(gaps, np.inf)
+                spacing = float(np.median(gaps.min(axis=0)))
+                if spacing < self.truth_gate:
+                    warnings.warn(
+                        f"The targets are about {spacing:.3g} m apart, and truth_gate is {self.truth_gate:g} m by "
+                        "default. A track can match the wrong target, which hides ID switches and false tracks. "
+                        "Pass a smaller truth_gate",
+                        stacklevel=2,
+                    )
             packet += _truth_rows(vectors, states, self.links, self.truth_gate, stamp)
-            # Keep scan-level GOSPA on a common epoch: withhold SM01 if any emitted row is off-stamp.
-            if self.gospa is not None and all(state.timestamp == stamp for state in states.values()):
+            # Keep scan-level GOSPA on a common epoch: withhold SM01 if any emitted row is off-stamp. A scan
+            # with a track left out would look better than the tracker is, so it gets no score either.
+            if (
+                self.gospa is not None
+                and not self.skipped
+                and all(state.timestamp == stamp for state in states.values())
+            ):
                 packet += self.scene(states, vectors)
         self.measured = used
         self.dims = b"".join(
@@ -526,6 +712,23 @@ class _Encoder:
             for k in states
         )
         return packet, len(states), len(ids)
+
+    def _near(self, states, predictions, scan, used):
+        """One float32 per row: the distance of a coasting track's closest free detection, or NaN."""
+        scan = [d for d in scan if getattr(d, "measurement_model", None) is not None]
+        if not scan:
+            return b""
+        if len(scan) > dets.MAX_DETECTIONS:  # Too many to look at in real time.
+            return b""
+        points = np.array([dets.project(d, self.mapping) for d in scan])
+        owners = np.array([used.get(id(d), len(self.ids) + 1) for d in scan])
+        out = np.full(len(states), np.nan, dtype="<f4")
+        for i, key in enumerate(states):
+            if key in predictions:
+                here = np.asarray(states[key].state_vector, dtype=float).ravel()[[0, 2]]
+                taken = owners <= self.since.get(key, 0)
+                out[i] = _gate_distance(predictions[key], here, scan, points, taken)
+        return out.tobytes() if np.isfinite(out).any() else b""
 
     def scene(self, states, vectors):
         # A switch is a truth now linked to a different track than last time it was linked.
@@ -552,10 +755,11 @@ def _validate_pair(tracker, compare):
             raise TypeError("Both trackers must implement update_tracker(time, detections)")
 
 
-def _scans(tracker, compare, capture=False):
+def _scans(tracker, compare, capture=False, peek=False):
     """Yield (stamp, tracks per side, the scan's detections or None). The detector is read once per scan."""
     if compare is None:
-        tap = Tap(tracker) if capture else None
+        # The gate explanation uses the scan if it can be read. detections=True insists on it.
+        tap = Tap(tracker) if capture or (peek and getattr(tracker, "detector", None) is not None) else None
         try:
             for stamp, tracks in tracker:
                 yield stamp, (tracks,), tap.scan if tap else None
@@ -572,7 +776,7 @@ def _scans(tracker, compare, capture=False):
         yield (
             stamp,
             [sorted(rows, key=lambda t: tuple(t.state_vector.ravel())) for _, rows in outputs],
-            detections if capture else None,
+            detections if capture or peek else None,
         )
 
 
@@ -597,15 +801,21 @@ def _frames(
     extensions=False,
     detections=False,
     explain=False,
+    mapping=None,
+    strict=False,
+    updates=None,
 ):
     from .envelope import envelope
 
     if truths is not None and not callable(truths) and not isinstance(truths, GroundTruthReader):
         if iter(truths) is truths:
             truths = tuple(truths)
-    a, b = (_Encoder(truth_gate, coast, label, gospa, explain and extensions is not False) for _ in range(2))
+    explain = explain and extensions is not False
+    a, b = (_Encoder(truth_gate, coast, label, gospa, explain, mapping, strict) for _ in range(2))
+    if updates is not None:
+        a.updates, b.updates = updates
     previous = None
-    for tick, (stamp, groups, scan) in enumerate(_scans(tracker, compare, detections)):
+    for tick, (stamp, groups, scan) in enumerate(_scans(tracker, compare, detections, explain)):
         if not tick:
             start = stamp
         elif stamp < previous:
@@ -615,27 +825,36 @@ def _frames(
         paths = truths
         if compare is not None and callable(truths) and not isinstance(truths, GroundTruthReader):
             paths = tuple(truths(stamp))
-        first = a.encode(tick, stamp, seconds, groups[0], paths)
+        first = a.encode(tick, stamp, seconds, groups[0], paths, scan)
         if metadata is not None:
+            if a.skipped or "skipped" in metadata:
+                metadata["skipped"] = a.skipped
             metadata["labels"] = a.labels.copy()
         ordered_scan = dets.ordered(scan) if detections else None
         if compare is None:
-            extra = {"dets": dets.pack(ordered_scan, [a.measured])} if detections else {}
+            extra = {"dets": dets.pack(ordered_scan, [a.measured], mapping)} if detections else {}
             if a.causes:
                 extra["diag"] = a.causes
-            wrap = (_needs_dims(a.dims, truths) or bool(a.causes)) if extensions is None else extensions
+            if a.near:
+                extra["near"] = a.near
+            wrap = (_needs_dims(a.dims, truths) or bool(a.causes or a.near)) if extensions is None else extensions
             yield (envelope(first[0], DIMS=a.dims, **extra), first[1], first[2]) if wrap else first
             continue
-        second = b.encode(tick, stamp, seconds, groups[1], paths)
+        second = b.encode(tick, stamp, seconds, groups[1], paths, scan)
         if metadata is not None:
+            if b.skipped:
+                metadata["skipped"] = metadata.get("skipped", 0) + b.skipped
             metadata["compare_labels"] = b.labels.copy()
         left, right = first[0], second[0]
         packet = b"SSP1" + struct.pack("<I", len(left)) + left + struct.pack("<I", len(right)) + right
-        causes = a.causes or b.causes
-        if (_needs_dims(a.dims + b.dims, truths) or causes) if extensions is None else extensions:
-            extra = {"dets": dets.pack(ordered_scan, [a.measured, b.measured])} if detections else {}
+        causes, near = a.causes or b.causes, a.near or b.near
+        if (_needs_dims(a.dims + b.dims, truths) or causes or near) if extensions is None else extensions:
+            extra = {"dets": dets.pack(ordered_scan, [a.measured, b.measured], mapping)} if detections else {}
             if causes:
                 extra["diag"] = (a.causes or bytes(first[1])) + (b.causes or bytes(second[1]))
+            if near:
+                blank = struct.pack("<f", float("nan"))
+                extra["near"] = (a.near or blank * first[1]) + (b.near or blank * second[1])
             packet = envelope(packet, DIMS=a.dims + b.dims, **extra)
         yield packet, [first[1], second[1]], [first[2], second[2]]
 
@@ -748,6 +967,8 @@ async def _run(
     detections=False,
     story=None,
     overlays=None,
+    mapping=None,
+    strict=False,
     *,
     handle=None,
 ):
@@ -755,7 +976,7 @@ async def _run(
         "format_version": 2 if extensions else 1,
         "mode": "live",
         "scenario": name,
-        "truth_gate_m": truth_gate,
+        "truth_gate_m": truth_gate or DEFAULT_GATE,
         "rate_hz": rate_hz,
         "filters": [name],
         "producer": {"name": name},
@@ -793,6 +1014,8 @@ async def _run(
         extensions=extensions,
         detections=detections,
         explain=True,
+        mapping=mapping,
+        strict=strict,
     )
     loop = asyncio.get_running_loop()
     stopping = asyncio.Event()
@@ -843,6 +1066,8 @@ async def _run(
                     extra = {"dets": dets.first_side(blocks["dets"])} if detections else {}
                     if "diag" in blocks:
                         extra["diag"] = blocks["diag"][: active[0]]
+                    if "near" in blocks:
+                        extra["near"] = blocks["near"][: 4 * active[0]]
                     single = envelope(single, DIMS=blocks["DIMS"][: 10 * active[0]], **extra)
             feed.publish(single, packet)
             if handle is not None:
@@ -887,7 +1112,7 @@ def monitor(
     block=True,
     compare=None,
     compare_name="B",
-    truth_gate: float = 200.0,
+    truth_gate: float | None = None,
     coast=True,
     label=None,
     attribution=None,
@@ -899,6 +1124,9 @@ def monitor(
     detections=False,
     story=None,
     overlays=None,
+    position_mapping=None,
+    velocity_mapping=None,
+    strict=False,
 ):
     """Broadcast one scan per tick on loopback until the tracker ends.
 
@@ -933,6 +1161,11 @@ def monitor(
     lines (runways, coast, roads, boundaries) under the tracks; lat/lon points need origin. Invalid entries are
     skipped (see normalize_overlays in stonesoup_webgpu_codec).
     States are interleaved ENU position/velocity pairs (2D adds zero z/vz with unit variances).
+    For any other layout pass position_mapping, the state indices of x, y (and z), for example (0, 3) for
+    [x, vx, ax, y, vy, ay] or (0, 2) for a constant-turn state. velocity_mapping defaults to the index after
+    each position. Both trackers and any truth with enough components use the same mapping.
+    A track the viewer can't draw (a covariance that is not positive definite, for example) is left out with a
+    warning, and so are tracks past the first 1,024. The viewer says how many. strict=True raises instead.
     By default both endpoints receive the same stream. With compare set,
     /compare sends both trackers. Each receives the same scan via update_tracker
     from the first detector. The second detector is ignored.
@@ -949,11 +1182,11 @@ def monitor(
     tracks and ID switches in an SM01 trailer; scans with any between-scan
     update withhold the trailer instead of scoring across time.
     """
-    if not isfinite(truth_gate) or truth_gate <= 0:
+    if truth_gate is not None and (not isfinite(truth_gate) or truth_gate <= 0):
         raise ValueError("truth_gate must be positive and finite")
     if not isfinite(rate_hz) or rate_hz <= 0:
         raise ValueError("rate_hz must be positive and finite")
-    cutoff = truth_gate if gospa_cutoff is None else gospa_cutoff
+    cutoff = gospa_cutoff if gospa_cutoff is not None else truth_gate or DEFAULT_GATE
     if not isfinite(cutoff) or cutoff <= 0:
         raise ValueError("gospa_cutoff must be positive and finite")
     if scene_metrics and cutoff > MAX_GOSPA_CUTOFF:
@@ -963,6 +1196,7 @@ def monitor(
     gospa = (float(cutoff), float(gospa_order)) if scene_metrics else None
     if detections and not extensions:
         raise ValueError("detections=True needs extensions=True: the dets block lives in the SSX1 envelope")
+    mapping = _mapping(position_mapping, velocity_mapping)
     origin = _origin(origin)
     story = normalize_story(story)
     overlays = normalize_overlays(overlays, origin)
@@ -987,6 +1221,8 @@ def monitor(
         detections,
         story,
         overlays,
+        mapping,
+        strict,
     )
     if not block:
         return MonitorHandle(*args)

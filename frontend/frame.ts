@@ -37,6 +37,7 @@ function unpack(buf: ArrayBuffer, offset: number, size: number) {
       type: d.getUint8(p + 4),
       flags: d.getUint8(p + 5),
       cause: 0,
+      near: NaN,
       dof: d.getUint16(p + 6, true),
       mean: floats.subarray(p / 4 + 2, p / 4 + 8),
       upper,
@@ -153,6 +154,14 @@ export function decode(raw: ArrayBuffer, ukf = false): Frame {
       throw Error("Invalid diag length");
     let i = 0;
     for (const side of sides) for (const row of side.tracks) row.cause = diag[i++];
+  }
+  // A coasting row: standard deviations between its prediction and the closest detection it could have used.
+  const near = blocks.get("near");
+  if (near) {
+    const rows = (frame.pair ?? [frame]).flatMap((side) => side.tracks);
+    if (near.length !== rows.length * 4) throw Error("Invalid near length");
+    const view = new DataView(near.buffer, near.byteOffset, near.length);
+    rows.forEach((row, i) => (row.near = view.getFloat32(4 * i, true)));
   }
   const dets = blocks.get("dets");
   if (dets) {
