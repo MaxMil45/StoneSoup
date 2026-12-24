@@ -324,6 +324,8 @@ def _label(track):
 class _Encoder:
     def __init__(self, truth_gate, coast, label, gospa=None):
         self.previous = None
+        self.before = None  # The last scan time earlier than `previous`
+        self.shown = {}  # Track ID -> the state object drawn at the latest scan time
         self.gospa = gospa  # (cutoff, order) adds the SM01 trailer when truths are given
         self.owners = {}  # Truth ID -> track key it was last linked to
         self.coast = coast
@@ -339,6 +341,12 @@ class _Encoder:
 
     def encode(self, tick, stamp, seconds, tracks, truths):
         previous, self.previous = self.previous, stamp
+        # Several sensors can report at one time. Their scans share a stamp, and a track may have a new state in each.
+        repeat = previous == stamp
+        if repeat:
+            previous = self.before
+        else:
+            self.before, self.shown = previous, {}
         ids, stream = self.ids, self.stream
         dimensions = {}
         truth_dims: dict = {}
@@ -347,6 +355,7 @@ class _Encoder:
         for track in tracks:
             measurement = None
             state = track.state
+            held = repeat and self.shown.get(track.id) is state
             particle = isinstance(state, ParticleState)
             if not (particle or isinstance(state, GaussianState)):
                 warnings.warn(
@@ -411,6 +420,11 @@ class _Encoder:
                         score = None
                 key = ids.setdefault(str(track.id), len(ids) + 1)
                 self.dofs[key] = dof  # Each row carries its own measurement's DOF
+                if held:  # Scored in an earlier scan at this time, and this scan didn't use the track.
+                    if not self.coast or state.timestamp != stamp:
+                        continue
+                    coasting.add(key)
+                    measurement = None
                 if score is None:
                     unscored.add(key)
                 else:
@@ -444,6 +458,7 @@ class _Encoder:
             if measurement is not None and not blended and state.timestamp == stamp:
                 used[id(measurement)] = key
             self.noscore |= unscored
+            self.shown[track.id] = track.state
             value = self.label(track)
             if isinstance(value, str):
                 value = "".join(c for c in value if c.isprintable()).strip()[:16]
