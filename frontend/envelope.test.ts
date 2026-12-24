@@ -34,7 +34,7 @@ it("preserves optional blocks on empty SS01 and SSP1", async () => {
   }
 });
 
-import { band, ensemble } from "./consistency.ts";
+import { band, ensemble, verdict } from "./consistency.ts";
 import scipy from "./dof.json";
 it("uses original dimensions for score, plot band and ensemble", () => {
   const rows = [
@@ -63,4 +63,18 @@ it("uses original dimensions for score, plot band and ensemble", () => {
   expect(ensemble(frame.tracks, []).mean).toBeNaN();
   a.nees = NaN;
   expect(ensemble(frame.tracks, frame.truth).mean).toBeNaN();
+});
+
+it("explains only high ANIS, in each tracker's row order", () => {
+  const a = ss01(0, 0, [{ id: 1, flags: 1 }, { id: 2 }]);
+  const b = ss01(0, 0, [{ id: 1, flags: 1 }]);
+  const msg = ssp1(a, b);
+  const raw = buffer(wrap(msg, "diag", [1, 3, 4]));
+  const [alert, nominal] = decode(raw).tracks;
+  expect(verdict(alert, false).words).toContain("turning left");
+  expect(verdict(nominal, false).words).not.toContain("offset");
+  expect(verdict(decode(raw, true).tracks[0], false).words).toContain("too low");
+  expect(verdict({ ...alert, cause: 3 }, false).words).toContain("three tracks");
+  expect(verdict(decode(buffer(a)).tracks[0], false).words).toContain("unclear");
+  expect(() => decode(buffer(wrap(msg, "diag", [1])))).toThrow("Invalid diag length");
 });
