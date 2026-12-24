@@ -51,7 +51,7 @@ def test_the_viewer_is_told_why_a_run_ended(error, reason):
     handle = monitor(scans(3, error, hold), port=0, rate_hz=1000, block=False)
 
     async def watch():
-        task = asyncio.create_task(read(handle.url))
+        task = asyncio.create_task(read(handle.url + "/?after=-1"))
         await asyncio.sleep(0.3)
         hold.set()
         return await task
