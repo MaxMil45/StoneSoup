@@ -524,6 +524,14 @@ def _scans(tracker, compare, capture=False):
         )
 
 
+def _needs_dims(dims, truths):
+    """True when a viewer would score NEES against the wrong dimension without the DIMS block.
+
+    A bare SS01 row is padded to 6D, so a 2D track's NEES (chi-square with 4 DOF) would be judged by 6D bounds.
+    """
+    return truths is not None and any(4 in row[:2] for row in struct.iter_unpack("<BBd", dims))
+
+
 def _frames(
     tracker,
     truths=None,
@@ -560,14 +568,15 @@ def _frames(
         ordered_scan = dets.ordered(scan) if detections else None
         if compare is None:
             extra = {"dets": dets.pack(ordered_scan, [a.measured])} if detections else {}
-            yield (envelope(first[0], DIMS=a.dims, **extra), first[1], first[2]) if extensions else first
+            wrap = _needs_dims(a.dims, truths) if extensions is None else extensions
+            yield (envelope(first[0], DIMS=a.dims, **extra), first[1], first[2]) if wrap else first
             continue
         second = b.encode(tick, stamp, seconds, groups[1], paths)
         if metadata is not None:
             metadata["compare_labels"] = b.labels.copy()
         left, right = first[0], second[0]
         packet = b"SSP1" + struct.pack("<I", len(left)) + left + struct.pack("<I", len(right)) + right
-        if extensions:
+        if _needs_dims(a.dims + b.dims, truths) if extensions is None else extensions:
             extra = {"dets": dets.pack(ordered_scan, [a.measured, b.measured])} if detections else {}
             packet = envelope(packet, DIMS=a.dims + b.dims, **extra)
         yield packet, [first[1], second[1]], [first[2], second[2]]
@@ -763,13 +772,15 @@ async def _run(
                 total_tracks_created=total,
                 lag_ms=round(max(0, loop.time() - deadline) * 1000, 2),
             )
+            if packet[:4] == b"SSX1":
+                info["format_version"] = 2
             single = packet
             if compare is not None:
                 from .envelope import envelope, unwrap
 
                 message, blocks = unwrap(packet)
                 single = message[8 : 8 + struct.unpack_from("<I", message, 4)[0]]
-                if extensions:
+                if "DIMS" in blocks:
                     extra = {"dets": dets.first_side(blocks["dets"])} if detections else {}
                     single = envelope(single, DIMS=blocks["DIMS"][: 10 * active[0]], **extra)
             feed.publish(single, packet)
@@ -823,16 +834,18 @@ def monitor(
     gospa_cutoff: float | None = None,
     gospa_order: float = 1.0,
     origin=None,
-    extensions=False,
+    extensions=None,
     detections=False,
     story=None,
     overlays=None,
 ):
     """Broadcast one scan per tick on loopback until the tracker ends.
 
-    Set extensions=True to wrap each complete stream message in SSX1. With detections=True (which needs
-    extensions=True) each message also carries the optional dets block: the scan's detections as ENU points
-    (NaN for coordinates they do not determine, at most 4,096 per scan) and which track of each tracker used
+    By default a message is wrapped in SSX1 only when truths is given and the scan has a 2D (4-dimensional)
+    state or truth, so that the viewer scores NEES against 4D bounds and not 6D ones. Set extensions=True to
+    wrap each complete stream message, or False to never wrap one (NEES bounds are then 6D for every track).
+    With detections=True (which needs extensions=True) each message also carries the optional dets block: the
+    scan's detections as ENU points (NaN for coordinates they do not determine, at most 4,096 per scan) and which track of each tracker used
     each one. The tracker's detector is read once per scan: a single tracker's detector is wrapped while
     the monitor runs, and with compare the detector is read once and both trackers receive the same scan.
     By default this blocks. In Jupyter, pass block=False for a MonitorHandle
