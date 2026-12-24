@@ -17,9 +17,10 @@ class Miss(NamedTuple):
 UNCLEAR, LEFT, RIGHT, BIAS, NOISE = range(5)
 
 
-def sample(measurement, delta, solved, state):
+def sample(measurement, delta, solved, state, mapping=None):
     model = measurement.measurement_model
-    if type(model) is not LinearGaussian or tuple(model.mapping) not in ((0, 2), (0, 2, 4)):
+    axes = tuple(mapping[::2]) if mapping else (0, 2, 4)
+    if type(model) is not LinearGaussian or tuple(model.mapping) not in (axes[:2], axes):
         return None
     sensor = (getattr(measurement, "metadata", None) or {}).get("sensor_id")
     if type(sensor) not in (str, int) or sensor == "":

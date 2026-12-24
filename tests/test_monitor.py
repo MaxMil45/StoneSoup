@@ -130,9 +130,10 @@ def test_without_coast_missed_track_is_omitted_and_history_resets():
     assert after[0][AVG] == pytest.approx(4.0)  # window restarted at one score
 
 
-def test_prediction_without_prior_history_is_not_drawn():
-    (rows, n), = one([(at(0), [track("a", prediction(0))])], coast=True)
-    assert n == 0 and rows == []
+def test_tracks_without_a_score_are_drawn_and_counted():
+    plain = GaussianState([1., 2., 3., 4.], np.eye(4), timestamp=at(0))  # As PHD filters and custom ones yield
+    (rows, n), = one([(at(0), [track("a", prediction(0)), track("b", plain)])], coast=True)
+    assert n == 2 and [r[2] for r in rows] == [COASTING | NO_SCORE, NO_SCORE]
 
 
 def test_stale_state_before_previous_scan_is_ignored():
@@ -194,7 +195,10 @@ def test_row_limit_boundary():
     (rows, n), = one([(at(0), ok)])
     assert n == len(rows) == 1024
     with pytest.raises(ValueError, match=r"1,024"):
-        next(_frames([(at(0), ok + [track(1024, state)])]))
+        next(_frames([(at(0), ok + [track(1024, state)])], strict=True))
+    with pytest.warns(UserWarning, match="1,024"):
+        (rows, n), = one([(at(0), ok + [track(1024, state)])])
+    assert n == 1024
 
 
 # Truth association. All states are 4D and the default gate is 200 m.
@@ -667,11 +671,14 @@ def test_singular_particle_innovation_covariance_has_no_score_instead_of_failing
     assert rows[0][2] == NO_SCORE and np.isnan(rows[0][NIS])
 
 
-def test_a_gaussian_track_with_a_bad_innovation_still_raises():
+def test_a_gaussian_track_with_a_bad_innovation_is_unscored_unless_strict():
     state = update(0)
     state.hypothesis.measurement_prediction.covar[:] = 0
     with pytest.raises(np.linalg.LinAlgError):
-        one([(at(0), [track("g", state)])])
+        one([(at(0), [track("g", state)])], strict=True)
+    with pytest.warns(UserWarning, match="can't score"):
+        (rows, n), = one([(at(0), [track("g", state)])])
+    assert n == 1 and rows[0][2] == NO_SCORE
 
 
 def test_unscored_rows_do_not_touch_the_anis_window():

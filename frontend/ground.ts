@@ -81,11 +81,14 @@ export function clip(s: Segment, box: Box): Segment | undefined {
 // Parallels are labelled at their west end and meridians at their south end.
 export function graticule(origin: Origin, box: Box, step: number) {
   const segments: Segment[] = [], ticks: Tick[] = [];
+  // Past the Earth's own size there is nothing to draw, however far a track has flown.
+  if (!(Math.max(box.xmax - box.xmin, box.ymax - box.ymin) < 1e8)) return { segments, ticks };
   const north = Math.max(Math.abs(box.ymin), Math.abs(box.ymax)) / METRES_PER_DEGREE;
   const latMin = Math.max(-90, origin.lat + box.ymin / METRES_PER_DEGREE - step);
   const latMax = Math.min(90, origin.lat + box.ymax / METRES_PER_DEGREE + step);
   const scale = METRES_PER_DEGREE * Math.max(0.05, Math.cos(radians(Math.min(89.9, Math.abs(origin.lat) + north))));
-  const lonMin = origin.lon + box.xmin / scale - step, lonMax = origin.lon + box.xmax / scale + step;
+  const lonMin = Math.max(origin.lon - 180, origin.lon + box.xmin / scale - step);
+  const lonMax = Math.min(origin.lon + 180, origin.lon + box.xmax / scale + step);
   const round = (v: number) => +v.toFixed(9);
   function trace(points: [number, number][], text: string, pick: (a: [number, number], b: [number, number]) => boolean) {
     let best: [number, number] | undefined;

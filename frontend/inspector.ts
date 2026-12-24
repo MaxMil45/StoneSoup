@@ -164,7 +164,10 @@ export function inspect(frame: Frame) {
   el("scene").hidden = !!frame.pair || !frame.scene;
   if (frame.scene && !frame.pair) {
     const { gospa, missed, false: wrong, switches } = frame.scene;
-    el("scene").textContent = "GOSPA " + gospa.toFixed(1) + " m  ·  " + missed + " MISSED  ·  " +
+    const { gospa: setup } = state.recorded ? state.fileMetadata : state.liveMetadata;
+    const cutoff = (setup as { cutoff_m?: unknown } | undefined)?.cutoff_m;
+    el("scene").textContent = "GOSPA " + gospa.toFixed(1) + " m" +
+      (typeof cutoff === "number" ? " (cut-off " + Number(cutoff.toPrecision(4)) + " m)" : "") + "  ·  " + missed + " MISSED  ·  " +
       wrong + " FALSE  ·  " + switches + " ID SWITCHES";
   }
   if (frame.pair) trackerSummary(frame.pair);
@@ -237,7 +240,14 @@ export function inspect(frame: Frame) {
     (frame.pair ? "TRACKER " + (state.ukf ? "B" : "A") : filterName(t.type, (state.recorded ? state.fileMetadata : state.liveMetadata).filter_labels)) +
     " &nbsp; / &nbsp; " +
     (t.flags & 2 ? "\u25cc COASTING" : t.flags & 4 ? "\u25cb NO SCORE" : t.flags & 1 ? '<span class="warn">⚠ HIGH ANIS</span>' : "● NOMINAL");
-  showVerdict(verdict(t, !!actual), surpriseBar(t) + (actual ? claimBars(t, actual) : ""));
+  const judged = verdict(t, !!actual);
+  if (t.flags & 1) {
+    // A 95% test on many tracks always has a few alerts. Say how many are normal.
+    const scored = tracks.filter((row) => !(row.flags & 6)).length;
+    if (scored > 1) judged.words += "\n" + tracks.filter((row) => row.flags & 1).length + " of " + scored +
+      " tracks alert now. With a correct filter, about " + (0.05 * scored).toFixed(1) + " would.";
+  }
+  showVerdict(judged, surpriseBar(t) + (actual ? claimBars(t, actual) : ""));
   document.querySelector("#meanState tbody")!.innerHTML = ["E", "N", "U"]
     .map(
       (a, i) =>

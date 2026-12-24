@@ -150,6 +150,32 @@ export function stateWords(flags: number) {
   return flags & 1 ? "overconfident: measurements fall outside the predicted uncertainty" : "";
 }
 
+// The number of scores behind a row's average, recovered from its limit: chi-square(n * DOF, 0.95) / n. Undefined
+// for a window under ten updates, which is too short to say much, and for one with mixed DOFs.
+const windows = new Map<string, number | undefined>();
+function windowOf(limit: number, dof: number) {
+  const key = dof + "/" + limit;
+  if (!windows.has(key)) {
+    if (windows.size > 4096) windows.clear();
+    let found: number | undefined;
+    for (let n = 10; n <= 40 && found === undefined && n * dof <= 400; n++)
+      if (Math.abs(chiSquare(0.95, n * dof) / n - limit) < 1e-5 * limit) found = n;
+    windows.set(key, found);
+  }
+  return windows.get(key);
+}
+
+// The other side of the alert: the average is so low that a correct filter gets there 1% of the time. The
+// uncertainty it claims is then larger than it needs to be.
+const lowBounds = new Map<number, number>();
+export function tooCautious(avg: number, limit: number, dof: number) {
+  const n = Number.isFinite(avg) && limit > 0 ? windowOf(limit, dof) : undefined;
+  if (!n) return false;
+  const total = n * dof;
+  if (!lowBounds.has(total)) lowBounds.set(total, chiSquare(0.01, total));
+  return avg * n < lowBounds.get(total)!;
+}
+
 export function neesWords(t: Score) {
   const [lo, hi] = band(t);
   if (!Number.isFinite(t.nees) || !Number.isFinite(hi)) return "";
@@ -169,12 +195,26 @@ function explanation(code = 0) {
 
 // The headline over those words: can this track's uncertainty be trusted right now? Same flags and band again.
 export type Verdict = { tone: "bad" | "warn" | "good" | "idle"; title: string; words: string };
-export function verdict(t: Score & { flags: number; cause?: number }, truth: boolean): Verdict {
+type Judged = Score & { flags: number; cause?: number; near?: number; avg?: number; limit?: number; dof?: number };
+export function verdict(t: Judged, truth: boolean): Verdict {
   const words = [stateWords(t.flags), truth ? neesWords(t) : ""].filter(Boolean).join("\n");
-  if (t.flags & 2) return { tone: "idle", title: "Predicting blind", words };
+  if (t.flags & 2) {
+    // Past 20 standard deviations the closest detection is more likely clutter or another target's.
+    const near = t.near ?? NaN, sigma = near.toFixed(1) + "\u03c3";
+    if (near <= 3)
+      return { tone: "warn", title: "Passed over", words: "a detection landed only " + sigma +
+        " from the prediction, but this track was not given it.\nCheck the gate and the association." };
+    if (near <= 20)
+      return { tone: "warn", title: "Losing its target?", words: "a detection landed " + sigma +
+        " from the prediction, and this track did not take it.\nThe gate may be turning its target away." };
+    return { tone: "idle", title: "Predicting blind", words };
+  }
   if (t.flags & 1) return { tone: "bad", title: "Don't trust this track", words: words + "\n" + explanation(t.cause) };
   if (truth && t.nees > band(t)[1]) return { tone: "warn", title: "Wrong, but no alert yet", words };
   if (t.flags & 4) return { tone: "idle", title: "Can't be judged", words: words || "this update has no usable measurement score" };
   if (truth && t.nees < band(t)[0]) return { tone: "good", title: "Cautious", words };
+  if (tooCautious(t.avg ?? NaN, t.limit ?? NaN, t.dof ?? 0))
+    return { tone: "warn", title: "Too cautious",
+      words: "measurements land much closer than the filter expects.\nIts noise settings may be too high." };
   return { tone: "good", title: "Looks consistent", words: "measurements land where the filter expects them" };
 }

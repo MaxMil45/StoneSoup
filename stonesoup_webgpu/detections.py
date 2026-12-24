@@ -19,9 +19,10 @@ HEAD = struct.Struct("<IBBH")
 _AXIS = {0: 0, 2: 1, 4: 2}
 
 
-def project(detection):
+def project(detection, mapping=None):
     """ENU position of a detection as three floats, NaN for a coordinate it does not determine."""
     out = [math.nan] * 3
+    axis = {index: i for i, index in enumerate(mapping[::2])} if mapping else _AXIS
     model = getattr(detection, "measurement_model", None)
     if model is None:
         return out
@@ -30,14 +31,14 @@ def project(detection):
         if hasattr(model, "inverse_function"):
             vector = np.asarray(model.inverse_function(detection), dtype=float).ravel()
             for column in getattr(model, "mapping", ()) or ():
-                if column in _AXIS and column < vector.size:
-                    out[_AXIS[column]] = float(vector[column])
+                if column in axis and column < vector.size:
+                    out[axis[column]] = float(vector[column])
         else:
             matrix = np.atleast_2d(np.asarray(model.matrix(), dtype=float))
             for k, row in enumerate(matrix):
                 hot = np.flatnonzero(row)
-                if hot.size == 1 and row[hot[0]] == 1 and int(hot[0]) in _AXIS and k < z.size:
-                    out[_AXIS[int(hot[0])]] = float(z[k])
+                if hot.size == 1 and row[hot[0]] == 1 and int(hot[0]) in axis and k < z.size:
+                    out[axis[int(hot[0])]] = float(z[k])
     except (NotImplementedError, AttributeError, TypeError, ValueError, np.linalg.LinAlgError):
         return [math.nan] * 3
     limit = float(np.finfo(np.float32).max)
@@ -49,10 +50,10 @@ def ordered(detections):
     return sorted(detections, key=lambda d: tuple(np.asarray(d.state_vector, dtype=float).ravel()))
 
 
-def pack(detections, links):
+def pack(detections, links, mapping=None):
     """Pack an ordered scan and, per side, a mapping from a detection object to the track ID that used it."""
     sent = detections[:MAX_DETECTIONS]
-    points = np.array([project(d) for d in sent], dtype="<f4").reshape(-1, 3)
+    points = np.array([project(d, mapping) for d in sent], dtype="<f4").reshape(-1, 3)
     parts = [HEAD.pack(len(sent), len(links), int(len(detections) > len(sent)), 0), points.tobytes()]
     for side in links:
         parts.append(np.array([side.get(id(d), NONE) for d in sent], dtype="<u4").tobytes())
