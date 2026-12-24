@@ -332,11 +332,15 @@ class _Encoder:
         self.noscore = set()  # Keys whose latest row has no NIS
         self.dofs = {}  # Key -> DOF of its latest measurement
         self.links = {}
+        self.latest = {}  # Track ID -> its state object in the latest scan
         self.measured = {}  # id(detection) -> track ID that used it in the latest scan
         self.stream = None
 
     def encode(self, tick, stamp, seconds, tracks, truths):
         previous, self.previous = self.previous, stamp
+        # Several sensors can report at one time. Their scans share a stamp, and a track may have a new state in each.
+        repeat = previous == stamp
+        latest, self.latest = self.latest, {}
         ids, stream = self.ids, self.stream
         dimensions = {}
         truth_dims: dict = {}
@@ -350,10 +354,13 @@ class _Encoder:
                 not (particle or isinstance(state, GaussianState))
                 or state.timestamp is None
                 or state.timestamp > stamp
-                or (previous is not None and state.timestamp <= previous)
+                or (previous is not None and state.timestamp <= previous and not (repeat and state.timestamp == stamp))
             ):
                 continue
+            self.latest[track.id] = state
             hypothesis = state.hypothesis if isinstance(state, (GaussianStateUpdate, ParticleStateUpdate)) else None
+            if repeat and latest.get(track.id) is state:
+                hypothesis = None  # Already scored in the scan before, and this one didn't use the track.
             prediction = getattr(hypothesis, "measurement_prediction", None)
             score = None
             if not hypothesis or (prediction is None and not particle):

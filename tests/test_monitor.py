@@ -875,3 +875,19 @@ def test_original_state_dimensions(dimension):
     row = decode_message(message).tracks[0]
     assert (row.state_dim, row.truth_dim, row.jitter) == (4, dimension, 0)
     assert row.nees == 505 if dimension == 4 else np.isnan(row.nees)
+
+
+def test_scans_at_the_same_time_keep_tracks_and_score_each_update():
+    scans = [(at(i // 2), [track("a", update(i // 2, miss=m))]) for i, m in enumerate([2., 4., 2., 6.])]
+    results = one(scans, coast=True)
+    assert [n for _, n in results] == [1] * 4 and [rows[0][2] for rows, _ in results] == [0, 0, 0, 0]
+    assert [rows[0][NIS] for rows, _ in results] == pytest.approx([1., 4., 1., 9.])
+    assert [rows[0][AVG] for rows, _ in results] == pytest.approx([1., 2.5, 2., 3.75])
+
+
+def test_same_time_scan_that_does_not_touch_a_track_coasts_without_scoring_twice():
+    held = update(0, miss=4.)
+    scans = [(at(0), [track("a", held)]), (at(0), [track("a", held)]), (at(1), [track("a", update(1, miss=2.))])]
+    (_, _), (rows, n), (after, _) = one(scans, coast=True)
+    assert n == 1 and rows[0][2] == COASTING and rows[0][NIS] == pytest.approx(4.)
+    assert after[0][AVG] == pytest.approx(2.5)  # (4, 1), so the repeated state was not counted again

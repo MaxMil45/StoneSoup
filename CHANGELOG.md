@@ -34,6 +34,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 - The camera no longer starts inside a large volume, which filled the screen with one colour (the GPS dropout sample at 34.5 s).
 - Story captions that share a frame are now all reachable. In the manoeuvre sample the caption for tracker A's first alert (33.5 s) was always replaced by tracker B's, also when A was selected, and the next button skipped B's.
+- Scans that share a timestamp, as when several sensors report at once, keep their tracks. The second scan was sent empty and its measurements were never scored, which also restarted every track's ANIS window, so the ten-update average behind the alert was only ever one update.
 
 ## [0.2.0] - 2026-12-19
 
