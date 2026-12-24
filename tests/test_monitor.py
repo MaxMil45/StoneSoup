@@ -779,6 +779,99 @@ def test_mixed_dimensions_with_particle_rows():
     assert n == 2 and [r[3] for r in rows] == [2, 3]
 
 
+# Trackers built from Stone Soup's own components.
+
+def planar_run(predictor, updater, prior, associate=None, empty=()):
+    """Scans of one 2D track run by the given components, over one detection a second."""
+    from stonesoup.types.track import Track
+
+    rng = np.random.default_rng(3)
+    model = updater.measurement_model
+    path = Track([prior])
+    for k in range(6):
+        near = Detection(rng.normal([[10. * k], [0.]], 5), timestamp=at(k), measurement_model=model)
+        if associate is None:
+            path.append(updater.update(SingleHypothesis(predictor.predict(path, timestamp=at(k)), near)))
+        else:
+            path.append(updater.update(associate({path}, set() if k in empty else {near}, at(k))[path]))
+        yield at(k), {path}
+
+
+def planar_models():
+    from stonesoup.models.transition.linear import CombinedLinearGaussianTransitionModel, ConstantVelocity
+
+    return (CombinedLinearGaussianTransitionModel([ConstantVelocity(0.1)] * 2),
+            LinearGaussian(4, [0, 2], np.eye(2) * 25))
+
+
+@pytest.mark.parametrize("joint", [False, True])
+def test_pda_and_jpda_tracks_are_drawn_without_a_score(joint):
+    from stonesoup.dataassociator.probability import JPDA, PDA
+    from stonesoup.hypothesiser.probability import PDAHypothesiser
+    from stonesoup.predictor.kalman import KalmanPredictor
+    from stonesoup.updater.kalman import KalmanUpdater
+    from stonesoup.updater.probability import PDAUpdater
+
+    motion, sensor = planar_models()
+    predictor = KalmanPredictor(motion)
+    hypothesiser = PDAHypothesiser(predictor, KalmanUpdater(sensor), clutter_spatial_density=1e-6, prob_detect=0.9)
+    prior = GaussianState([0, 10, 0, 0], np.diag([25., 1., 25., 1.]), timestamp=at(-1))
+    scans = list(planar_run(predictor, PDAUpdater(sensor), prior, (JPDA if joint else PDA)(hypothesiser).associate,
+                            empty={3}))
+    states = list(next(iter(scans[0][1])))[1:]
+    # Hand each scan its own state, since the generator above has already run to the end.
+    results = one([(stamp, [track("a", state)]) for (stamp, _), state in zip(scans, states)], coast=True)
+    assert [n for _, n in results] == [1] * 6
+    missed = [not any(state.hypothesis) for state in states]  # Every detection was absent or outside the gate
+    assert missed[3] and not all(missed)
+    assert [rows[0][2] for rows, _ in results] == [NO_SCORE | COASTING * miss for miss in missed]
+    for (rows, _), state in zip(results, states):
+        assert rows[0][3] == 2 and np.isnan(rows[0][NIS])
+        assert rows[0][STATE][:4] == pytest.approx(np.ravel(state.state_vector).astype(float), rel=1e-5, abs=1e-5)
+
+
+def test_blended_update_after_a_scored_one_is_not_called_coasting():
+    from stonesoup.types.multihypothesis import MultipleHypothesis
+
+    blended = update(1)
+    blended.hypothesis = MultipleHypothesis([blended.hypothesis])
+    (_, _), (rows, n) = one([(at(0), [track("a", update(0))]), (at(1), [track("a", blended)])])
+    assert n == 1 and rows[0][2] == NO_SCORE
+
+
+def test_particle_update_with_several_hypotheses_is_drawn():
+    from stonesoup.types.multihypothesis import MultipleHypothesis
+
+    state = cloud(0)
+    state.hypothesis = MultipleHypothesis([state.hypothesis])
+    (rows, n), = one([(at(0), [track("p", state)])])
+    assert n == 1 and rows[0][2] == NO_SCORE
+
+
+def test_square_root_filter_scores_like_the_kalman_filter():
+    from stonesoup.predictor.kalman import KalmanPredictor, SqrtKalmanPredictor
+    from stonesoup.types.state import SqrtGaussianState
+    from stonesoup.updater.kalman import KalmanUpdater, SqrtKalmanUpdater
+
+    motion, sensor = planar_models()
+    plain = one(planar_run(KalmanPredictor(motion), KalmanUpdater(sensor),
+                           GaussianState([0, 10, 0, 0], np.diag([25., 1., 25., 1.]), timestamp=at(-1))))
+    root = one(planar_run(SqrtKalmanPredictor(motion), SqrtKalmanUpdater(sensor),
+                          SqrtGaussianState([0, 10, 0, 0], np.diag([5., 1., 5., 1.]), timestamp=at(-1))))
+    assert [n for _, n in root] == [1] * 6
+    for (a, _), (b, _) in zip(plain, root):
+        assert b[0][2] == a[0][2] and b[0][STATE.start:] == pytest.approx(a[0][STATE.start:], rel=1e-4, abs=1e-4)
+
+
+def test_unsupported_state_is_left_out_with_a_warning():
+    from stonesoup.types.state import EnsembleState
+
+    ensemble = EnsembleState(StateVectors(np.random.default_rng(0).normal(size=(4, 20))), timestamp=at(0))
+    with pytest.warns(UserWarning, match="EnsembleState"):
+        (_, n), = one([(at(0), [track("e", ensemble), track("ok", update(0))])])
+    assert n == 1
+
+
 def test_stream_writes_nan_scores_for_unscored_rows():
     from stonesoup_webgpu import StoneSoupWebGPUStream
 
@@ -875,96 +968,3 @@ def test_original_state_dimensions(dimension):
     row = decode_message(message).tracks[0]
     assert (row.state_dim, row.truth_dim, row.jitter) == (4, dimension, 0)
     assert row.nees == 505 if dimension == 4 else np.isnan(row.nees)
-
-
-# Trackers built from Stone Soup's own components.
-
-def planar_run(predictor, updater, prior, associate=None, empty=()):
-    """Scans of one 2D track run by the given components, over one detection a second."""
-    from stonesoup.types.track import Track
-
-    rng = np.random.default_rng(3)
-    model = updater.measurement_model
-    path = Track([prior])
-    for k in range(6):
-        near = Detection(rng.normal([[10. * k], [0.]], 5), timestamp=at(k), measurement_model=model)
-        if associate is None:
-            path.append(updater.update(SingleHypothesis(predictor.predict(path, timestamp=at(k)), near)))
-        else:
-            path.append(updater.update(associate({path}, set() if k in empty else {near}, at(k))[path]))
-        yield at(k), {path}
-
-
-def planar_models():
-    from stonesoup.models.transition.linear import CombinedLinearGaussianTransitionModel, ConstantVelocity
-
-    return (CombinedLinearGaussianTransitionModel([ConstantVelocity(0.1)] * 2),
-            LinearGaussian(4, [0, 2], np.eye(2) * 25))
-
-
-@pytest.mark.parametrize("joint", [False, True])
-def test_pda_and_jpda_tracks_are_drawn_without_a_score(joint):
-    from stonesoup.dataassociator.probability import JPDA, PDA
-    from stonesoup.hypothesiser.probability import PDAHypothesiser
-    from stonesoup.predictor.kalman import KalmanPredictor
-    from stonesoup.updater.kalman import KalmanUpdater
-    from stonesoup.updater.probability import PDAUpdater
-
-    motion, sensor = planar_models()
-    predictor = KalmanPredictor(motion)
-    hypothesiser = PDAHypothesiser(predictor, KalmanUpdater(sensor), clutter_spatial_density=1e-6, prob_detect=0.9)
-    prior = GaussianState([0, 10, 0, 0], np.diag([25., 1., 25., 1.]), timestamp=at(-1))
-    scans = list(planar_run(predictor, PDAUpdater(sensor), prior, (JPDA if joint else PDA)(hypothesiser).associate,
-                            empty={3}))
-    states = list(next(iter(scans[0][1])))[1:]
-    # Hand each scan its own state, since the generator above has already run to the end.
-    results = one([(stamp, [track("a", state)]) for (stamp, _), state in zip(scans, states)], coast=True)
-    assert [n for _, n in results] == [1] * 6
-    missed = [not any(state.hypothesis) for state in states]  # Every detection was absent or outside the gate
-    assert missed[3] and not all(missed)
-    assert [rows[0][2] for rows, _ in results] == [NO_SCORE | COASTING * miss for miss in missed]
-    for (rows, _), state in zip(results, states):
-        assert rows[0][3] == 2 and np.isnan(rows[0][NIS])
-        assert rows[0][STATE][:4] == pytest.approx(np.ravel(state.state_vector).astype(float), rel=1e-5, abs=1e-5)
-
-
-def test_blended_update_after_a_scored_one_is_not_called_coasting():
-    from stonesoup.types.multihypothesis import MultipleHypothesis
-
-    blended = update(1)
-    blended.hypothesis = MultipleHypothesis([blended.hypothesis])
-    (_, _), (rows, n) = one([(at(0), [track("a", update(0))]), (at(1), [track("a", blended)])])
-    assert n == 1 and rows[0][2] == NO_SCORE
-
-
-def test_particle_update_with_several_hypotheses_is_drawn():
-    from stonesoup.types.multihypothesis import MultipleHypothesis
-
-    state = cloud(0)
-    state.hypothesis = MultipleHypothesis([state.hypothesis])
-    (rows, n), = one([(at(0), [track("p", state)])])
-    assert n == 1 and rows[0][2] == NO_SCORE
-
-
-def test_square_root_filter_scores_like_the_kalman_filter():
-    from stonesoup.predictor.kalman import KalmanPredictor, SqrtKalmanPredictor
-    from stonesoup.types.state import SqrtGaussianState
-    from stonesoup.updater.kalman import KalmanUpdater, SqrtKalmanUpdater
-
-    motion, sensor = planar_models()
-    plain = one(planar_run(KalmanPredictor(motion), KalmanUpdater(sensor),
-                           GaussianState([0, 10, 0, 0], np.diag([25., 1., 25., 1.]), timestamp=at(-1))))
-    root = one(planar_run(SqrtKalmanPredictor(motion), SqrtKalmanUpdater(sensor),
-                          SqrtGaussianState([0, 10, 0, 0], np.diag([5., 1., 5., 1.]), timestamp=at(-1))))
-    assert [n for _, n in root] == [1] * 6
-    for (a, _), (b, _) in zip(plain, root):
-        assert b[0][2] == a[0][2] and b[0][STATE.start:] == pytest.approx(a[0][STATE.start:], rel=1e-4, abs=1e-4)
-
-
-def test_unsupported_state_is_left_out_with_a_warning():
-    from stonesoup.types.state import EnsembleState
-
-    ensemble = EnsembleState(StateVectors(np.random.default_rng(0).normal(size=(4, 20))), timestamp=at(0))
-    with pytest.warns(UserWarning, match="EnsembleState"):
-        (_, n), = one([(at(0), [track("e", ensemble), track("ok", update(0))])])
-    assert n == 1
