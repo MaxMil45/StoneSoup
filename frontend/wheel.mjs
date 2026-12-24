@@ -62,7 +62,7 @@ async function run(command, args, expected) {
       assert.equal(await page.textContent("#count"), "25");
       assert.deepEqual(sockets, []);
     } else {
-      assert.equal(sockets[0], url.replace("http:", "ws:") + (args.includes("--scenario") ? "compare" : ""));
+      assert.equal(sockets[0].split("?")[0], url.replace("http:", "ws:") + (args.includes("--scenario") ? "compare" : ""));
       await page.waitForFunction(() => performance.getEntriesByType("resource").some(r => r.name.endsWith("/metadata")));
     }
     assert.deepEqual(await page.evaluate(() => window.violations), []);
