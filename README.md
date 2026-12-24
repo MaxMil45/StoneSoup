@@ -34,7 +34,7 @@ monitor(tracker)
 # or two trackers, same detections:  monitor(tracker_a, compare=tracker_b)
 ```
 
-States are `[x, vx, y, vy, z, vz]` or `[x, vx, y, vy]` in metres and m/s, Gaussian or particle. Everything stays on your computer. **Save session** writes a recording that anyone can open in a browser. [All the options](https://github.com/MaxMil45/StoneSoup/blob/main/docs/monitor.md), including Jupyter, remote machines and how the scores are computed.
+States are `[x, vx, y, vy, z, vz]` or `[x, vx, y, vy]` in metres and m/s, Gaussian or particle. Everything stays on your computer. **Save session** or `record(tracker, "run.ssr")` writes a recording that anyone can open in a browser, and `print(score(tracker))` says in one line whether the filter is overconfident. [All the options](https://github.com/MaxMil45/StoneSoup/blob/main/docs/monitor.md), including Jupyter, remote machines and how the scores are computed.
 
 ### A complete example
 

@@ -88,7 +88,8 @@ def _sums(entries):
 
 def _side(name, frames, updates, labels):
     result = Score(name, scans=len(frames))
-    tracks, sensors, by_scan = defaultdict(list), defaultdict(list), defaultdict(lambda: [0.0, 0])
+    tracks, sensors = defaultdict(list), defaultdict(list)
+    by_scan: dict[float, list] = defaultdict(lambda: [0.0, 0])
     for entry in updates:
         time, key, value, dof, sensor = entry
         tracks[labels.get(str(key), f"T-{key:02d}") if labels else f"T-{key:02d}"].append(entry)
@@ -144,7 +145,7 @@ def score(tracker, truths=None, **options):
     if settings["compare"] is None:
         return _side(settings["name"], frames, logs[0], info.get("labels"))
     return tuple(
-        _side(info["filters"][i], [f.pair[i] for f in frames], logs[i], info.get(key))
+        _side(info["filters"][i], [f.pair[i] for f in frames if f.pair], logs[i], info.get(key))
         for i, key in enumerate(("labels", "compare_labels"))
     )
 
@@ -184,7 +185,7 @@ class MonteCarlo:
 
 
 def _pool(cells):
-    sums = defaultdict(lambda: [0.0, 0])
+    sums: dict[float, list] = defaultdict(lambda: [0.0, 0])
     for cell in cells:
         for time, (total, dof) in cell.items():
             sums[round(time, 6)][0] += total

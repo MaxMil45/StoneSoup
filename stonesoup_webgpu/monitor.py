@@ -274,11 +274,18 @@ def _viewable(mean, covar):
     covariance it can factor. Other covariance entries only need to be finite, so a singular
     velocity block is drawn."""
     with np.errstate(over="ignore"):
-        finite = np.isfinite(np.asarray(mean, dtype=float).astype(np.float32)).all()
-    full = _wire_matrix(covar)
-    return bool(
-        finite and full is not None and _factor_position(full[[0, 0, 0, 2, 2, 4], [0, 2, 4, 2, 4, 4]]) is not None
+        mean32 = np.asarray(mean, dtype=float).astype(np.float32)
+        covar32 = np.asarray(covar, dtype=float).astype(np.float32)
+    if not (np.isfinite(mean32).all() and np.isfinite(covar32).all()):
+        return False
+    # The upper triangle of the position block, as in _wire_matrix. A 2D state has a unit-variance vertical axis.
+    c = covar32.tolist()
+    rows = (
+        ((c[0][0], c[0][2], 0.0), (c[0][2], c[2][2], 0.0), (0.0, 0.0, 1.0))
+        if len(c) == 4
+        else ((c[0][0], c[0][2], c[0][4]), (c[0][2], c[2][2], c[2][4]), (c[0][4], c[2][4], c[4][4]))
     )
+    return _cholesky(rows) is not None
 
 
 def _nees_available(covar):
@@ -311,7 +318,15 @@ def _whiten(delta, covar):
     factor = _cholesky(0.5 * covar + 0.5 * covar.T)
     if factor is None:
         return None
-    return solve_triangular(factor, delta, lower=True)
+    if delta.size > 6:
+        return solve_triangular(factor, delta, lower=True)
+    # Forward substitution. For a few rows this is faster than the call into LAPACK.
+    lower, solved = factor.tolist(), delta.tolist()
+    for i, row in enumerate(lower):
+        for k in range(i):
+            solved[i] -= row[k] * solved[k]
+        solved[i] /= row[i]
+    return np.array(solved)
 
 
 def _drawable(covar):
@@ -599,7 +614,7 @@ class _Encoder:
                     self._observe(key, source, extra, size, seconds + (update.timestamp - stamp).total_seconds())
             mean, covar = self._view(state)
             jitter = 0.0
-            finite = np.isfinite(np.asarray(mean, dtype=float)).all() and np.isfinite(np.asarray(covar, float)).all()
+            finite = not particle or bool(np.isfinite(mean).all() and np.isfinite(covar).all())
             if particle and finite:
                 original = covar
                 covar = _drawable(covar)

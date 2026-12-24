@@ -6,6 +6,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
+- `record(tracker, "run.ssr")` runs a tracker without a server and writes a recording, and `monitor(record="run.ssr")` writes one beside the live view. A run past 1,600 scans or 32 MiB continues in `run-2.ssr`. Saving used to need a click in the browser, which kept the last 80 s at 20 Hz.
+- `score(tracker, truths=...)` judges a run in Python: NIS over its DOF with a 95% range and a verdict for the run, each track and each `sensor_id`, and with truth the position error, NEES, GOSPA, missed and false tracks and ID switches. With `compare=` it returns both trackers' scores.
+- `monte_carlo(make, runs=50)` tests ANIS and ANEES at every scan time over independent runs.
+- `Replay(tracks)` plays finished tracks back in `monitor()`, `record()` and `score()`, also for two finished runs with `compare=`.
 - A viewer that opens late gets the scans so far, and one that reconnects gets only what it missed. `monitor(linger=True)` keeps the viewer available after the tracker ends, which is the default for a blocking call from a terminal (`linger=False` ends with the tracker, as before).
 - The viewer says whether a run finished, was stopped or failed, with the tracker's error. It used to say "No producer" in all three cases.
 - "Losing its target?" in the inspector: when a track coasts although a detection landed 3 to 20 standard deviations from its prediction, the viewer says so instead of "Predicting blind". A tight gate hides a manoeuvre from the ANIS alert, and this shows it. Sent in an optional `near` block.
@@ -27,6 +31,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Changed
 
+- Encoding a scan takes about 25% less time (400 tracks: 41 to 32 ms, 1,024 tracks: 102 to 77 ms on the development machine).
+- A release is published only after the whole CI workflow passes on its tag.
 - The README is one page for a first-time visitor: what the viewer does, an animation of the introduction (`docs/intro.webp`), a complete example (`examples/quickstart.py`, checked by a test), a comparison with Stone Soup's own plotters and the browser table, now with Edge 159 tested. Its reference material moved to `docs/monitor.md`, `docs/viewer.md`, `docs/samples.md`, `docs/demos.md` and `docs/development.md`, and old links to its sections still land on the page. `docs/hero.png` shows the current viewer.
 - The 3D view draws covariance volumes as lit, translucent ellipsoids: a 2 sigma shell with its 1 sigma core inside, both outlined, and a glow that ends at 3 sigma. Opacity is now measured in standard deviations, so a 3 m volume is as solid as a 300 m one (it used to depend on metres, which left small volumes almost invisible). Size, shape and position are still exactly the covariance's. Alerting volumes are orange, banded and pulsing (still under `prefers-reduced-motion`) with brackets around them that are a fixed-size marker outside 3 sigma. With up to 64 tracks each one also gets its 2 sigma east/north ellipse on the ground. Lines have a width, trails and truth are drawn over the volumes, and the grid sits on round coordinates and fades with distance. The shader benchmark is level with 0.2.0.
 - **Fit view** leaves room for the volumes, not only for their centres.
