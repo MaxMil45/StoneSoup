@@ -875,3 +875,100 @@ def test_original_state_dimensions(dimension):
     row = decode_message(message).tracks[0]
     assert (row.state_dim, row.truth_dim, row.jitter) == (4, dimension, 0)
     assert row.nees == 505 if dimension == 4 else np.isnan(row.nees)
+
+
+def planar_tracks(count):
+    """Endless scans of 2D Kalman tracks whose models match their targets, so their NEES is chi-square(4)."""
+    rng = np.random.default_rng(4)
+    F = np.kron(np.eye(2), [[1, 1], [0, 1]])
+    Q = np.kron(np.eye(2), [[1 / 3, 1 / 2], [1 / 2, 1]])
+    model = LinearGaussian(4, [0, 2], np.eye(2) * 25)
+    H, R = model.matrix(), model.covar()
+    start = np.zeros(4), np.diag([25., 1., 25., 1.])
+    truths = [GroundTruthPath([GroundTruthState(np.r_[1000. * i, 0, 0, 0] + rng.multivariate_normal(*start),
+                                                timestamp=at(-1))]) for i in range(count)]
+    beliefs = [(np.r_[1000. * i, 0, 0, 0], start[1]) for i in range(count)]
+
+    def scans():
+        k = 0
+        while True:
+            rows = []
+            for i, path in enumerate(truths):
+                x = F @ np.ravel(path[-1].state_vector) + rng.multivariate_normal(np.zeros(4), Q)
+                path.append(GroundTruthState(x, timestamp=at(k)))
+                mean, P = F @ beliefs[i][0], F @ beliefs[i][1] @ F.T + Q
+                S = H @ P @ H.T + R
+                gain = P @ H.T @ np.linalg.inv(S)
+                z = H @ x + rng.multivariate_normal(np.zeros(2), R)
+                hypothesis = SingleHypothesis(
+                    GaussianStatePrediction(mean, P, timestamp=at(k)),
+                    Detection(z, timestamp=at(k), measurement_model=model),
+                    GaussianMeasurementPrediction(H @ mean, S, timestamp=at(k)))
+                P = P - gain @ S @ gain.T
+                beliefs[i] = mean + gain @ (z - H @ mean), (P + P.T) / 2
+                rows.append(track(str(i), GaussianStateUpdate(*beliefs[i], hypothesis, timestamp=at(k))))
+            yield at(k), rows
+            k += 1
+    return scans(), truths
+
+
+def test_consistent_2d_tracks_stay_inside_their_anees_band_by_default():
+    from itertools import islice
+
+    from scipy.stats import chi2
+
+    from stonesoup_webgpu.reader import decode_message
+
+    scans, truths = planar_tracks(25)
+    outside = 0
+    for packet, _, _ in _frames(islice(scans, 200), truths, extensions=None):
+        rows = decode_message(packet).tracks
+        assert len(rows) == 25 and {(t.state_dim, t.truth_dim) for t in rows} == {(4, 4)}
+        low, high = chi2.ppf([0.025, 0.975], sum(t.state_dim for t in rows)) / len(rows)
+        outside += not low <= sum(t.nees for t in rows) / len(rows) <= high
+    assert outside < 40  # about 10 expected; 6D bounds put about 180 outside
+
+
+@pytest.mark.parametrize("extensions, state_dim", [({}, 4), ({"extensions": False}, 6)])
+@pytest.mark.parametrize("compare", [False, True])
+def test_monitor_sends_2d_dimensions_with_truth(extensions, state_dim, compare):
+    import json
+    from urllib.request import urlopen
+
+    from websockets.sync.client import connect
+
+    from stonesoup_webgpu.reader import decode_message
+
+    truths = [GroundTruthPath([GroundTruthState([0] * 4, timestamp=at(i)) for i in range(500)])]
+    scans = [(at(i), [track("a", update(i))]) for i in range(500)]
+    if compare:
+        for t in (t for _, rows in scans for t in rows):
+            t.state_vector = t.state.state_vector
+        by_time = dict(scans)
+        side = {"update_tracker": lambda stamp, _: (stamp, list(by_time[stamp]))}
+        tracker = SimpleNamespace(detector=[(stamp, set()) for stamp, _ in scans], **side)
+        extensions = {**extensions, "compare": SimpleNamespace(**side)}
+    else:
+        tracker = scans
+    handle = monitor(tracker, truths=truths, port=0, rate_hz=50, block=False, **extensions)
+    try:
+        root = "ws://" + handle.url.split("/")[2]
+        for path in ("/", "/compare"):
+            with connect(root + path) as ws:
+                frame = decode_message(ws.recv(timeout=5))
+            sides = frame.pair or [frame]
+            assert len(sides) == (2 if compare and path == "/compare" else 1)
+            assert [t.state_dim for s in sides for t in s.tracks] == [state_dim] * len(sides)
+        with urlopen(root.replace("ws://", "http://") + "/metadata", timeout=5) as response:
+            assert json.load(response)["format_version"] == (2 if state_dim == 4 else 1)
+    finally:
+        handle.stop()
+
+
+def test_automatic_envelope_leaves_other_streams_unchanged():
+    solid = update(0, (1., 2., 3., 4., 5., 6.))
+    truth = GroundTruthPath([GroundTruthState([0] * 6, timestamp=at(0))])
+    for state, truths in [(solid, [truth]), (solid, None), (update(0), None)]:
+        streams = [[p for p, _, _ in _frames([(at(0), [track("a", state)])], truths, extensions=mode)]
+                   for mode in (None, False)]
+        assert streams[0] == streams[1] and streams[0][0][:4] == b"SS01"
