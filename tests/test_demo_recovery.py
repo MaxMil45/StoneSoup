@@ -1,5 +1,6 @@
 """Seed 319 gives live radar track 13 a start almost above the sensor, where Stone Soup's default sigma points
-make the unscented filter overflow at 0.2 s. The demo must neither do that nor die of it."""
+give the unscented filter an impossible covariance at 0.15 s. It then overflows, or stops on a singular matrix
+on macOS. The demo must neither do that nor die of it."""
 
 from itertools import islice
 
@@ -56,9 +57,10 @@ def test_a_start_above_the_radar_no_longer_breaks_the_unscented_filter(capsys):
 
 
 @pytest.mark.filterwarnings("ignore")
-def test_that_start_overflows_with_the_default_sigma_points(monkeypatch, default_weights):
+def test_that_start_breaks_the_filter_with_the_default_sigma_points(monkeypatch, default_weights):
     monkeypatch.setattr(demo, "_usable", lambda state, score: True)
-    assert not np.isfinite(np.concatenate([v for p in run() for _, v in rows(p)])).all()
+    # The smallest eigenvalue is about -2 where the others are 100 or more, so this is not rounding.
+    assert list(map(sound, run(4))) == [True, True, True, False]
 
 
 @pytest.mark.filterwarnings("ignore")
