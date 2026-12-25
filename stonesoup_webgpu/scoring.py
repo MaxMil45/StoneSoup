@@ -91,7 +91,7 @@ def _side(name, frames, updates, labels):
     tracks, sensors = defaultdict(list), defaultdict(list)
     by_scan: dict[float, list] = defaultdict(lambda: [0.0, 0])
     for entry in updates:
-        time, key, value, dof, sensor = entry
+        time, key, value, dof, sensor, _ = entry
         tracks[labels.get(str(key), f"T-{key:02d}") if labels else f"T-{key:02d}"].append(entry)
         if sensor is not None:
             sensors[sensor].append(entry)

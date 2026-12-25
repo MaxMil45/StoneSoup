@@ -80,6 +80,45 @@ A tracker can be read once, so make a new one for each call. All of them take th
 - **Monte Carlo:** `make(seed)` returns a tracker or `(tracker, truths)`, with noise that depends on the seed. `anis` and `anees` have a row per scan time (seconds, ratio, low, high), and about 95% of the rows should be in their range. The NEES of one run gets no range, because its errors are correlated in time.
 - **Replay:** every distinct time in the tracks is a scan. A track is shown from its first state to its last, and is left out of scans at which it has no state.
 
+### Try the fix
+
+`try_fix()` makes the change that an alert's likely cause suggests, reruns the tracker on the same detections and says whether that explains the alert.
+
+```python
+from stonesoup_webgpu import monitor, try_fix
+
+fix = try_fix(tracker, truths=truth, name="Harbour radar")
+print(fix)
+before, after = fix.replays
+monitor(before, compare=after, truths=truth, name="Before", compare_name="After")
+```
+
+```text
+Harbour radar, likely cause 'bearing': this fix explains it
+  This change to the bearing offset removes the alert and fits better than the others: -10.2 deg (95% -10.8 to -9.5) from scan 14.
+  Whole run          before                after
+  NIS/DOF            6.54 overconfident    1.05 consistent
+  Alerts             63.1%                 4.2%
+  Position error     729 m                 39.3 m
+  NEES/dimension     199.80                0.91
+  GOSPA              2175 m                124.9 m
+  Scans 7 to 41 of sensor one, every other one, not used for the sizes:
+  no change          gain      0.0  NIS/DOF   8.30
+  bearing offset     gain    494.3  NIS/DOF   1.03  -10.2 deg (95% -10.8 to -9.5) from scan 14
+  measurement noise  gain    340.9  NIS/DOF   1.18  x8.59 (95% 6.73 to 11)
+  ...
+```
+
+With `cause="noise"` the same run also ends at a NIS/DOF of 1.05. But the position error is still 646 m, and the verdict is "it only hides it".
+
+- **What it needs:** a new tracker with a `detector`, as for `compare`, that can be copied and yields once per scan. A plain generator has no `detector`, so put your loop in a small class. The detector is read once and its scans are kept. The tracker itself never runs and your detections are not changed.
+- **The change:** a turn gets more process noise, noise set too low gets more measurement noise, and a bearing, range or shared offset is taken off that sensor's detections from the scan where it starts. A noise factor applies to the whole run. A turn model is not tried, because it needs another state layout.
+- **The size:** it is the most likely one for every other scan of the stretch with the alert, with a 95% range. Without a clear best size the result says so.
+- **The verdict:** the scans in between judge the change. `gain` is how much better they are predicted than without it, as a log likelihood ratio, so a filter that only claims more uncertainty scores less than one that is right. "This fix explains it" needs a gain of 5 over no change and over every other change, "all noise" (the same estimates with more uncertainty) included. A larger measurement noise may tie with "all noise". The alert must be gone, no miss may be far too large, and one miss must not help to predict the next. With truth, the position error may not grow by more than 20% on that stretch.
+- **"It only hides it"** means that the alert goes away but another change fits better, or the misses still have a pattern. Otherwise the answer is **"can't tell"**, with the reason.
+- **Another cause:** without `cause` the one that the viewer names most often is tried. Pass "turn", "offset", "bearing", "range" or "noise" to try a guess of your own, also when the viewer calls the cause unclear.
+- **Limits:** only these changes are compared. For another fault, such as a late clock, the answer should be "can't tell" but more process noise can fit it. One factor covers all of a sensor's noise, so it does not separate bearing from range noise. A tracker with a gate that loses its target leaves little to judge, and PDA, JPDA and other updates without a score leave nothing. It reruns the tracker about 20 to 40 times.
+- **How often it is right:** in 320 simulated runs with settings that were not used to choose the limits, the right change was confirmed in 215 of 240 trials and a wrong one in 3 of 1,080. All 3 were among the 160 trials of a tracker with a gate and false detections, so be more careful there (1.9%). One was a late clock that passed for a shared offset. On healthy trackers no change was confirmed in 160 trials. Run `python scripts/check_fixes.py 5` for the table, or without the number for a quick look.
 ### Compare two trackers
 
 ```python
