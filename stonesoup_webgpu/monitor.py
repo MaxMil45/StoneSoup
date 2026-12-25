@@ -1064,6 +1064,7 @@ def _fix_change(change):
     else:
         scale, unit = 1.0, ""
     start = getattr(change, "start", 0)
+    level = _finite_float(getattr(change, "level", None))
     return {
         "kind": kind,
         "unit": unit,
@@ -1072,6 +1073,9 @@ def _fix_change(change):
         "high": _scale_tuple(getattr(change, "high", ()), scale),
         "start": int(start) if isinstance(start, int) and not isinstance(start, bool) and start >= 0 else 0,
         "problem": _clean_text(getattr(change, "problem", ""), 200),
+        # Older sessions have no "level". Their ranges for noise factors were too narrow.
+        "level": level if level is not None and 0.0 < level < 1.0 else None,
+        "note": _clean_text(getattr(change, "note", ""), 400),
     }
 
 
