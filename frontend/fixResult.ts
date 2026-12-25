@@ -11,6 +11,9 @@ export type FixChange = {
   high: (number | null)[];
   start: number | null;
   problem: string;
+  // How often such a range should hold the true size: null for a rough one, undefined in a session from before it was sent.
+  level: number | null | undefined;
+  note: string;
 };
 export type FixResult = {
   cause: string | null;
@@ -62,6 +65,7 @@ function parseChange(raw: unknown): FixChange | null {
   if (!record(raw)) return null;
   const kind = text(raw.kind, 24);
   const rawUnit = text(raw.unit, 8);
+  const level = finite(raw.level);
   const unit = UNITS.has(rawUnit) ? rawUnit : FACTORS.has(kind) ? "x" : (KIND_UNIT[kind] ?? "");
   return {
     kind,
@@ -71,6 +75,8 @@ function parseChange(raw: unknown): FixChange | null {
     high: numList(raw.high),
     start: int(raw.start),
     problem: text(raw.problem, 200),
+    level: raw.level === undefined ? undefined : level !== null && level > 0 && level < 1 ? level : null,
+    note: text(raw.note, 400),
   };
 }
 
@@ -128,10 +134,21 @@ export function formatFixSize(change: FixChange | null) {
     else return "unknown";
     const fmt = (x: number | null) => (x === null ? "unknown" : sig(x, !factor));
     const head = v === null ? "unknown" : factor ? "x" + sig(v) : sig(v, true) + unit;
-    return `${head} (95% ${fmt(lo)} to ${fmt(hi)})`;
+    if (factor && (lo === null || hi === null)) return `${head} (range unavailable)`;
+    const kind = !factor ? "95%" : change.level ? `about ${Math.round(change.level * 100)}%` : "rough range";
+    return `${head} (${kind} ${fmt(lo)} to ${fmt(hi)})`;
   });
   const text = parts.length === 2 ? `east ${parts[0]}, north ${parts[1]}` : parts[0];
   return !factor && hasNum && change.start !== null ? `${text} from scan ${change.start}` : text;
+}
+
+// What the range of a noise factor rests on, in the words of the run, or "" when there is nothing to add.
+export function fixRangeNote(change: FixChange | null) {
+  if (!change || change.problem || !change.size.length || !isNoiseFactor(change.kind)) return "";
+  if (change.level === undefined)
+    return "This session was saved by an older version. Its range for the noise factor is too narrow " +
+      "(in simulated runs it held the true factor 83% of the time for measurement noise, 75% for process noise).";
+  return change.note || (change.level ? "" : "The range of this noise factor is rough and probably too narrow.");
 }
 
 export function formatFixAlerts(score: FixScore | null, missing = "unknown") {

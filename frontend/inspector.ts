@@ -17,7 +17,7 @@ import {
   formatFixAlerts,
   formatFixNis,
   formatFixSize,
-  isNoiseFactor,
+  fixRangeNote,
   parseFix,
 } from "./fixResult.ts";
 import { nameOf } from "./metadata.ts";
@@ -187,9 +187,8 @@ function showFixResult(track?: Frame["tracks"][number]) {
   ].filter(Boolean).join(" \u00b7 ");
   if (scope) row("Run", scope);
   parts.push(dl);
-  if (fixCached.change && isNoiseFactor(fixCached.change.kind))
-    parts.push(textNode("p", "fix-note",
-      "Noise factor 95% range is too narrow (simulated checks: 83% measurement, 75% process)."));
+  const rangeNote = fixRangeNote(fixCached.change);
+  if (rangeNote) parts.push(textNode("p", "fix-note", rangeNote));
   parts.push(textNode("p", "fix-foot", "A fit to this run, not proof of the cause. How often it is right was measured on simulated data only."));
   box.replaceChildren(...parts);
 }

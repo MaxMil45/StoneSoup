@@ -1,12 +1,14 @@
 """Try the change that a likely cause suggests: rerun the tracker with it and see whether it explains the alert."""
 
 from copy import copy, deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
-from math import exp, inf, log, nan, pi, sqrt
+from math import exp, inf, isfinite, log, nan, pi, sqrt
+from time import monotonic
 from typing import Any, NamedTuple
 
 import numpy as np
+from scipy.interpolate import CubicSpline
 from scipy.stats import chi2, f
 from scipy.stats import t as student_t
 from stonesoup.models.measurement.base import MeasurementModel
@@ -55,6 +57,15 @@ FAILURES = (ArithmeticError, ValueError, np.linalg.LinAlgError)  # What a filter
 EPISODE = 10  # Scans without an alert that end the stretch being explained, the length of the ANIS window
 STEPS = 4.0  # The noise factors tried first are powers of this
 LARGEST = 4.0**9
+# The range of a confirmed noise factor. How often it held the true size was measured on simulated runs only, with
+# seeds that were not used to choose the method: 236 of 250 for measurement noise and 115 of 131 for process noise.
+HELD = {"measurement": 0.95, "process": 0.88}
+JOINT = float(chi2.ppf(0.95, 2))  # The first bad scan and the factor are unknown together
+MOST_RERUNS, MOST_SECONDS = 150, 20.0  # A normal range takes about 35 reruns and 2 s
+
+
+class _NoRange(Exception):
+    """Why a noise factor gets no range."""
 
 
 class Seen(NamedTuple):
@@ -73,7 +84,7 @@ class Change(NamedTuple):
     kind: str = "none"
     size: tuple = ()
     sensor: Any = None
-    start: int = 0  # The first scan an offset is removed from
+    start: int = 0  # The first scan that is changed
 
 
 NAMES = {
@@ -98,7 +109,7 @@ class Candidate:
     #: The factor, or the offset in radians, metres, metres east and north, or seconds. A clock offset is positive
     #: when the timestamps are later than the measurements.
     size: tuple = ()
-    #: 95% range of each part of the size.
+    #: The range of each part of the size, NaN when it is unavailable.
     low: tuple = ()
     high: tuple = ()
     #: How much better than no change it predicts the scans it was not fitted on, as a log likelihood ratio.
@@ -113,20 +124,44 @@ class Candidate:
     start: int = 0
     #: Why there is no size, if there is none.
     problem: str = ""
+    #: How often such a range should hold the true size. NaN for a rough one, which is probably too narrow.
+    level: float = 0.95
+    #: Why the range is unavailable, if it is.
+    no_range: str = ""
+    #: The noise factor of the rerun that was scored, over the whole run, once ``size`` counts from the first bad scan.
+    rerun: float = nan
 
     @property
     def text(self):
-        """The size with its 95% range."""
+        """The size with its range."""
 
         def one(value, low, high):
             if self.kind in FACTORS:
-                return f"x{value:.3g} (95% {low:.3g} to {high:.3g})"
+                if not (isfinite(low) and isfinite(high)):
+                    return f"x{value:.3g} (range unavailable)"
+                return f"x{value:.3g} ({f'about {self.level:.0%}' if isfinite(self.level) else 'rough range'} {low:.3g} to {high:.3g})"
             scale, unit = {"bearing": (180 / pi, "deg"), "clock": (1, "s")}.get(self.kind, (1, "m"))
             return f"{value * scale:+.3g} {unit} (95% {low * scale:+.3g} to {high * scale:+.3g})"
 
         parts = [one(*p) for p in zip(self.size, self.low, self.high)]
         text = f"east {parts[0]}, north {parts[1]}" if len(parts) == 2 else "".join(parts)
         return text if self.kind in FACTORS or not parts else f"{text} from scan {self.start}"
+
+    @property
+    def note(self):
+        """What the range of a noise factor rests on, or "" for an offset."""
+        if self.kind not in FACTORS or not self.size:
+            return ""
+        if self.no_range:
+            return f"No range for this noise factor: {self.no_range}."
+        if not isfinite(self.level):
+            return "The range of this noise factor is rough and probably too narrow."
+        turn = " or on real turns, which have no true factor" if self.kind == "process" else ""
+        return (
+            f"In simulated runs this range held the true factor about {100 * self.level:.0f} times in 100. It was not "
+            f"tested on real data{turn}. The factor counts from the first bad scan. The scores are of a rerun with "
+            f"x{self.rerun:.3g} over the whole run."
+        )
 
     def __str__(self):
         name = NAMES[self.kind]
@@ -143,9 +178,14 @@ class _Detector:
         self.order = range(len(scans)) if order is None else order
         self.index = {}  # id(copy) -> (scan, place in the scan)
         self.given = []  # Keeps the copies, and so their ids, alive
+        self.now = 0  # The scan that was handed out last
+        self.until = inf  # When to give up, on the monotonic clock
 
     def __iter__(self):
         for i in self.order:
+            if monotonic() > self.until:
+                raise _NoRange("it takes too long to work out")
+            self.now = i
             stamp, scan = self.scans[i]
             out = [copy(d) for d in scan]
             for j, detection in enumerate(out):
@@ -247,8 +287,7 @@ def _edit(scans, change):
         out.state_vector = vector
         return out
 
-    begin = 0 if kind == "measurement" else start
-    return [(t, [edited(d) for d in scan] if i >= begin else scan) for i, (t, scan) in enumerate(scans)]
+    return [(t, [edited(d) for d in scan] if i >= start else scan) for i, (t, scan) in enumerate(scans)]
 
 
 def _outer(models):
@@ -266,12 +305,13 @@ class Bench:
     def __init__(self, tracker, scans):
         self.tracker, self.scans = tracker, scans
 
-    def build(self, change=Change(), end=None):  # noqa: B008
+    def build(self, change=Change(), end=None, until=inf):  # noqa: B008
         """A copy of the tracker with the change, reading its own copy of the detections."""
         scans, order = _edit(self.scans[:end], change), None
         if change.kind == "clock":  # Where the clock jumps, corrected scans can belong between or before others.
             order = sorted(range(len(scans)), key=lambda i: scans[i][0])
         detector = _Detector(scans, order)
+        detector.until = until
         memo = {id(self.tracker.detector): detector}
         tracker = deepcopy(self.tracker, memo)
         tracker.detector = detector
@@ -284,14 +324,18 @@ class Bench:
                     for name, factor in (("covar", change.size[0]), ("sqrt_covar", sqrt(change.size[0]))):
                         if callable(old := getattr(model, name, None)):
                             object.__setattr__(
-                                model, name, lambda *a, _old=old, _factor=factor, **k: _old(*a, **k) * _factor
+                                model,
+                                name,
+                                lambda *a, _old=old, _factor=factor, **k: (
+                                    _old(*a, **k) * (_factor if detector.now >= change.start else 1)
+                                ),
                             )
         return tracker
 
-    def run(self, change=Change(), end=None):  # noqa: B008
+    def run(self, change=Change(), end=None, until=inf):  # noqa: B008
         """What the tracker with this change predicted for each detection it used, or {} when it fails."""
         kept: dict = {}
-        tracker = self.build(change, end)
+        tracker = self.build(change, end, until)
         try:
             for _ in _watched(tracker, kept):
                 pass
@@ -368,7 +412,11 @@ def _peak(run, places):
 
 
 def _fit_factor(attempt, base, places):
-    """The noise factor under which the detections in ``places`` are most likely, with its 95% range."""
+    """The noise factor under which the detections in ``places`` are most likely, with a rough range.
+
+    The range is too narrow: the factor covers the whole run, also the scans before the fault. The verdict uses it, and
+    a confirmed factor gets another one from _noise_range().
+    """
     tried = {0.0: _total(base, base, places)}
 
     def fit(x):
@@ -560,6 +608,8 @@ class Fix:
             )
             tried = [Candidate("none", gain=0.0, nis=self.unchanged), self.change, *self.rivals]
             lines += [f"  {c}".rstrip() for c in tried]
+            if self.change.note:
+                lines.append(f"  {self.change.note}")
         return "\n".join(lines)
 
 
@@ -782,6 +832,8 @@ class _Study:
         gain = _total(run, base, judged) - _total(base, base, judged)
         both = sorted((*fitted, *judged))
         found = Candidate(kind, *size, gain, _nis(run, judged), _pattern(run, both), _peak(run, both), start=start)
+        if kind in FACTORS:
+            found.level = nan
         return found, sum(p in run for p in judged) / len(judged), _total(run, base, fitted)
 
     def _twin(self, change, sensor, end, judged, both):
@@ -874,7 +926,89 @@ def try_fix(tracker, truths=None, *, cause=None, **options):
     """
     if cause is not None and cause not in CAUSES:
         raise ValueError(f"cause must be one of {', '.join(CAUSES)}")
-    return _Study(tracker, truths, options).judge(cause)
+    study = _Study(tracker, truths, options)
+    result = study.judge(cause)
+    if result.verdict == EXPLAINS and result.change.kind in HELD:
+        _refine(study, result)
+    return result
+
+
+def _refine(study, result):
+    """Give a confirmed noise factor its size and range from the first bad scan on. The verdict is settled by now."""
+    old = result.change
+    try:
+        size, low, high = _noise_range(study, result)
+        # The method was tried with one sensor only.
+        level = HELD[old.kind] if len(study.sensors) == 1 else nan
+        new = replace(old, size=(size,), low=(low,), high=(high,), level=level, rerun=old.size[0])
+    except _NoRange as why:
+        new = replace(old, low=(nan,), high=(nan,), no_range=str(why))
+    result.reason = result.reason.replace(old.text, new.text)
+    result.change = new
+
+
+def _noise_range(study, result):
+    """The noise factor and its range, when the noise changed at an unknown scan before the alert.
+
+    Each rerun has the factor from one scan on. Its likelihood counts every detection: those the tracks used under
+    their predictions, and the others as clutter that is spread evenly. The range holds each factor that some first
+    bad scan makes likely enough, in a 95% likelihood ratio region for the two together.
+    """
+    scans, change = study.bench.scans, result.change
+    begin, end = max(0, result.scans[0] - EPISODE), result.scans[1] + 1
+    first = min(
+        i
+        for i, frame in enumerate(study.frames)
+        for row in frame.tracks
+        if row.flags & 1 and not row.flags & 2 and i >= result.scans[0]
+    )
+    seen = [np.asarray(d.state_vector, dtype=float).ravel() for _, scan in scans for d in scan]
+    if len({z.size for z in seen}) != 1:
+        raise _NoRange("the detections are of different kinds")
+    area = float(np.prod(np.ptp(seen, axis=0)))
+    if not (isfinite(area) and area > 0):
+        raise _NoRange("the detections don't cover an area")
+    counts = np.array([len(scan) for _, scan in scans])
+    table: dict = {}
+    until = monotonic() + MOST_SECONDS
+
+    def fit(start, x):
+        key = start, round(x, 6)
+        if key not in table:
+            if len(table) >= MOST_RERUNS:
+                raise _NoRange("it takes too many reruns to work out")
+            run = study.bench.run(Change(change.kind, (exp(x),), result.sensor, start), until=until)
+            if not run:
+                raise _NoRange("the tracker fails with some of the factors to compare")
+            left, total = counts.copy(), 0.0
+            for (scan, _), one in run.items():
+                left[scan] -= 1
+                total += one.log_likelihood if begin <= scan < end else 0.0
+            table[key] = total + float(left[begin:end].sum()) * log(max(left.sum(), 0.5) / len(scans) / area)
+            if not isfinite(table[key]):
+                raise _NoRange("the likelihood of some factors is not a number")
+        return table[key]
+
+    step, starts, x = 1.0 if change.kind == "process" else 0.6, range(begin, first + 1), log(change.size[0])
+    likely = max(starts, key=lambda s: fit(s, x))
+    while (better := max((x - step / 2, x, x + step / 2), key=lambda v: fit(likely, v))) != x:
+        x = better
+    top = max(fit(s, x) for s in starts)
+    near = [s for s in starts if fit(s, x) > top - 5]
+    grid = [x + step * j for j in (-2, -1, 0, 1, 2)]
+    while True:  # Until both ends are well outside the range. MOST_RERUNS ends this for a range without an end.
+        fits = np.array([[fit(s, v) for v in grid] for s in near])
+        enough = fits.max() - JOINT / 2 - 1
+        if fits[:, 0].max() > enough:
+            grid.insert(0, grid[0] - step)
+        elif fits[:, -1].max() > enough:
+            grid.append(grid[-1] + step)
+        else:
+            break
+    fine = np.linspace(grid[0], grid[-1], 800)
+    profile = np.max([CubicSpline(grid, row)(fine) for row in fits], axis=0)
+    inside = np.flatnonzero(profile > profile.max() - JOINT / 2)
+    return exp(fine[int(np.argmax(profile))]), exp(fine[inside[0]]), exp(fine[inside[-1]])
 
 
 def _judge(result, used, stays):

@@ -4,6 +4,7 @@ import { openSession, saveSession } from "./frame.ts";
 import {
   formatFixAlerts,
   formatFixNis,
+  fixRangeNote,
   formatFixSize,
   isNoiseFactor,
   parseFix,
@@ -47,7 +48,26 @@ describe("parseFix and formatting", () => {
     });
     expect(noise?.tone).toBe("unsure");
     expect(isNoiseFactor(noise!.change!.kind)).toBe(true);
-    expect(formatFixSize(noise!.change)).toBe("x8.59 (95% 6.73 to 11)");
+    expect(formatFixSize(noise!.change)).toBe("x8.59 (rough range 6.73 to 11)");
+  });
+
+  it("says what the range of a noise factor rests on", () => {
+    const change = (more: object) =>
+      parseFix({ verdict: "can't tell", change: { kind: "process", unit: "x", size: [66.6], low: [41.4], high: [114], ...more } })!.change;
+    const held = change({ level: 0.88, note: "About 88 times in 100." });
+    expect(formatFixSize(held)).toBe("x66.6 (about 88% 41.4 to 114)");
+    expect(fixRangeNote(held)).toBe("About 88 times in 100.");
+    const rough = change({ level: null, note: "" });
+    expect(formatFixSize(rough)).toBe("x66.6 (rough range 41.4 to 114)");
+    expect(fixRangeNote(rough)).toContain("too narrow");
+    const none = change({ level: null, low: [null], high: [null], note: "No range: it takes too long." });
+    expect(formatFixSize(none)).toBe("x66.6 (range unavailable)");
+    expect(fixRangeNote(none)).toBe("No range: it takes too long.");
+    expect(fixRangeNote(change({}))).toContain("older version");
+    for (const level of [0, 1, -2, NaN, "0.9"]) expect(formatFixSize(change({ level }))).toContain("rough range");
+    expect(fixRangeNote(change({ kind: "bearing", unit: "deg" }))).toBe("");
+    expect(fixRangeNote(change({ problem: "the scans do not settle its size" }))).toBe("");
+    expect(fixRangeNote(null)).toBe("");
   });
 
   it("ignores a fix from another session_id", () => {
