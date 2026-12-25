@@ -9,7 +9,7 @@ import sys
 import warnings
 from collections import deque
 from html import escape
-from math import isfinite, sqrt
+from math import isfinite, pi, sqrt
 from queue import SimpleQueue
 from threading import Event, Thread
 from urllib.parse import quote
@@ -1012,6 +1012,107 @@ def _viewer_url(url):
     return "https://maxmil45.github.io/StoneSoup/?producer=" + quote(url, safe="")
 
 
+_FIX_UNITS = {"bearing": (180.0 / pi, "deg"), "clock": (1.0, "s"), "range": (1.0, "m"), "shift": (1.0, "m")}
+
+
+def _clean_text(value, limit):
+    if not isinstance(value, str):
+        return ""
+    return "".join(ch for ch in value if ch.isprintable() and ch not in "\u2028\u2029").strip()[:limit]
+
+
+def _finite_float(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
+        return None
+    out = float(value)
+    return out if isfinite(out) else None
+
+
+def _scale_tuple(values, scale):
+    if not isinstance(values, (list, tuple)):
+        return []
+    out = []
+    for value in values[:2]:
+        fv = _finite_float(value)
+        out.append(_finite_float(fv * scale) if fv is not None else None)
+    return out
+
+
+def _fix_score(score):
+    if score is None:
+        return None
+    nis = getattr(score, "nis", None)
+    ratio = _finite_float(getattr(nis, "ratio", None))
+    alerts = _finite_float(getattr(score, "alert_rate", None))
+    if alerts is not None and not 0.0 <= alerts <= 1.0:
+        alerts = None
+    return {
+        "alerts": alerts,
+        "nis": ratio if ratio is not None and ratio >= 0.0 else None,
+        "verdict": _clean_text(getattr(nis, "verdict", ""), 32),
+    }
+
+
+def _fix_change(change):
+    if change is None:
+        return None
+    kind = _clean_text(getattr(change, "kind", ""), 24)
+    if kind in ("process", "measurement", "everything"):
+        scale, unit = 1.0, "x"
+    elif kind in _FIX_UNITS:
+        scale, unit = _FIX_UNITS[kind]
+    else:
+        scale, unit = 1.0, ""
+    start = getattr(change, "start", 0)
+    return {
+        "kind": kind,
+        "unit": unit,
+        "size": _scale_tuple(getattr(change, "size", ()), scale),
+        "low": _scale_tuple(getattr(change, "low", ()), scale),
+        "high": _scale_tuple(getattr(change, "high", ()), scale),
+        "start": int(start) if isinstance(start, int) and not isinstance(start, bool) and start >= 0 else 0,
+        "problem": _clean_text(getattr(change, "problem", ""), 200),
+    }
+
+
+def _fix_metadata(fix):
+    """Turn a finished try_fix() result into a JSON-safe dict for session metadata."""
+    if fix is None:
+        return None
+    from .fixing import Fix
+
+    if not isinstance(fix, Fix):
+        raise TypeError("fix must be a Fix returned by try_fix()")
+    cause = getattr(fix, "cause", None)
+    sensor = getattr(fix, "sensor", None)
+    if isinstance(sensor, bool):
+        sensor = None
+    elif isinstance(sensor, (int, np.integer)):
+        sensor = int(sensor)
+    elif sensor is not None:
+        sensor = _clean_text(str(sensor), 32) or None
+    scans = getattr(fix, "scans", ())
+    scan_range = (
+        [int(scans[0]), int(scans[1])]
+        if isinstance(scans, (list, tuple))
+        and len(scans) == 2
+        and all(isinstance(s, (int, np.integer)) and not isinstance(s, bool) and int(s) >= 0 for s in scans)
+        else None
+    )
+    before = getattr(fix, "before", None)
+    return {
+        "cause": _clean_text(cause, 24) or None,
+        "verdict": _clean_text(getattr(fix, "verdict", ""), 32),
+        "reason": _clean_text(getattr(fix, "reason", ""), 400),
+        "run": _clean_text(getattr(before, "name", ""), 64) if before is not None else "",
+        "sensor": sensor,
+        "scans": scan_range,
+        "change": _fix_change(getattr(fix, "change", None)),
+        "before": _fix_score(before),
+        "after": _fix_score(getattr(fix, "after", None)),
+    }
+
+
 def _source(
     tracker,
     truths,
@@ -1031,6 +1132,7 @@ def _source(
     overlays,
     mapping,
     strict,
+    fix=None,
     updates=None,
 ):
     """The metadata and the packets of a run. The metadata changes while the packets are read."""
@@ -1058,6 +1160,8 @@ def _source(
         info["story"] = story
     if overlays:
         info["overlays"] = overlays
+    if fix is not None:
+        info["fix"] = {**fix, "session_id": info["session_id"]}
     if detections:
         info["detections"] = {"max_per_scan": dets.MAX_DETECTIONS}
     if truths is None:
@@ -1232,6 +1336,7 @@ def _settings(
     position_mapping=None,
     velocity_mapping=None,
     strict=False,
+    fix=None,
 ):
     """Check the options monitor(), record() and score() share, and return the arguments of _source."""
     if truth_gate is not None and (not isfinite(truth_gate) or truth_gate <= 0):
@@ -1252,10 +1357,11 @@ def _settings(
     origin = _origin(origin)
     story = normalize_story(story)
     overlays = normalize_overlays(overlays, origin)
+    fix = _fix_metadata(fix)
     if compare is not None:
         _validate_pair(tracker, compare)
-    if len(json.dumps([overlays, story, attribution])) > 60000:
-        warnings.warn("The overlays and story leave no room for labels: this session can't be saved", stacklevel=3)
+    if len(json.dumps([overlays, story, attribution, fix])) > 60000:
+        warnings.warn("The overlays, story and fix leave no room for labels: this session can't be saved", stacklevel=3)
     return dict(
         tracker=tracker,
         truths=truths,
@@ -1275,6 +1381,7 @@ def _settings(
         overlays=overlays,
         mapping=mapping,
         strict=strict,
+        fix=fix,
     )
 
 
@@ -1306,6 +1413,7 @@ def monitor(
     strict=False,
     linger=None,
     record=None,
+    fix=None,
 ):
     """Broadcast one scan per tick on loopback until the tracker ends.
 
@@ -1341,6 +1449,8 @@ def monitor(
     story={"title", "question", "captions": [{"time", "text", "tracker", "track"}]} adds a scenario story
     (see normalize_story in stonesoup_webgpu_codec). The viewer shows its title and question in a card and
     steps through the captions. Invalid parts are dropped without an error.
+    fix accepts a finished Fix returned by try_fix() and shows its verdict and range in the inspector for this
+    run and saved session without running try_fix().
     overlays=[{"kind", "name", "points": [[lat, lon], ...] or "points_enu_m": [[east, north], ...]}] draws ground
     lines (runways, coast, roads, boundaries) under the tracks; lat/lon points need origin. Invalid entries are
     skipped (see normalize_overlays in stonesoup_webgpu_codec).
@@ -1388,6 +1498,7 @@ def monitor(
         position_mapping=position_mapping,
         velocity_mapping=velocity_mapping,
         strict=strict,
+        fix=fix,
     )
     linger = linger if linger is not None else block and sys.stdin is not None and sys.stdin.isatty()
     recorder = None

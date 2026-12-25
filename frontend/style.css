@@ -242,6 +242,20 @@ aside select { width: 100%; }
 #verdict.warn h2, .warn, td.warn { color: var(--warn); }
 #plain { white-space: pre-line; margin-top: 4px; }
 #plain:empty, .bars:empty { display: none; }
+#fixResult { margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--btn-border); border-left-width: 4px; background: var(--bg); }
+#fixResult.explains { border-color: var(--a); }
+#fixResult.hides { border-color: var(--bad); }
+#fixResult.unsure { border-color: var(--warn); }
+.fix-head { font-size: 11px; color: var(--fg); }
+.fix-verdict { font-size: 15px; font-weight: 700; text-transform: none; letter-spacing: 0; margin: 2px 0 4px; }
+#fixResult.explains .fix-verdict { color: var(--a); }
+#fixResult.hides .fix-verdict { color: var(--bad); }
+#fixResult.unsure .fix-verdict { color: var(--warn); }
+.fix-reason, .fix-foot { font-size: 12px; color: var(--fg); margin-top: 4px; }
+.fix-note { font-size: 12px; font-weight: 600; color: var(--warn); margin-top: 6px; }
+.fix-dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 8px 0 0; font-size: 12px; }
+.fix-dl dt { color: var(--fg); }
+.fix-dl dd { margin: 0; font: 12px var(--mono); color: var(--fg-mono); overflow-wrap: anywhere; }
 #state { margin-top: 10px; font-size: 12px; color: var(--a); }
 .filters { display: flex; gap: 6px; margin: 8px 0; }
 .filters button { flex: 1; min-width: 0; padding: 7px 4px; white-space: normal; line-height: 1.2; }
