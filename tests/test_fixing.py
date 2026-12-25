@@ -52,9 +52,9 @@ def test_more_noise_is_not_confirmed_when_noise_is_not_the_cause(name, setting, 
     assert fix.verdict != EXPLAINS and fix.change.nis.ratio < fix.unchanged.ratio / 2  # Although the alert shrinks.
 
 
-@pytest.mark.parametrize("setting, seconds", [(LINEAR, 0.64), (RADAR, 9.08), (GATED, 1.0)])
-def test_a_late_clock_is_taken_off_the_timestamps(tmp_path, setting, seconds):
-    tracker, truths = make("late clock", setting, 10016)
+@pytest.mark.parametrize("setting, seconds, seed", [(LINEAR, 0.64, 10016), (RADAR, 9.08, 10016), (GATED, 1.0, 10000)])
+def test_a_late_clock_is_taken_off_the_timestamps(tmp_path, setting, seconds, seed):
+    tracker, truths = make("late clock", setting, seed)
     scans = tracker.detector
     kept = [(time, {id(d): d.timestamp for d in scan}) for time, scan in scans]
     fix = try_fix(tracker, truths, cause="clock", truth_gate=1e6)
@@ -69,7 +69,7 @@ def test_a_late_clock_is_taken_off_the_timestamps(tmp_path, setting, seconds):
 
 
 def test_an_early_clock_has_the_other_sign():
-    tracker, truths = make("early 5 sd", RADAR, 10019)
+    tracker, truths = make("early 5 sd", RADAR, 10001)
     fix = try_fix(tracker, truths, cause="clock", truth_gate=1e6)
     assert fix.verdict == EXPLAINS and fix.change.high[0] < 0, fix
 

@@ -6,7 +6,7 @@ Every run has 42 scans and goes wrong at scan 14. "viewer" takes the cause that 
 force each cause in turn, right or wrong, as a user who guesses would. The thresholds in stonesoup_webgpu/fixing.py
 were fixed before the held-out settings below were first run. "wrong" counts a trial in which a change that is not
 the right one was confirmed. In the cases with a late clock and no right change the scans can't tell a clock from a
-shared offset, so confirming either one is wrong. A late target is reported where its present velocity had it.
+shared offset, so confirming either one is wrong. A late target is reported at its true delayed position x(t - tau).
 """
 
 import os
@@ -137,26 +137,55 @@ def scenario(
     dt = timedelta(seconds=seconds)
     f, root = motion.matrix(time_interval=dt), np.linalg.cholesky(motion.covar(time_interval=dt))
     way = rng.uniform(0, 2 * np.pi)
+    if late and (turn or q != 1):
+        raise ValueError("late clock simulation assumes constant velocity and constant process noise")
+    at = None
+    scan_ts: list[float] = []
+    seen_ts: list[float] = []
+    if late:
+        # Simulate the continuous CV path at every scan time and every delayed or early measurement time.
+        scan_ts = [round((tick + 1) * seconds, 6) for tick in range(42)]
+        seen_ts = [
+            round(scan_ts[tick] - late * ground / speed * ((tick % 2 == 0) if second else (tick >= 14)), 6)
+            for tick in range(42)
+        ]
+        times = sorted({0.0, *scan_ts, *seen_ts})
+        at = {0.0: truth.copy()}
+        prev = 0.0
+        for t in [t for t in times if t > 0.0]:
+            step = timedelta(seconds=t - prev)
+            f_step = motion.matrix(time_interval=step)
+            r_step = np.linalg.cholesky(motion.covar(time_interval=step))
+            at[t] = at[prev] @ f_step.T + rng.normal(size=truth.shape) @ r_step.T
+            prev = t
+        prev = 0.0
+        for t in reversed([t for t in times if t < 0.0]):
+            step = timedelta(seconds=prev - t)
+            f_back = motion.matrix(time_interval=-step)
+            q_back = f_back @ motion.covar(time_interval=step) @ f_back.T
+            at[t] = at[prev] @ f_back.T + rng.normal(size=truth.shape) @ np.linalg.cholesky(q_back).T
+            prev = t
     paths, scans = [GroundTruthPath() for _ in range(n)], []
     for tick in range(42):
         stamp = START + (tick + 1) * dt
         active = tick >= 14
         # With a second sensor, whose clock is right, every other scan is late from the first one on.
         sensor_id = "two" if second and tick % 2 else "one"
-        behind = late * ground / speed * (sensor_id == "one" if second else active)
         if active and turn and tick < until:
             angle = np.radians(turn) * seconds
             c, s = np.cos(angle), np.sin(angle)
             some = slice(0, turning)
             truth[some, 1::2] = truth[some, 1::2] @ [[c, s], [-s, c]]
-        truth = truth @ f.T + rng.normal(size=truth.shape) @ root.T * np.sqrt(q if active else 1)
+        if at is not None:
+            truth = at[scan_ts[tick]]
+        else:
+            truth = truth @ f.T + rng.normal(size=truth.shape) @ root.T * np.sqrt(q if active else 1)
         scan = []
         for i in range(n):
             paths[i].append(GroundTruthState(truth[i].copy(), timestamp=stamp))
-            seen = truth[i].copy()
+            seen = at[seen_ts[tick]][i].copy() if at is not None else truth[i].copy()
             if active:
                 seen[::2] += shift * ground * np.array([np.cos(way), np.sin(way)])
-            seen[::2] -= seen[1::2] * behind
             error = rng.normal(size=2) * std * np.sqrt(r if active else 1)
             if active and polar:
                 error += std * [bearing, distance]
