@@ -190,7 +190,7 @@ function showFixResult(track?: Frame["tracks"][number]) {
   if (fixCached.change && isNoiseFactor(fixCached.change.kind))
     parts.push(textNode("p", "fix-note",
       "Noise factor 95% range is too narrow (simulated checks: 83% measurement, 75% process)."));
-  parts.push(textNode("p", "fix-foot", "From simulated checks; not proof of the cause."));
+  parts.push(textNode("p", "fix-foot", "A fit to this run, not proof of the cause. How often it is right was measured on simulated data only."));
   box.replaceChildren(...parts);
 }
 
