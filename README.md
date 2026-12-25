@@ -14,7 +14,7 @@ A tracker, such as the ones you build with [Stone Soup](https://github.com/dstl/
 
 This viewer draws the claim as a volume around each target, at its true size and shape, and tests it against every new measurement. If the measurements keep landing further out than the tracker says they should, the volume turns orange. That test needs no knowledge of the true position. If you have the true positions, from a simulation, it checks against those as well.
 
-For those who know the terms: it streams tracks and their 3D covariances (20 scans per second by default), flags ANIS above its 95% chi-square bound, and with ground truth adds NEES, ANEES and GOSPA. On a high ANIS alert the live inspector can suggest a turn, a shared sensor offset or too little noise when the measurements support it. It compares two trackers on the same detections.
+For those who know the terms: it streams tracks and their 3D covariances (20 scans per second by default), flags ANIS above its 95% chi-square bound, and with ground truth adds NEES, ANEES and GOSPA. On a high ANIS alert the live inspector can suggest a turn, a shared sensor offset, a sensor clock that is off or too little noise when the measurements support it. It compares two trackers on the same detections.
 
 ## Use it on your own tracker
 

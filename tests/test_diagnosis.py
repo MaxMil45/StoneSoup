@@ -1,7 +1,7 @@
 """Exercise the live encoder with real Kalman updates, including its abstentions."""
 
 from scripts.check_diagnosis import scenario, trial
-from stonesoup_webgpu.diagnosis import BIAS, NOISE, RIGHT
+from stonesoup_webgpu.diagnosis import BIAS, CLOCK, NOISE, RIGHT
 from stonesoup_webgpu.envelope import unwrap
 from stonesoup_webgpu.monitor import _frames
 
@@ -27,6 +27,11 @@ def test_bias_needs_a_shared_sensor():
         for t in tracks:
             t.state.hypothesis.measurement.metadata["sensor_id"] = t.id
     assert all("diag" not in unwrap(p)[1] for p, _, _ in _frames(scans, extensions=None, explain=True))
+
+
+def test_a_clock_needs_targets_on_different_courses():
+    assert trial(0, dict(late=0.8, n=3)) == {0, CLOCK} and trial(1, dict(late=-0.8, n=3)) == {0, CLOCK}
+    assert trial(0, dict(late=0.8)) == {0}
 
 
 def test_noise_needs_scatter_not_just_a_large_miss():
