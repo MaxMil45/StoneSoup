@@ -630,7 +630,7 @@ class _Encoder:
             if particle or self.mapping is not None:
                 state = GaussianState(mean, covar, timestamp=state.timestamp)
             if self.explain and score is not None and not (particle or held or repeat) and state.timestamp == stamp:
-                miss = sample(measurement, delta, solved, state, self.mapping)
+                miss = sample(measurement, delta, solved, state, self.mapping, getattr(prediction, "covar", None))
                 if miss is not None:
                     misses[key] = ([] if earlier else self.misses.get(key, [])[-9:]) + [miss]
             dimensions[key] = state.ndim, jitter
