@@ -1,8 +1,25 @@
 """Explain an existing high ANIS flag from the same ten updates."""
 
+from math import hypot, sqrt
 from typing import NamedTuple
 
+import numpy as np
 from stonesoup.models.measurement.linear import LinearGaussian
+from stonesoup.models.measurement.nonlinear import CartesianToBearingRange, CartesianToElevationBearingRange
+
+
+class Polar(NamedTuple):
+    # What a radar measured minus what the track predicted, in predicted standard deviations.
+    bearing: float
+    range: float
+    # The bearing and range these standard deviations stand for, in radians and metres.
+    bearing_sd: float
+    range_sd: float
+    # The same per metre on the ground: multiplying a ground displacement by conjugate line gives
+    # range + i*bearing in metres, and these turn its two parts into standard deviations.
+    line: complex
+    range_scale: float
+    bearing_scale: float
 
 
 class Miss(NamedTuple):
@@ -12,21 +29,58 @@ class Miss(NamedTuple):
     white: complex
     velocity: complex
     sensor: str | int | None
+    polar: Polar | None = None
 
 
-UNCLEAR, LEFT, RIGHT, BIAS, NOISE = range(5)
+UNCLEAR, LEFT, RIGHT, BIAS, NOISE, BEARING, RANGE = range(7)
+
+# Past this predicted bearing error (11 degrees) an arc is no longer close to a straight line, so the
+# misses of a radar can't be read as east and north. A target passing close to the radar gets there.
+MAX_BEARING_SD = 0.2
 
 
-def sample(measurement, delta, solved, state, mapping=None):
+def _radar(model, delta, covar, state):
+    """East and north miss, whitened miss and polar miss of one range and bearing update, or None."""
+    if any(model.rotation_offset.ravel()[:2]):
+        return None  # Only a radar turned about the vertical measures bearing in the ground plane.
+    # Elevation, if there is one, comes first.
+    bearing, distance = (float(x) for x in delta[-2:])
+    (var_b, cross), (_, var_r) = ((float(x) for x in row[-2:]) for row in covar[-2:])
+    if var_b > MAX_BEARING_SD**2:
+        return None
+    # The state is in viewer order here, and an elevation model has a third axis.
+    offset = [float(x) for x in model.translation_offset.ravel()]
+    place = [float(state.state_vector[2 * i, 0]) - offset[i] for i in range(delta.size)]
+    ground = hypot(*place[:2])
+    if not ground:
+        return None
+    line = complex(*place[:2]) / ground
+    slope = ground / hypot(*place)
+    sd_b, sd_r = sqrt(var_b), sqrt(var_r)
+    raw = line * complex(distance * slope, bearing * ground)
+    white = line * complex((distance - cross / var_b * bearing) / sqrt(var_r - cross**2 / var_b), bearing / sd_b)
+    return raw, white, Polar(bearing / sd_b, distance / sd_r, sd_b, sd_r, line, slope / sd_r, 1 / (ground * sd_b))
+
+
+def sample(measurement, delta, solved, state, mapping=None, covar=None):
     model = measurement.measurement_model
     axes = tuple(mapping[::2]) if mapping else (0, 2, 4)
-    if type(model) is not LinearGaussian or tuple(model.mapping) not in (axes[:2], axes):
+    if tuple(model.mapping) not in (axes[:2], axes):
+        return None
+    if type(model) is LinearGaussian:
+        found = complex(delta[0], delta[1]), complex(solved[0], solved[1]), None
+    elif type(model) in (CartesianToBearingRange, CartesianToElevationBearingRange) and covar is not None:
+        found = _radar(model, delta, covar, state)
+        if found is None:
+            return None
+    else:
         return None
     sensor = (getattr(measurement, "metadata", None) or {}).get("sensor_id")
     if type(sensor) not in (str, int) or sensor == "":
         sensor = None
     v = state.state_vector
-    return Miss(complex(delta[0], delta[1]), complex(solved[0], solved[1]), complex(v[1, 0], v[3, 0]), sensor)
+    raw, white, polar = found
+    return Miss(raw, white, complex(v[1, 0], v[3, 0]), sensor, polar)
 
 
 def _individual(rows):
@@ -68,8 +122,48 @@ def _individual(rows):
         and all(a > 0.75 * abs(r.raw) and abs(r.white) > 2 for a, r in zip(across[-6:], rows[-6:]))
         and across[-1] > 2 * abs(across[0])
         and max(b - a for a, b in zip(across, across[1:])) < 0.55 * across[-1]
+        # A radar's cross-range noise can bend the course after a jump, but the misses then shrink.
+        and (rows[-1].polar is None or abs(late) > abs(early))
     ):
         return LEFT if bend > 0 else RIGHT
+    return UNCLEAR
+
+
+def _left_over(seen, columns):
+    """The squared misses, in predicted variances, that the best multiple of the columns can't explain."""
+    fit = np.linalg.lstsq(columns, seen, rcond=None)[0]
+    return float(np.sum((seen - columns @ fit) ** 2))
+
+
+def _offset(rows):
+    """Tell a radar's constant bearing or range offset from everything else that shifts tracks together."""
+    polar = [r.polar for r in rows]
+    bearing, distance = np.array([p.bearing for p in polar]), np.array([p.range for p in polar])
+    seen, blank = np.concatenate((bearing, distance)), np.zeros(len(rows))
+    # The rivals: one shift on the ground, one manoeuvre by every target, and one time error.
+    rivals = []
+    for way in (
+        [1 for r in rows],
+        [r.velocity / abs(r.velocity) for r in rows],
+        [r.velocity for r in rows],
+    ):
+        step = np.array([w * p.line.conjugate() for w, p in zip(way, polar)])
+        across, along = np.array([p.bearing_scale for p in polar]), np.array([p.range_scale for p in polar])
+        columns = [np.concatenate((across * v.imag, along * v.real)) for v in (step, 1j * step)]
+        rivals.append(_left_over(seen, np.column_stack(columns)))
+    for code, own, other, scale in (
+        (BEARING, bearing, distance, [1 / p.bearing_sd for p in polar]),
+        (RANGE, distance, bearing, [1 / p.range_sd for p in polar]),
+    ):
+        actual = own / np.array(scale)
+        common = actual.mean()
+        column = np.concatenate((scale, blank) if code == BEARING else (blank, scale))
+        if (
+            np.all(np.abs(actual - common) < 0.65 * abs(common))
+            and abs(other.sum()) < 0.25 * abs(own.sum())
+            and _left_over(seen, column[:, None]) < 0.5 * min(rivals)
+        ):
+            return code
     return UNCLEAR
 
 
@@ -78,7 +172,9 @@ def diagnose(alerts):
     result = {}
     groups: dict = {}
     for key, rows in alerts.items():
-        if len(rows) != 10 or any(r.sensor != rows[-1].sensor for r in rows):
+        if len(rows) != 10 or any(
+            r.sensor != rows[-1].sensor or (r.polar is None) != (rows[-1].polar is None) for r in rows
+        ):
             continue
         result[key] = _individual(rows)
         sensor = rows[-1].sensor
@@ -87,11 +183,26 @@ def diagnose(alerts):
         # A step in sensor coordinates that persists as the filter catches up.
         onset = next((i for i, r in enumerate(rows) if abs(r.white) > 3.5), len(rows))
         if 2 <= onset <= 7 and all(abs(r.white) > 2 for r in rows[onset:]):
-            groups.setdefault((sensor, onset), []).append(key)
-    for (_, onset), keys in groups.items():
+            groups.setdefault((sensor, onset, rows[-1].polar is None), []).append(key)
+    # One turning target doesn't disturb a radar's other tracks. When three or more of them alert together, a
+    # turn needs half of them to agree.
+    radars: dict = {}
+    for key, rows in alerts.items():
+        if rows[-1].polar is not None:
+            radars.setdefault(rows[-1].sensor, []).append(key)
+    for keys in radars.values():
+        for side in (LEFT, RIGHT):
+            turning = [k for k in keys if result.get(k) == side]
+            if len(keys) >= 3 and 2 * len(turning) < len(keys):
+                result.update(dict.fromkeys(turning, UNCLEAR))
+    for (_, onset, linear), keys in groups.items():
         if len(keys) < 3:
             continue
-        offsets = [r.raw for k in keys for r in alerts[k][onset:]]
+        shifted = [r for k in keys for r in alerts[k][onset:]]
+        if not linear and all(abs(r.velocity) > 1 for r in shifted) and (cause := _offset(shifted)):
+            result.update(dict.fromkeys(keys, cause))
+            continue
+        offsets = [r.raw for r in shifted]
         common = sum(offsets) / len(offsets)
         vs = [alerts[k][-1].velocity for k in keys]
         if (
