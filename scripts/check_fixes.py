@@ -1,6 +1,6 @@
 """Seeded trials of try_fix(). --tune uses the development settings and seeds.
 
-A number sets the trials per case and setting. --case NAME runs one case, --cause NAME runs one cause.
+A number sets the trials per case and setting, --case NAME runs one case and -v prints every verdict.
 
 Every run has 42 scans and goes wrong at scan 14. "viewer" takes the cause that the viewer names. The other rows
 force each cause in turn, right or wrong, as a user who guesses would. The thresholds in stonesoup_webgpu/fixing.py

@@ -6,6 +6,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
+- `try_fix(tracker, truths=...)` reruns a tracker on the same detections with the change that an overconfidence alert suggests, and says "this fix explains it", "it only hides it" or "can't tell". The size of the change is fitted on half of the scans with a 95% range, and the other half judges it against the other changes and against simply raising the noise. `fix.replays` gives both runs for `monitor()`. `scripts/check_fixes.py` measures how often it is right.
 - `record(tracker, "run.ssr")` runs a tracker without a server and writes a recording, and `monitor(record="run.ssr")` writes one beside the live view. A run past 1,600 scans or 32 MiB continues in `run-2.ssr`. Saving used to need a click in the browser, which kept the last 80 s at 20 Hz.
 - `score(tracker, truths=...)` judges a run in Python: NIS over its DOF with a 95% range and a verdict for the run, each track and each `sensor_id`, and with truth the position error, NEES, GOSPA, missed and false tracks and ID switches. With `compare=` it returns both trackers' scores.
 - `monte_carlo(make, runs=50)` tests ANIS and ANEES at every scan time over independent runs.
