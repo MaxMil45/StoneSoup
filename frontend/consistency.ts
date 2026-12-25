@@ -190,6 +190,8 @@ function explanation(code = 0) {
   }
   if (code === 3) return "A sensor offset is likely because at least three tracks on different courses shifted together.";
   if (code === 4) return "Noise may be set too low because the misses spread much wider than expected in both horizontal directions.";
+  if (code === 5) return "The radar's bearing is probably off because at least three tracks shifted around it by a similar angle.";
+  if (code === 6) return "The radar's range is probably off because at least three tracks shifted towards or away from it by a similar distance.";
   return "The cause is unclear from the available measurements.";
 }
 

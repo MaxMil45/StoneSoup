@@ -32,6 +32,7 @@ class Miss(NamedTuple):
     polar: Polar | None = None
 
 
+RADARS = (CartesianToBearingRange, CartesianToElevationBearingRange)
 UNCLEAR, LEFT, RIGHT, BIAS, NOISE, BEARING, RANGE = range(7)
 
 # Past this predicted bearing error (11 degrees) an arc is no longer close to a straight line, so the
@@ -65,15 +66,11 @@ def _radar(model, delta, covar, state):
 def sample(measurement, delta, solved, state, mapping=None, covar=None):
     model = measurement.measurement_model
     axes = tuple(mapping[::2]) if mapping else (0, 2, 4)
-    if tuple(model.mapping) not in (axes[:2], axes):
+    if type(model) not in (LinearGaussian, *RADARS) or tuple(model.mapping) not in (axes[:2], axes):
         return None
     if type(model) is LinearGaussian:
         found = complex(delta[0], delta[1]), complex(solved[0], solved[1]), None
-    elif type(model) in (CartesianToBearingRange, CartesianToElevationBearingRange) and covar is not None:
-        found = _radar(model, delta, covar, state)
-        if found is None:
-            return None
-    else:
+    elif covar is None or (found := _radar(model, delta, covar, state)) is None:
         return None
     sensor = (getattr(measurement, "metadata", None) or {}).get("sensor_id")
     if type(sensor) not in (str, int) or sensor == "":

@@ -75,6 +75,9 @@ it("explains only high ANIS, in each tracker's row order", () => {
   expect(verdict(nominal, false).words).not.toContain("offset");
   expect(verdict(decode(raw, true).tracks[0], false).words).toContain("too low");
   expect(verdict({ ...alert, cause: 3 }, false).words).toContain("three tracks");
+  expect(verdict({ ...alert, cause: 5 }, false).words).toContain("bearing is probably off");
+  expect(verdict({ ...alert, cause: 6 }, false).words).toContain("range is probably off");
+  expect(verdict({ ...alert, cause: 7 }, false).words).toContain("unclear");
   expect(verdict(decode(buffer(a)).tracks[0], false).words).toContain("unclear");
   expect(() => decode(buffer(wrap(msg, "diag", [1])))).toThrow("Invalid diag length");
 });

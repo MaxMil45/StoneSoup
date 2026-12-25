@@ -1,4 +1,5 @@
 """Seeded range and bearing trials for the likely cause. --tune uses the development setting and seeds.
+A number sets the trials per case and setting, and --healthy runs only the healthy cases, on other seeds.
 
 After 25 matched scans, score every alert for 30 scans. One trial per case and seed. The thresholds in
 stonesoup_webgpu/diagnosis.py were fixed before the held-out settings below were first run. Sizes are in
@@ -155,9 +156,11 @@ def main():
     tune = "--tune" in sys.argv
     settings = TUNE if tune else HELD_OUT
     each = next((int(a) for a in sys.argv[1:] if a.isdigit()), 48 if tune else 16)
-    first = 0 if tune else 5000
-    jobs = [(c, first + i, s) for c in CASES for s in settings for i in range(each)]
-    table = {c: Counter() for c in CASES}
+    healthy = "--healthy" in sys.argv
+    first = 0 if tune else 9000 if healthy else 5000
+    cases = [c for c in CASES if c.startswith("healthy") or not healthy]
+    jobs = [(c, first + i, s) for c in cases for s in settings for i in range(each)]
+    table = {c: Counter() for c in cases}
     total, bad = Counter(), []
     with ProcessPoolExecutor(10) as pool:
         for name, seed, setting, rows in pool.map(_job, jobs, chunksize=4):
