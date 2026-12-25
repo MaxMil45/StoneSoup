@@ -5,14 +5,18 @@ A number sets the trials per case and setting, --case NAME runs one case and -v 
 Every run has 42 scans and goes wrong at scan 14. "viewer" takes the cause that the viewer names. The other rows
 force each cause in turn, right or wrong, as a user who guesses would. The thresholds in stonesoup_webgpu/fixing.py
 were fixed before the held-out settings below were first run. "wrong" counts a trial in which a change that is not
-the right one was confirmed.
+the right one was confirmed. In the cases with a late clock and no right change the scans can't tell a clock from a
+shared offset, so confirming either one is wrong. A late target is reported where its present velocity had it.
 """
 
+import os
 import sys
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta
 from functools import lru_cache
+
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # The trials run side by side, on matrices of 4 by 4.
 
 import numpy as np
 from stonesoup.dataassociator.neighbour import GNNWith2DAssignment
@@ -62,8 +66,14 @@ CASES = {
     "bearing 10 sd": ("bearing", dict(bearing=-10)),
     "range 4 sd": ("range", dict(distance=4)),
     "range 10 sd": ("range", dict(distance=-10)),
-    "late clock": (None, dict(late=8)),
+    "late clock": ("clock", dict(late=8)),
     "outlier": (None, dict(outlier=True)),
+    "late 4 sd": ("clock", dict(late=4)),
+    "early 5 sd": ("clock", dict(late=-5)),
+    "late, 1 target": (None, dict(late=8, n=1)),
+    "late, formation": (None, dict(late=8, formation=True)),
+    "late, 2 sensors": ("clock", dict(late=6, second=True)),
+    "shift 10 sd, 1": ("shift", dict(shift=10, n=1)),
 }
 
 
@@ -100,6 +110,7 @@ class KnownTracks:
 
 def scenario(
     seed, setting, n=4, turn=0, turning=None, until=42, q=1, r=1, shift=0, bearing=0, distance=0, late=0, outlier=False,
+    formation=False, second=False,
 ):  # fmt: skip
     """A new tracker with its recorded detections, and the truth."""
     sb, sr, seconds, noise, speed, low, high, clutter = setting
@@ -115,6 +126,8 @@ def scenario(
     around = rng.uniform(0, 2 * np.pi) + 2 * np.pi * (np.arange(n) + rng.uniform(0, 0.8, n)) / n
     away = rng.uniform(low, high, n)
     course = rng.uniform(0, 2 * np.pi) + (rng.permutation(n) + rng.uniform(0, 0.8, n)) * 2 * np.pi / n
+    if formation:
+        course[:] = course[0]
     truth = np.column_stack([away * np.cos(around), speed * np.cos(course), away * np.sin(around), speed * np.sin(course)])
     if polar:
         truth[:, ::2] += np.asarray(sensor.translation_offset, dtype=float).ravel()
@@ -128,6 +141,9 @@ def scenario(
     for tick in range(42):
         stamp = START + (tick + 1) * dt
         active = tick >= 14
+        # With a second sensor, whose clock is right, every other scan is late from the first one on.
+        sensor_id = "two" if second and tick % 2 else "one"
+        behind = late * ground / speed * (sensor_id == "one" if second else active)
         if active and turn and tick < until:
             angle = np.radians(turn) * seconds
             c, s = np.cos(angle), np.sin(angle)
@@ -140,17 +156,17 @@ def scenario(
             seen = truth[i].copy()
             if active:
                 seen[::2] += shift * ground * np.array([np.cos(way), np.sin(way)])
-                seen[::2] -= seen[1::2] * late * ground / speed
+            seen[::2] -= seen[1::2] * behind
             error = rng.normal(size=2) * std * np.sqrt(r if active else 1)
             if active and polar:
                 error += std * [bearing, distance]
             if outlier and tick == 14:
                 error += 10 * std
             z = sensor.function(State(seen), noise=error.reshape(-1, 1))
-            scan.append(Detection(z, stamp, measurement_model=sensor, metadata={"sensor_id": "one", "target": i}))
+            scan.append(Detection(z, stamp, measurement_model=sensor, metadata={"sensor_id": sensor_id, "target": i}))
         for _ in range(rng.poisson(clutter) if clutter else 0):
             z = rng.uniform(-1.5 * high, 1.5 * high, (2, 1))
-            scan.append(Detection(z, stamp, measurement_model=sensor, metadata={"sensor_id": "one"}))
+            scan.append(Detection(z, stamp, measurement_model=sensor, metadata={"sensor_id": sensor_id}))
         scans.append((stamp, scan))
     predictor, updater = ExtendedKalmanPredictor(motion), ExtendedKalmanUpdater(sensor)
     if clutter is None:
@@ -171,8 +187,14 @@ def trial(job):
     for cause in (None, *CAUSES):
         if setting[0] or cause not in ("bearing", "range"):
             fix = study.judge(cause)
-            out.append((cause, fix.cause, fix.verdict, fix.reason, [f"{c} pattern {c.pattern:.1f} peak {c.peak:.1g}" for c in (fix.change, *fix.rivals) if c], *fix.errors))
+            out.append((cause, fix.cause, fix.verdict, fix.reason, [f"{c} pattern {c.pattern:.1f} peak {c.peak:.1g}" for c in (fix.change, *fix.rivals) if c], fix.sensor, fix.change, *fix.errors))
     return job, out
+
+
+def lateness(name, setting):
+    """The clock offset of a case in seconds."""
+    sb, sr, _, _, speed, low, high, _ = setting
+    return CASES[name][1].get("late", 0) * (np.radians(sb) * (low + high) / 2 if sb else sr) / speed
 
 
 def main():
@@ -181,18 +203,18 @@ def main():
     each = next((int(a) for a in sys.argv[1:] if a.isdigit()), 1)
     only = sys.argv[sys.argv.index("--case") + 1] if "--case" in sys.argv else None
     jobs = [
-        (name, (10_000 if tune else 500_000) + 100 * i + k, setting)
+        (name, (10_000 if tune else 700_000) + 100 * i + k, setting)
         for i in range(each)
         for k, (name, (right, _)) in enumerate(CASES.items())
         for setting in settings
         if only in (None, name) and (setting[0] or right not in ("bearing", "range"))
     ]
     table: dict = defaultdict(Counter)
-    wrong = []
-    with ProcessPoolExecutor(3) as pool:
+    wrong, sizes = [], []
+    with ProcessPoolExecutor(min(10, max(1, (os.cpu_count() or 2) // 2))) as pool:
         for (name, seed, setting), rows in pool.map(trial, jobs):
-            for cause, found, verdict, reason, tried, *errors in rows:
-                right = found is not None and CHANGES[found] == CASES[name][0]
+            for cause, found, verdict, reason, tried, sensor, change, *errors in rows:
+                right = found is not None and CHANGES[found] == CASES[name][0] and sensor in (None, "one")
                 kind = "viewer" if cause is None else "right" if right else "wrong"
                 count = table[name, kind]
                 count["trials"] += 1
@@ -203,8 +225,10 @@ def main():
                 if verdict == EXPLAINS and not right:
                     count["wrong"] += 1
                     wrong.append((name, settings.index(setting), seed, cause, found, *tried))
+                if verdict == EXPLAINS and right and found == "clock" and cause is not None:
+                    sizes.append((change.size[0], change.low[0], change.high[0], lateness(name, setting)))
                 if "-v" in sys.argv:
-                    print(name, settings.index(setting), seed, cause, found, verdict, reason, *tried, *errors, sep=" | ")
+                    print(name, settings.index(setting), seed, cause, found, verdict, reason, change, *tried, *errors, sep=" | ")
     heads = ("trials", "no alert", "explains", "hides", "unsure", "wrong")
     print(f"{'case':16} {'cause':7}", *(f"{h:>8}" for h in heads))
     totals: dict = defaultdict(Counter)
@@ -212,6 +236,12 @@ def main():
         totals["total", kind].update(count)
     for (name, kind), count in [*table.items(), *totals.items()]:
         print(f"{name:16} {kind:7}", *(f"{count[h]:8}" for h in heads))
+    if sizes:
+        size, low, high, true = np.array(sizes).T
+        print(
+            f"Clock offsets confirmed: {len(size)}, sign right {np.sum(size * true > 0)}, in the 95% range "
+            f"{np.sum((low < true) & (true < high))}, median error {np.median(np.abs(size / true - 1)):.1%}"
+        )
     print("Wrongly confirmed (case, setting, seed, cause asked for, cause, changes tried)", *wrong[:30], sep="\n")
 
 

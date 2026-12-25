@@ -23,7 +23,7 @@ from stonesoup.types.hypothesis import SingleHypothesis
 from stonesoup.types.state import GaussianState, State
 from stonesoup.updater.kalman import ExtendedKalmanUpdater, UnscentedKalmanUpdater
 
-from stonesoup_webgpu.diagnosis import BEARING, BIAS, LEFT, NOISE, RANGE, RIGHT
+from stonesoup_webgpu.diagnosis import BEARING, BIAS, CLOCK, LEFT, NOISE, RANGE, RIGHT
 from stonesoup_webgpu.envelope import unwrap
 from stonesoup_webgpu.monitor import _frames
 
@@ -53,7 +53,10 @@ CASES = {
     "range, 1 track": ((RANGE, BIAS), dict(distance=10, n=1)),
     "bearing + range": ((BEARING, RANGE, BIAS), dict(bearing=8, distance=8)),
     "radar moved": ((BIAS,), dict(moved=8)),
-    "late clock": ((), dict(late=8)),
+    "late clock": ((CLOCK,), dict(late=8)),
+    "early clock": ((CLOCK,), dict(late=-6)),
+    "late, 60 deg": ((CLOCK,), dict(late=8, sector=60)),
+    "late, 1 track": ((CLOCK,), dict(late=8, n=1)),
     "turn +1": ((LEFT,), dict(turn=1, n=1)),
     "turn -3": ((RIGHT,), dict(turn=-3, n=1)),
     "turn +6": ((LEFT,), dict(turn=6, n=1)),
@@ -177,9 +180,9 @@ def main():
             for code in named:
                 count[code] += 1
     heads = ("trials", "none", "unclear", "right", "vague", "wrong")
-    print(f"{'case':17}", *(f"{h:>7}" for h in (*heads, "left", "right", "offset", "noise", "bearing", "range")))
+    print(f"{'case':17}", *(f"{h:>7}" for h in (*heads, "left", "right", "offset", "noise", "bearing", "range", "clock")))
     for name, count in [*table.items(), ("total", sum(table.values(), Counter()))]:
-        print(f"{name:17}", *(f"{count[h]:7}" for h in (*heads, LEFT, RIGHT, BIAS, NOISE, BEARING, RANGE)))
+        print(f"{name:17}", *(f"{count[h]:7}" for h in (*heads, LEFT, RIGHT, BIAS, NOISE, BEARING, RANGE, CLOCK)))
     print("Alert rows by code", dict(sorted(total.items())))
     print("Wrong trials (case, setting, seed, rows by code)", *bad[:40], sep="\n")
 

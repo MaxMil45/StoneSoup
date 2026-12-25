@@ -52,6 +52,47 @@ def test_more_noise_is_not_confirmed_when_noise_is_not_the_cause(name, setting, 
     assert fix.verdict != EXPLAINS and fix.change.nis.ratio < fix.unchanged.ratio / 2  # Although the alert shrinks.
 
 
+@pytest.mark.parametrize("setting, seconds", [(LINEAR, 0.64), (RADAR, 9.08), (GATED, 1.0)])
+def test_a_late_clock_is_taken_off_the_timestamps(tmp_path, setting, seconds):
+    tracker, truths = make("late clock", setting, 10016)
+    scans = tracker.detector
+    kept = [(time, {id(d): d.timestamp for d in scan}) for time, scan in scans]
+    fix = try_fix(tracker, truths, cause="clock", truth_gate=1e6)
+    assert fix.verdict == EXPLAINS and fix.change.size[0] == pytest.approx(seconds, rel=0.25), fix
+    assert fix.errors[1] < fix.errors[0] / 1.5 and " s (95%" in fix.change.text
+    assert [(time, {id(d): d.timestamp for d in scan}) for time, scan in scans] == kept
+    # Both replays have the scan times of the recording, also where corrected scans changed places.
+    before, after = fix.replays
+    a, b = score(before, truths, compare=after, truth_gate=1e6)
+    assert b.rmse == pytest.approx(fix.after.rmse) and b.rmse < a.rmse
+    assert before.times == after.times == [time for time, _ in scans]
+
+
+def test_an_early_clock_has_the_other_sign():
+    tracker, truths = make("early 5 sd", RADAR, 10019)
+    fix = try_fix(tracker, truths, cause="clock", truth_gate=1e6)
+    assert fix.verdict == EXPLAINS and fix.change.high[0] < 0, fix
+
+
+@pytest.mark.parametrize("name, seed", [("late, 1 target", 10020), ("late, formation", 10021)])
+@pytest.mark.parametrize("cause", ["clock", "offset"])
+def test_targets_on_one_course_do_not_tell_a_clock_from_an_offset(name, seed, cause):
+    tracker, truths = make(name, LINEAR, seed)
+    fix = try_fix(tracker, truths, cause=cause, truth_gate=1e6)
+    assert fix.verdict == UNSURE and "tell a clock from a shared offset" in fix.reason, fix
+
+
+def test_a_clock_offset_beside_another_sensor_is_relative_and_needs_scans_of_its_own():
+    tracker, truths = make("late, 2 sensors", LINEAR, 10022)
+    fix = try_fix(tracker, truths, cause="clock", truth_gate=1e6)
+    assert fix.verdict == EXPLAINS and fix.change.start == 0 and "relative to the other sensors" in fix.reason
+    tracker, truths = make("late clock", LINEAR, 10016)
+    for _, scan in tracker.detector:
+        scan[0].metadata["sensor_id"] = "two"
+    fix = try_fix(tracker, truths, cause="clock", truth_gate=1e6)
+    assert fix.verdict == UNSURE and "detections from one sensor" in fix.reason, fix
+
+
 def test_a_healthy_tracker_needs_nothing():
     fix = try_fix(*make("healthy 4", LINEAR, 10001), truth_gate=1e6)
     assert fix.cause is None and fix.after is None and fix.verdict == UNSURE

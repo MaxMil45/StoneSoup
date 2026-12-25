@@ -5,7 +5,7 @@ import pytest
 from stonesoup.models.measurement.nonlinear import CartesianToBearingRange
 
 from scripts.check_radar_diagnosis import HELD_OUT, TUNE, scenario, trial
-from stonesoup_webgpu.diagnosis import BEARING, NOISE, RANGE
+from stonesoup_webgpu.diagnosis import BEARING, CLOCK, NOISE, RANGE
 from stonesoup_webgpu.envelope import unwrap
 from stonesoup_webgpu.monitor import _frames
 
@@ -19,6 +19,8 @@ FLAT, ELEVATED = TUNE[0], HELD_OUT[2]
         (FLAT, dict(bearing=-10), BEARING),
         (FLAT, dict(distance=6), RANGE),
         (FLAT, dict(distance=-10), RANGE),
+        (FLAT, dict(late=8), CLOCK),
+        (FLAT, dict(late=-6), CLOCK),
         (FLAT, dict(r=9), NOISE),
         (ELEVATED, dict(bearing=6), BEARING),
         (ELEVATED, dict(distance=-10), RANGE),
@@ -31,7 +33,7 @@ def test_the_cause_is_named(setting, params, code):
 
 
 @pytest.mark.parametrize(
-    "params", [{}, dict(near=True), dict(late=8), dict(outlier=True), dict(bearing=10, n=1), dict(distance=10, n=1)]
+    "params", [{}, dict(near=True), dict(late=8, n=1), dict(outlier=True), dict(bearing=10, n=1), dict(distance=10, n=1)]
 )
 def test_healthy_tracks_and_look_alikes_stay_unclear(params):
     assert set(trial(1, FLAT, params)) <= {0}

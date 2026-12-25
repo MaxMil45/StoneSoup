@@ -168,7 +168,7 @@ Use `monitor(..., extensions=True)` to advertise format_version 2 and wrap each 
 
 ### diag
 
-Optional live diagnosis, sent only when a cause is suggested on at least one side. One byte per track in SS01 row order, A then B for SSP1. Codes are 0 (unclear), 1 (left turn), 2 (right turn), 3 (shared sensor offset), 4 (noise too low), 5 (shared bearing offset) and 6 (shared range offset). A viewer from before codes 5 and 6 shows them as unclear. The viewer uses a code only on a high ANIS alert. Missing and unknown codes mean unclear. A wrong block length fails the frame. Signed measurements and sensor IDs are not sent in this block.
+Optional live diagnosis, sent only when a cause is suggested on at least one side. One byte per track in SS01 row order, A then B for SSP1. Codes are 0 (unclear), 1 (left turn), 2 (right turn), 3 (shared sensor offset), 4 (noise too low), 5 (shared bearing offset), 6 (shared range offset) and 7 (clock offset). A viewer from before codes 5 to 7 shows them as unclear. The viewer uses a code only on a high ANIS alert. Missing and unknown codes mean unclear. A wrong block length fails the frame. Signed measurements and sensor IDs are not sent in this block.
 
 ### near
 

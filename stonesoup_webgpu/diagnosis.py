@@ -33,7 +33,7 @@ class Miss(NamedTuple):
 
 
 RADARS = (CartesianToBearingRange, CartesianToElevationBearingRange)
-UNCLEAR, LEFT, RIGHT, BIAS, NOISE, BEARING, RANGE = range(7)
+UNCLEAR, LEFT, RIGHT, BIAS, NOISE, BEARING, RANGE, CLOCK = range(8)
 
 # Past this predicted bearing error (11 degrees) an arc is no longer close to a straight line, so the
 # misses of a radar can't be read as east and north. A target passing close to the radar gets there.
@@ -132,6 +132,45 @@ def _left_over(seen, columns):
     return float(np.sum((seen - columns @ fit) ** 2))
 
 
+def _on_ground(rows, way):
+    """Displacements on the ground (east + i*north) as each row measures them, in predicted standard deviations."""
+    if rows[0].polar is None:
+        parts = [w * abs(r.white) / abs(r.raw) for w, r in zip(way, rows)]
+        return np.array([p.real for p in parts] + [p.imag for p in parts])
+    parts = [w * r.polar.line.conjugate() for w, r in zip(way, rows)]
+    across = [r.polar.bearing_scale * p.imag for p, r in zip(parts, rows)]
+    return np.array(across + [r.polar.range_scale * p.real for p, r in zip(parts, rows)])
+
+
+def _shift_or_clock(rows):
+    """Whether one time error explains the misses, and whether one shift on the ground fits better than that."""
+    n = len(rows)
+    polar = [r.polar for r in rows if r.polar is not None]
+    seen = (
+        np.array([p.bearing for p in polar] + [p.range for p in polar])
+        if polar
+        else _on_ground(rows, [r.raw for r in rows])
+    )
+    # A stamp that is late by t seconds makes every target look t seconds behind on its own path.
+    path = _on_ground(rows, [r.velocity for r in rows])
+    aside = _on_ground(rows, [1j * r.velocity for r in rows])
+    rivals = [
+        np.column_stack([_on_ground(rows, [w] * n) for w in (1, 1j)]),
+        aside[:, None],
+    ]
+    if polar:
+        blank = np.zeros(n)
+        rivals += [
+            np.concatenate(([1 / p.bearing_sd for p in polar], blank))[:, None],
+            np.concatenate((blank, [1 / p.range_sd for p in polar]))[:, None],
+        ]
+    left = [_left_over(seen, columns) for columns in rivals]
+    clock = _left_over(seen, path[:, None])
+    late = -(seen[:n] * path[:n] + seen[n:] * path[n:]) / (path[:n] ** 2 + path[n:] ** 2)
+    common = late.mean()
+    return bool(np.all(np.abs(late - common) < 0.65 * abs(common)) and clock < 0.5 * min(left)), left[0] < clock
+
+
 def _offset(rows):
     """Tell a radar's constant bearing or range offset from everything else that shifts tracks together."""
     polar = [r.polar for r in rows]
@@ -199,11 +238,16 @@ def diagnose(alerts):
         if not linear and all(abs(r.velocity) > 1 for r in shifted) and (cause := _offset(shifted)):
             result.update(dict.fromkeys(keys, cause))
             continue
+        clock, shift = _shift_or_clock(shifted) if all(abs(r.velocity) > 1 for r in shifted) else (False, True)
+        if clock:
+            result.update(dict.fromkeys(keys, CLOCK))
+            continue
         offsets = [r.raw for r in shifted]
         common = sum(offsets) / len(offsets)
         vs = [alerts[k][-1].velocity for k in keys]
         if (
-            all(abs(v - common) < 0.65 * abs(common) for v in offsets)
+            shift
+            and all(abs(v - common) < 0.65 * abs(common) for v in offsets)
             and min(map(abs, vs)) > 1
             and abs(sum(v / abs(v) for v in vs)) < 0.8 * len(vs)
         ):

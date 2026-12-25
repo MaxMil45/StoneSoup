@@ -2,6 +2,7 @@
 
 from copy import copy, deepcopy
 from dataclasses import dataclass, field
+from datetime import timedelta
 from math import exp, inf, log, nan, pi, sqrt
 from typing import Any, NamedTuple
 
@@ -12,19 +13,35 @@ from stonesoup.models.measurement.linear import LinearGaussian
 from stonesoup.models.transition.base import TransitionModel
 from stonesoup.reader.base import GroundTruthReader
 from stonesoup.types.multihypothesis import MultipleHypothesis
+from stonesoup.types.state import GaussianState
+from stonesoup.types.track import Track
 from stonesoup.types.update import Update
 
-from .diagnosis import BEARING, BIAS, LEFT, NOISE, RADARS, RANGE, RIGHT
+from .diagnosis import BEARING, BIAS, CLOCK, LEFT, NOISE, RADARS, RANGE, RIGHT
 from .monitor import _cholesky, _settings, _source, _whiten
 from .recording import Replay
 from .scoring import Consistency, Score, _side
 from .stream import radar_residual
 
 EXPLAINS, HIDES, UNSURE = "this fix explains it", "it only hides it", "can't tell"
-CAUSES = {"turn": (LEFT, RIGHT), "offset": (BIAS,), "bearing": (BEARING,), "range": (RANGE,), "noise": (NOISE,)}
+CAUSES = {
+    "turn": (LEFT, RIGHT),
+    "offset": (BIAS,),
+    "bearing": (BEARING,),
+    "range": (RANGE,),
+    "clock": (CLOCK,),
+    "noise": (NOISE,),
+}
 # The change to try for each cause.
 FACTORS = ("process", "measurement", "everything")
-CHANGES = {"turn": "process", "offset": "shift", "bearing": "bearing", "range": "range", "noise": "measurement"}
+CHANGES = {
+    "turn": "process",
+    "offset": "shift",
+    "bearing": "bearing",
+    "range": "range",
+    "clock": "clock",
+    "noise": "measurement",
+}
 
 # Fixed on the development settings of scripts/check_fixes.py before its held-out settings were run. The unit is
 # the natural logarithm of a likelihood ratio, summed over the scans that were not used for the size.
@@ -48,6 +65,7 @@ class Seen(NamedTuple):
     nis: float
     log_likelihood: float
     track: int
+    state: np.ndarray
 
 
 class Change(NamedTuple):
@@ -64,6 +82,7 @@ NAMES = {
     "bearing": "bearing offset",
     "range": "range offset",
     "shift": "shared offset",
+    "clock": "clock offset",
     "everything": "all noise",
 }
 
@@ -72,9 +91,11 @@ NAMES = {
 class Candidate:
     """One change with its size, fitted on half of the scans, and what it does to the other half."""
 
-    #: "process", "measurement" or "everything" (a factor on noise variances), or "bearing", "range" or "shift".
+    #: "process", "measurement" or "everything" (a factor on noise variances), or "bearing", "range", "shift" or
+    #: "clock".
     kind: str
-    #: The factor, or the offset in radians, metres, or metres east and north.
+    #: The factor, or the offset in radians, metres, metres east and north, or seconds. A clock offset is positive
+    #: when the timestamps are later than the measurements.
     size: tuple = ()
     #: 95% range of each part of the size.
     low: tuple = ()
@@ -99,7 +120,7 @@ class Candidate:
         def one(value, low, high):
             if self.kind in FACTORS:
                 return f"x{value:.3g} (95% {low:.3g} to {high:.3g})"
-            scale, unit = (180 / pi, "deg") if self.kind == "bearing" else (1, "m")
+            scale, unit = {"bearing": (180 / pi, "deg"), "clock": (1, "s")}.get(self.kind, (1, "m"))
             return f"{value * scale:+.3g} {unit} (95% {low * scale:+.3g} to {high * scale:+.3g})"
 
         parts = [one(*p) for p in zip(self.size, self.low, self.high)]
@@ -116,13 +137,15 @@ class Candidate:
 class _Detector:
     """Hand out recorded scans. Each reading gives new copies, so no run can change another one's detections."""
 
-    def __init__(self, scans):
+    def __init__(self, scans, order=None):
         self.scans = scans
+        self.order = range(len(scans)) if order is None else order
         self.index = {}  # id(copy) -> (scan, place in the scan)
         self.given = []  # Keeps the copies, and so their ids, alive
 
     def __iter__(self):
-        for i, (stamp, scan) in enumerate(self.scans):
+        for i in self.order:
+            stamp, scan = self.scans[i]
             out = [copy(d) for d in scan]
             for j, detection in enumerate(out):
                 if type(getattr(detection, "metadata", None)) is dict:
@@ -154,11 +177,57 @@ def _moved(model, shift):
     return changed
 
 
+def _sensors(scans):
+    return {_sensor(d) for _, scan in scans for d in scan}
+
+
+def _restamped(scans, change):
+    """The scans of one sensor with its clock offset taken off the scan times and copies of the detections."""
+    late = timedelta(seconds=change.size[0])
+    alone = change.sensor is None or _sensors(scans) == {change.sensor}
+
+    def edited(detection):
+        out = copy(detection)
+        out.timestamp = detection.timestamp - late
+        return out
+
+    return [
+        (t - late, [edited(d) for d in scan])
+        if i >= change.start and (alone or any(_sensor(d) == change.sensor for d in scan))
+        else (t, scan)
+        for i, (t, scan) in enumerate(scans)
+    ]
+
+
+def _carried(track, stamps, mapping):
+    """A copy of a track with each state moved to the time its scan had, at the velocity of that state.
+
+    A corrected clock puts the states at other times than the scans. This way both runs meet the same truth.
+    """
+    states = []
+    for state in track.states:
+        if (stamp := stamps.get(state.timestamp, state.timestamp)) != state.timestamp:
+            step, axes = np.eye(state.ndim), mapping or range(state.ndim)
+            for place, speed in zip(axes[::2], axes[1::2]):
+                step[place, speed] = (stamp - state.timestamp).total_seconds()
+            old, state = state, copy(state)
+            state.timestamp = stamp
+            state.state_vector = type(old.state_vector)(step @ old.state_vector)
+            if hasattr(old, "sqrt_covar"):
+                state.sqrt_covar = step @ old.sqrt_covar
+            elif isinstance(old, GaussianState):
+                state.covar = step @ old.covar @ step.T
+        states.append(state)
+    return Track(sorted(states, key=lambda s: s.timestamp), id=track.id, init_metadata=dict(track.metadata))
+
+
 def _edit(scans, change):
     """The scans with one change made to copies of the detections it concerns."""
     kind, size, sensor, start = change
     if kind in ("none", "process"):
         return scans
+    if kind == "clock":
+        return _restamped(scans, change)
     models: dict = {}
 
     def edited(detection):
@@ -198,7 +267,10 @@ class Bench:
 
     def build(self, change=Change(), end=None):  # noqa: B008
         """A copy of the tracker with the change, reading its own copy of the detections."""
-        detector = _Detector(_edit(self.scans[:end], change))
+        scans, order = _edit(self.scans[:end], change), None
+        if change.kind == "clock":  # Where the clock jumps, corrected scans can belong between or before others.
+            order = sorted(range(len(scans)), key=lambda i: scans[i][0])
+        detector = _Detector(scans, order)
         memo = {id(self.tracker.detector): detector}
         tracker = deepcopy(self.tracker, memo)
         tracker.detector = detector
@@ -253,7 +325,7 @@ def _seen(tracks, index):
             nis, factor = float(white @ white), _cholesky((covar + covar.T) / 2)
             fit = -nis / 2 - float(np.sum(np.log(np.diag(factor)))) - miss.size * log(2 * pi) / 2
             if place not in out or fit > out[place].log_likelihood:
-                out[place] = Seen(miss, covar, white, nis, fit, number)
+                out[place] = Seen(miss, covar, white, nis, fit, number, np.asarray(state.mean, dtype=float).ravel())
     return out
 
 
@@ -345,17 +417,25 @@ def _fit_factor(attempt, base, places):
     return ((exp(x),), (exp(x - spread),), (exp(x + spread),)), ""
 
 
-def _fit_offset(attempt, base, places, steps):
-    """The offset that leaves the smallest misses in ``places``, by least squares, with its 95% range."""
+def _fit_offset(attempt, base, places, steps, longest=None):
+    """The offset that leaves the smallest misses in ``places``, by least squares, with its 95% range.
+
+    ``longest`` is the largest clock offset to try.
+    """
     unit = np.diag(steps)
-    near = [attempt(tuple(step)) for step in unit]
-    used = [p for p in places if p in base and all(p in run for run in near)]
-    if len(used) < MIN_UPDATES:
-        return None, "the changed tracker lost its tracks"
-    # The misses are close to linear in the offset, so the slopes at zero serve every step.
-    slopes = {p: np.column_stack([(run[p].miss - base[p].miss) / h for run, h in zip(near, steps)]) for p in used}
-    size, here = np.zeros(len(steps)), base
-    for _ in range(3):
+    slopes: dict = {}
+    size, here, far = np.zeros(len(steps)), base, True
+    for _ in range(3 if longest is None else 6):
+        # The misses are close to linear in an offset, so the slopes at zero serve every step. A clock offset also
+        # changes the order of the scans, and needs new ones after a long step.
+        if not slopes or (longest is not None and far):
+            near = [attempt(tuple(size + step)) for step in unit]
+            used = [p for p in places if p in here and all(p in run for run in near)]
+            if len(used) < MIN_UPDATES:
+                return None, "the changed tracker lost its tracks"
+            slopes = {
+                p: np.column_stack([(run[p].miss - here[p].miss) / h for run, h in zip(near, steps)]) for p in used
+            }
         normal, right = np.zeros(unit.shape), np.zeros(len(steps))
         for p in used:
             if p in here:
@@ -367,6 +447,9 @@ def _fit_offset(attempt, base, places, steps):
         spread = 1.96 * np.sqrt(np.diag(np.linalg.inv(normal)))
         change = -np.linalg.solve(normal, right)
         size = size + change
+        if longest is not None and abs(size[0]) > longest:
+            return None, "the scans do not settle its size"
+        far = bool(np.any(np.abs(change) > spread))
         if np.all(np.abs(change) < spread / 10):
             break
         here = attempt(tuple(size))
@@ -390,7 +473,7 @@ def _record(detector, truths):
 class Fix:
     """What try_fix() found. ``print(fix)`` gives a summary."""
 
-    #: "turn", "offset", "bearing", "range" or "noise", or None without an alert that has a known cause.
+    #: "turn", "offset", "bearing", "range", "clock" or "noise", or None without an alert that has a known cause.
     cause: str | None
     #: "this fix explains it", "it only hides it" or "can't tell".
     verdict: str
@@ -545,6 +628,7 @@ class _Study:
         if len(self.frames) != len(scans):
             raise ValueError("try_fix() needs a tracker that yields once for each scan of its detector")
         self.times = [stamp for stamp, _ in scans]
+        self.sensors = _sensors(scans)
         self.base = _seen(self.tracks, self.index)
         self.runs: dict = {}
         self.fits: dict = {}
@@ -561,10 +645,26 @@ class _Study:
         if key not in self.fits:
             tried = [
                 self._candidate(kind, sensor, start, end, fitted, judged)
-                for start in ((0,) if kind in FACTORS else sorted(set(starts)))
+                for start in ((0,) if kind in FACTORS else self._starts(kind, starts))
             ]
             self.fits[key] = max(tried, key=lambda t: t[2])
         return self.fits[key]
+
+    def _starts(self, kind, starts):
+        # Beside other sensors, a clock that is off from the first scan shows as well.
+        return sorted({*starts, 0} if kind == "clock" and len(self.sensors) > 1 else set(starts))
+
+    def _rescore(self, change):
+        """Score the whole run with a change."""
+        tracker = self.bench.build(change)
+        if change.kind != "clock":
+            return _score(tracker, self.settings)
+        kept: dict = {}
+        for _ in _watched(tracker, kept):
+            pass
+        stamps = {new: old for (new, _), old in zip(tracker.detector.scans, self.times)}
+        tracks = [_carried(t, stamps, self.settings["mapping"]) for t in kept.values()]
+        return _score(_Rerun(self.times, tracks), self.settings)
 
     def _candidate(self, kind, sensor, start, end, fitted, judged):
         base = self.base
@@ -592,6 +692,18 @@ class _Study:
             size, problem = ((factor,), (factor / spread,), (factor * spread,)), ""
         elif kind in FACTORS:
             size, problem = _fit_factor(attempt, base, fitted)
+        elif kind == "clock":
+            mixed = any(
+                len({_sensor(d) for d in scan}) > 1 and any(_sensor(d) == sensor for d in scan)
+                for _, scan in self.bench.scans
+            )
+            if sensor is not None and mixed:
+                size, problem = None, "needs scans with detections from one sensor"
+            else:
+                times = self.times[:end]
+                gap = float(np.median([(b - a).total_seconds() for a, b in zip(times, times[1:])]))
+                longest = (times[-1] - times[0]).total_seconds()
+                size, problem = _fit_offset(attempt, base, fitted, [max(gap / 10, 1e-3)], longest)
         elif kind != "shift" and not all(type(m) in RADARS for m in models):
             size, problem = None, "needs a range and bearing sensor"
         elif not all(type(m) in (LinearGaussian, *RADARS) and tuple(m.mapping[:2]) == axes[:2] for m in models):
@@ -612,6 +724,29 @@ class _Study:
         found = Candidate(kind, *size, gain, _nis(run, judged), _pattern(run, both), _peak(run, both), start=start)
         return found, sum(p in run for p in judged) / len(judged), _total(run, base, fitted)
 
+    def _twin(self, change, sensor, end, judged, both):
+        """The clock offset that does the same as a shared offset for targets on one course at one speed, or the reverse.
+
+        The two are fitted apart, and a tracker that loses its tracks can spoil one of the fits.
+        """
+        run = self.attempt(Change(change.kind, change.size, sensor, change.start), end)
+        speeds = list((self.settings["mapping"] or range(4))[1:4:2])
+        course = np.mean([run[p].state[speeds] for p in both if p in run], axis=0)
+        kind, span = "clock", (self.times[end - 1] - self.times[0]).total_seconds()
+        if change.kind == "clock":
+            kind, bounds = "shift", [-course * t for t in (change.size[0], change.low[0], change.high[0])]
+        elif abs(course @ change.size) < span * (course @ course):
+            bounds = [np.array([-(course @ s) / (course @ course)]) for s in (change.size, change.low, change.high)]
+        else:
+            return None  # Nobody moves that way, or not fast enough.
+        size, low, high = (tuple(float(x) for x in b) for b in (bounds[0], np.min(bounds, 0), np.max(bounds, 0)))
+        if not (run := self.attempt(Change(kind, size, sensor, change.start), end)):
+            return None
+        gain = _total(run, self.base, judged) - _total(self.base, self.base, judged)
+        return Candidate(
+            kind, size, low, high, gain, _nis(run, judged), _pattern(run, both), _peak(run, both), change.start
+        )
+
     def judge(self, cause):
         """The Fix for the cause that was asked for, or for the one the viewer names most."""
         reason = "The run has no alert with a known cause." if cause is None else "The run has no alert."
@@ -628,16 +763,24 @@ class _Study:
             result.reason = "The stretch with the alert has too few scored updates to fit a size and judge it."
             return result
         where = result.sensor, starts, result.scans[1] + 1, fitted, judged
-        kinds = ("measurement", "process", "bearing", "range", "shift", "everything")
+        kinds = ("measurement", "process", "bearing", "range", "shift", "clock", "everything")
         result.change, used, _ = self.candidate(CHANGES[result.cause], *where)
         result.rivals = [self.candidate(kind, *where)[0] for kind in kinds if kind != result.change.kind]
+        for i, rival in enumerate(result.rivals):
+            # Not for a kind that the sensor or its scans rule out.
+            if {rival.kind, result.change.kind} == {"clock", "shift"} and "needs" not in rival.problem:
+                if not result.change.problem:
+                    both = tuple(sorted((*fitted, *judged)))
+                    twin = self._twin(result.change, result.sensor, result.scans[1] + 1, judged, both)
+                    if twin is not None and (rival.problem or twin.gain > rival.gain):
+                        result.rivals[i] = twin
         if result.change.problem:
             result.reason = f"The size of the change can't be estimated: {result.change.problem}."
             return result
         change = Change(result.change.kind, result.change.size, result.sensor, result.change.start)
         if ("after", change) not in self.runs:
             try:
-                self.runs["after", change] = _score(self.bench.build(change), self.settings)
+                self.runs["after", change] = self._rescore(change)
             except FAILURES as error:
                 self.runs["after", change] = error
         if isinstance(self.runs["after", change], Exception):
@@ -651,6 +794,8 @@ class _Study:
         dof, spent = (sum(self.base[p].miss.size for p in part) for part in (judged, fitted))
         stays = result.change.nis.ratio > f.ppf(0.975, dof, spent)
         result.verdict, result.reason = _judge(result, used, stays)
+        if result.verdict == EXPLAINS and change.kind == "clock" and len(self.sensors) > 1:
+            result.reason += " It is relative to the other sensors, and theirs could be the clocks that are off."
         return result
 
 
@@ -661,8 +806,8 @@ def try_fix(tracker, truths=None, *, cause=None, **options):
     scans are kept. The tracker itself never runs: every run is a copy of it on copies of those detections.
 
     The cause is the one that the viewer names most often, or ``cause``: "turn" (more process noise), "offset",
-    "bearing" or "range" (the offset is taken off the detections from the scan where it starts) or "noise" (more
-    measurement noise). The size is fitted on every other scan of the stretch with the alert. The scans in between
+    "bearing" or "range" (the offset is taken off the detections from the scan where it starts), "clock" (the same
+    for their timestamps) or "noise" (more measurement noise). The size is fitted on every other scan of the stretch with the alert. The scans in between
     judge it against no change, the other changes, and simply claiming more uncertainty everywhere.
 
     Takes the options of ``monitor()`` that describe the run, except ``compare``. Returns a Fix.
@@ -680,6 +825,9 @@ def _judge(result, used, stays):
     ties = [r for r in rivals if (fix.kind, r.kind) != ("measurement", "everything")]
     tied = max(ties, key=lambda r: r.gain, default=None)
     before, after = result.errors
+    shift = next((r for r in result.rivals if r.kind == "shift"), None)
+    if fix.kind == "clock" and shift is not None and shift.problem:
+        return UNSURE, f"A clock offset can't be told from a shared offset here, which {shift.problem}."
     if (fix.low[0] <= 1) if fix.kind in FACTORS else all(low <= 0 <= high for low, high in zip(fix.low, fix.high)):
         return UNSURE, f"The {name} may not need a change: {fix.text}."
     if fix.gain < MARGIN:
@@ -695,7 +843,10 @@ def _judge(result, used, stays):
     if fix.peak < PEAK:
         return HIDES, "The alert goes away, but at least one miss is still far too large."
     if tied is not None and tied.gain > fix.gain - MARGIN:
-        return UNSURE, f"A change to the {NAMES[tied.kind]} fits about as well."
+        reason = f"A change to the {NAMES[tied.kind]} fits about as well."
+        if {fix.kind, tied.kind} == {"clock", "shift"}:
+            reason += " Targets on other courses or at other speeds would tell a clock from a shared offset."
+        return UNSURE, reason
     if after > WORSE * before:
         return UNSURE, f"The alert goes away, but the position error there grows from {before:.3g} to {after:.3g} m."
     reason = f"This change to the {name} removes the alert and fits better than the others: {fix.text}."
