@@ -4,6 +4,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
 ### Added
 
 - A clock offset as a likely cause: a sensor whose timestamps are late or early by a constant time. The live inspector names it when at least three tracks on different courses shift along their own paths by a similar travel time (code 7 in the `diag` block, which older viewers show as unclear). `try_fix(tracker, cause="clock")` estimates its size and sign, reruns the tracker with corrected timestamps on copies of the detections and judges it like the other changes. Targets on one course at one speed can't tell a clock from a shared offset, and it then says "can't tell", also for a shared offset that it used to confirm.
@@ -142,6 +144,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 First release: the WebGPU viewer, the demo producer, the `monitor()` adapter for Stone Soup trackers with ground truth and NEES, Jupyter support (`block=False`) and the SS01 and SSR formats.
 
-[Unreleased]: https://github.com/MaxMil45/StoneSoup/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/MaxMil45/StoneSoup/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/MaxMil45/StoneSoup/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/MaxMil45/StoneSoup/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/MaxMil45/StoneSoup/releases/tag/v0.1.0
