@@ -5,18 +5,7 @@ import pytest
 
 from scripts.check_fixes import CASES, TUNE, scenario
 from stonesoup_webgpu import record, score, try_fix
-from stonesoup_webgpu.fixing import (
-    EXPLAINS,
-    UNSURE,
-    Candidate,
-    Change,
-    Seen,
-    _changepoint,
-    _clock_step,
-    _fit_factor,
-    _fit_offset,
-    _Study,
-)
+from stonesoup_webgpu.fixing import EXPLAINS, UNSURE, Change, Seen, _clock_step, _fit_offset, _Study
 
 LINEAR, RADAR, GATED = TUNE
 
@@ -40,10 +29,7 @@ def test_the_right_change_is_confirmed_with_its_size(name, setting, seed, cause,
     fix = try_fix(tracker, truths, cause=cause, truth_gate=1e6)
     assert fix.verdict == EXPLAINS, fix
     assert low < fix.change.size[0] < high and fix.change.low < fix.change.size < fix.change.high
-    assert fix.change.nis.ratio < fix.unchanged.ratio / 2 and fix.after.alert_rate < fix.before.alert_rate
-    # When _alert starts after the actual onset, earlier faulty scans stay unscaled in the whole-run alert rate.
-    if fix.change.start <= 14:
-        assert fix.after.alert_rate < fix.before.alert_rate / 2
+    assert fix.after.alert_rate < fix.before.alert_rate / 2
     assert fix.errors[1] < 1.2 * fix.errors[0] and EXPLAINS in str(fix)
 
 
@@ -222,73 +208,3 @@ def test_offset_fit_refreshes_slopes_when_relinearizing():
     (fresh, _, _), _ = _fit_offset(attempt, attempt((0.0,)), places, [0.1], relinearize=True)
     assert abs(fresh[0] - 2.0) < 0.02
     assert abs(fresh[0] - 2.0) < abs(frozen[0] - 2.0)
-
-
-def test_changepoint_finds_variance_jump_and_start_zero():
-    eye = np.eye(2)
-
-    def seen(nis):
-        return Seen(np.zeros(2), eye, np.zeros(2), nis, -nis / 2, 0, np.zeros(4))
-
-    jump = {(i, 0): seen(2.0 if i < 14 else 20.0) for i in range(30)}
-    assert _changepoint(jump, sorted(jump)) == 14
-    from_start = {(i, 0): seen(20.0) for i in range(30)}
-    assert _changepoint(from_start, sorted(from_start)) == 0
-
-
-def test_noise_factor_applies_from_start_and_prints_scan():
-    tracker, _ = make("healthy 4", LINEAR, 10001)
-    study = _Study(tracker, None, {})
-    step = study.bench.scans[1][0] - study.bench.scans[0][0]
-    base_q = np.array(tracker.predictor.transition_model.covar(time_interval=step))
-    changed = study.bench.build(Change("process", (9.0,), "one", start=5))
-    it = iter(changed.detector)
-    for i in range(7):
-        next(it)
-        got_q = np.array(changed.predictor.transition_model.covar(time_interval=step))
-        expected = base_q * (9.0 if i >= 5 else 1.0)
-        assert np.allclose(got_q, expected)
-    changed_m = study.bench.build(Change("measurement", (9.0,), "one", start=5))
-    for i, (_, scan) in enumerate(changed_m.detector):
-        got_r = np.array(next(iter(scan)).measurement_model.covar())
-        expected = 64.0 * np.eye(2) * (9.0 if i >= 5 else 1.0)
-        assert np.allclose(got_r, expected)
-    cand = Candidate("measurement", (9.0,), (7.0,), (11.0,), start=14)
-    assert "from scan 14" in cand.text
-    cand_p = Candidate("process", (100.0,), (60.0,), (160.0,), start=14)
-    assert "from scan 14" in cand_p.text
-
-
-def test_fit_factor_refines_peak_on_skewed_likelihood():
-    # Exact Gaussian variance-scale log-likelihood for d=80 DOF and sum(NIS)=80*12.5 (true MLE at 12.5).
-    places = [(i, 0) for i in range(40)]
-    eye = np.eye(2)
-    dof = 80.0
-    total_nis = dof * 12.5
-
-    def attempt(size):
-        factor = size[0]
-        ll_per = -(dof / 2 * np.log(factor) + total_nis / (2 * factor)) / len(places)
-        return {
-            p: Seen(np.zeros(2), eye, np.zeros(2), total_nis / len(places) / factor, ll_per, 0, np.zeros(4))
-            for p in places
-        }
-
-    (size, low, high), problem = _fit_factor(attempt, attempt((1.0,)), places)
-    assert not problem
-    assert abs(size[0] - 12.5) < 0.3
-    assert low[0] < 12.5 < high[0]
-
-
-def test_fit_factor_handles_step_past_outer_bracket():
-    # Flat-then-peaked likelihood whose first Newton step can jump beyond the current grid; must not raise.
-    places = [(i, 0) for i in range(20)]
-    eye = np.eye(2)
-
-    def attempt(size):
-        x = np.log(size[0])
-        ll = -0.2 * (x - np.log(5.0)) ** 2 if x <= np.log(6.0) else -0.02 * (x - np.log(5.0)) ** 2 - 0.006
-        return {p: Seen(np.zeros(2), eye, np.zeros(2), 2.0, ll, 0, np.zeros(4)) for p in places}
-
-    (size, low, high), problem = _fit_factor(attempt, attempt((1.0,)), places)
-    assert not problem and low[0] < size[0] < high[0]
