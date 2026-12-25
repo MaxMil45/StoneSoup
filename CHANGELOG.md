@@ -45,6 +45,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Fixed
 
+- `stonesoup-webgpu-demo --scenario radar --live` could fill with invalid numbers and never go live. Stone Soup's default sigma points have a negative weight for a 6D state, so a target starting almost above the radar could give the unscented filter a negative variance (4 of 674 starts within 900 m, of which 1 overflowed). The live demo and radar loops other than the 25-track one now use sigma points without negative weights. If a live demo filter still breaks down, its track is replaced and the seed is printed. Your own tracker's invalid values are reported as before.
 - Restarting a producer starts a new history. The old run's scans used to stay and were saved under the new run's name and labels. `/metadata` has a `session_id` for this.
 - `stop()` returns within a few seconds when a browser doesn't answer or the detector is blocked (`stop(timeout=)`). It could take 10 s or never return.
 - Tracks without a measurement prediction are drawn and counted. New tracks from `SimpleMeasurementInitiator` were left out, so in a cluttered scene the viewer showed 0.23 false tracks per scan and a GOSPA of 26 m where Stone Soup counts 9.98 and 268 m, and PHD filters gave an empty scene.

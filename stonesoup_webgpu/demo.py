@@ -48,6 +48,20 @@ class _DemoMotion(CombinedLinearGaussianTransitionModel):
         return super().covar(time_interval=interval)
 
 
+def _usable(state, score):
+    """False once a filter has broken down: a value the wire can't hold, or an impossible covariance or NIS."""
+    with np.errstate(over="ignore"):
+        mean = np.asarray(state.state_vector, dtype=float).astype(np.float32)
+        covar = np.asarray(state.covar, dtype=float).astype(np.float32)
+    if not (np.isfinite(mean).all() and np.isfinite(covar).all() and np.isfinite(score) and score >= 0):
+        return False
+    try:
+        np.linalg.cholesky(np.asarray(state.covar, dtype=float))
+    except np.linalg.LinAlgError:
+        return False
+    return True
+
+
 def simulation(stream, seed=42, turn=True, compare=False, scenario="linear", tracks=25, ids=None, live=False):
     radar = scenario == "radar"
     if not radar and scenario != "linear":
@@ -94,12 +108,22 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear", tra
     if compare:
         ukf = StoneSoupWebGPUStream(window=stream.window)
         sigma_states = states.copy()
-        sigma_predict = UnscentedKalmanPredictor(motion)
-        sigma_update = UnscentedKalmanUpdater(sensor)
+        # With 6 states Stone Soup's default sigma points give the centre one a covariance weight of -4.25.
+        # For a target close to the radar the updated covariance can then have a negative variance, and the
+        # filter overflows within a few steps. No weight is negative with these values, which rules that out.
+        # No track of the 25-track loop fails this way, and its packets are pinned, so it keeps the defaults.
+        weights = {} if tracks == 25 and not live else {"alpha": 1.0, "kappa": 0.0}
+        sigma_predict = UnscentedKalmanPredictor(motion, **weights)
+        sigma_update = UnscentedKalmanUpdater(sensor, **weights)
     noise_std = np.sqrt(sensor.covar().diagonal()).reshape(3, 1) if radar else np.array([380.0, 320.0, 210.0])
     births: dict[int, int] = {}
     turns: dict[int, int] = {}
     serial = count(1)
+
+    def retire(k):
+        for table in (truth, states, streams, births, turns, *([sigma_states] if compare else [])):
+            table.pop(k, None)
+
     for tick in count() if live else range(TICKS):
         t = tick / 20
         stamp = start + timedelta(seconds=t)
@@ -141,10 +165,7 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear", tra
                 a[::2] += a[1::2] * 0.05
             if live:
                 if max(abs(a[0]), abs(a[2])) > 2500 or tick - births[k] >= 1200:
-                    for table in (truth, states, streams, births, turns):
-                        table.pop(k, None)
-                    if compare:
-                        del sigma_states[k]
+                    retire(k)
                 elif turns.get(k) == tick:
                     a[1], a[3] = -a[3], a[1]
             elif turn and k == 1 and tick == 300:
@@ -152,7 +173,7 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear", tra
             if not live:
                 observe(k, a)
 
-        while live and len(truth) < tracks:
+        def spawn(tick=tick, stamp=stamp):
             k = next(serial)
             rng = streams[k] = np.random.default_rng([seed, k])
             edge = rng.choice([-2500.0, 2500.0])
@@ -180,8 +201,35 @@ def simulation(stream, seed=42, turn=True, compare=False, scenario="linear", tra
                 sigma_states[k] = states[k]
 
         if live:
-            for k, a in truth.items():
-                observe(k, a)
+            while len(truth) < tracks:
+                spawn()
+            # A filter that breaks down ends its track, as leaving the square does, and a new track takes its
+            # place in the same frame. The new one is observed in turn, because the list grows.
+            queue = list(truth)
+            for k in queue:
+                try:
+                    observe(k, truth[k])
+                    broken = [
+                        name
+                        for name, (_, _, estimates, nis) in zip(("EKF", "UKF"), filters)
+                        if not _usable(estimates[k], nis[k])
+                    ]
+                except np.linalg.LinAlgError:
+                    broken = ["filter"]
+                if not broken:
+                    continue
+                if len(queue) >= 2 * tracks:
+                    raise RuntimeError(f"The {scenario} filters keep breaking down at {t:g} s with seed {seed}")
+                retire(k)
+                for _, _, _, nis in filters:
+                    nis.pop(k, None)
+                spawn()
+                queue.append(next(reversed(truth)))
+                print(
+                    f"Restarted T-{k:02} as T-{queue[-1]:02} at {t:g} s: its {' and '.join(broken)} broke down. "
+                    f"To reproduce: --live --scenario {scenario} --tracks {tracks} --seed {seed}",
+                    flush=True,
+                )
         packet = stream.plot_tracks(states, scores, t)
         if compare:
             packet += ukf.plot_tracks(sigma_states, sigma_scores, t, filter_type=2)

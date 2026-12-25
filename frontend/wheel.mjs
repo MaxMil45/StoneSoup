@@ -30,6 +30,7 @@ async function run(command, args, expected) {
     const timer = setTimeout(() => child.kill(), 30000);
     let url;
     for await (const line of lines) {
+      console.log(line); // Names the seed of the live demo.
       url = line.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];
       if (url) break;
     }
