@@ -109,7 +109,7 @@ class Candidate:
     pattern: float = nan
     #: The chance that noise alone makes the largest miss that is left.
     peak: float = nan
-    #: The first scan that an offset is taken off. A noise factor changes the whole run.
+    #: The first scan that the change is applied from.
     start: int = 0
     #: Why there is no size, if there is none.
     problem: str = ""
@@ -126,7 +126,7 @@ class Candidate:
 
         parts = [one(*p) for p in zip(self.size, self.low, self.high)]
         text = f"east {parts[0]}, north {parts[1]}" if len(parts) == 2 else "".join(parts)
-        return text if self.kind in FACTORS or not parts else f"{text} from scan {self.start}"
+        return text if not parts else f"{text} from scan {self.start}"
 
     def __str__(self):
         name = NAMES[self.kind]
@@ -143,9 +143,11 @@ class _Detector:
         self.order = range(len(scans)) if order is None else order
         self.index = {}  # id(copy) -> (scan, place in the scan)
         self.given = []  # Keeps the copies, and so their ids, alive
+        self.current = 0
 
     def __iter__(self):
         for i in self.order:
+            self.current = i
             stamp, scan = self.scans[i]
             out = [copy(d) for d in scan]
             for j, detection in enumerate(out):
@@ -247,7 +249,7 @@ def _edit(scans, change):
         out.state_vector = vector
         return out
 
-    begin = 0 if kind == "measurement" else start
+    begin = start
     return [(t, [edited(d) for d in scan] if i >= begin else scan) for i, (t, scan) in enumerate(scans)]
 
 
@@ -284,7 +286,11 @@ class Bench:
                     for name, factor in (("covar", change.size[0]), ("sqrt_covar", sqrt(change.size[0]))):
                         if callable(old := getattr(model, name, None)):
                             object.__setattr__(
-                                model, name, lambda *a, _old=old, _factor=factor, **k: _old(*a, **k) * _factor
+                                model,
+                                name,
+                                lambda *a, _old=old, _factor=factor, _det=detector, _start=change.start, **k: (
+                                    _old(*a, **k) * (_factor if _det.current >= _start else 1.0)
+                                ),
                             )
         return tracker
 
@@ -367,6 +373,37 @@ def _peak(run, places):
     )
 
 
+def _changepoint(base, places):
+    """The scan in ``places`` where a jump in NIS variance (from 1 to >= 1) is most likely."""
+    by_scan: dict[int, list[float]] = {}
+    for p in places:
+        if p in base:
+            seen = base[p]
+            entry = by_scan.get(p[0])
+            if entry is None:
+                by_scan[p[0]] = [seen.nis, seen.miss.size]
+            else:
+                entry[0] += seen.nis
+                entry[1] += seen.miss.size
+    scans = sorted(by_scan)
+    if len(scans) < 2:
+        return scans[0] if scans else 0
+    total_nis = sum(v[0] for v in by_scan.values())
+    total_dof = sum(v[1] for v in by_scan.values())
+    pre_nis = pre_dof = 0.0
+    best_scan, best_ll = scans[0], -inf
+    for scan in scans:
+        post_nis, post_dof = total_nis - pre_nis, total_dof - pre_dof
+        if post_dof > 0:
+            scale = max(1.0, post_nis / post_dof)
+            ll = -0.5 * pre_nis - 0.5 * (post_dof * log(scale) + post_nis / scale)
+            if ll > best_ll:
+                best_ll, best_scan = ll, scan
+        pre_nis += by_scan[scan][0]
+        pre_dof += by_scan[scan][1]
+    return best_scan
+
+
 def _fit_factor(attempt, base, places):
     """The noise factor under which the detections in ``places`` are most likely, with its 95% range."""
     tried = {0.0: _total(base, base, places)}
@@ -395,17 +432,23 @@ def _fit_factor(attempt, base, places):
         if abs(x) > log(LARGEST) - step:
             return None, "no factor in the range tried is large enough" if way > 0 else "it fits best without any"
     fit(x - way)
-    for _ in range(3):
+    # Narrow brackets keep the skewness of log(factor) from stalling the peak on a power of STEPS.
+    gap = log(1.5)
+    limit = log(LARGEST)
+    for _ in range(5):
+        if min(tried) > x - 1e-9 or x - max(t for t in tried if t <= x - 1e-9) > gap:
+            fit(x - gap)
+        if max(tried) < x + 1e-9 or min(t for t in tried if t >= x + 1e-9) - x > gap:
+            fit(x + gap)
         left, right = around(x, 1e-9)
         bend, slope = parabola(left, x, right)
         if not bend < 0 or tried[x] < -1e299:
             return None, "the scans do not settle its size"
-        new = x - slope / bend
-        if abs(new - x) < 0.25 / sqrt(-bend):
+        new = max(-limit, min(limit, x - slope / bend))
+        if abs(new - x) < 0.05 / sqrt(-bend):
             break
         x = max((new, x), key=fit)
     # Wide points for the range: a detection that enters or leaves a gate makes small steps in the likelihood.
-    gap = log(1.5)
     if min(tried) > x - gap:
         fit(x - step)
     if max(tried) < x + gap:
@@ -683,12 +726,26 @@ class _Study:
         if key not in self.fits:
             tried = [
                 self._candidate(kind, sensor, start, end, fitted, judged)
-                for start in ((0,) if kind in FACTORS else self._starts(kind, starts))
+                for start in self._starts(kind, starts, (*fitted, *judged))
             ]
-            self.fits[key] = max(tried, key=lambda t: t[2])
+            best = max(tried, key=lambda t: t[2])
+            if kind == "process" and best[0].start > 0 and not best[0].problem:
+                # Process noise takes a scan or two to show in position innovations, so step the start earlier while
+                # the fitted-half log-likelihood keeps improving.
+                s = best[0].start
+                while s > 0:
+                    prev = self._candidate(kind, sensor, s - 1, end, fitted, judged)
+                    if prev[2] <= best[2]:
+                        break
+                    best = prev
+                    s -= 1
+            self.fits[key] = best
         return self.fits[key]
 
-    def _starts(self, kind, starts):
+    def _starts(self, kind, starts, places=()):
+        if kind in FACTORS:
+            extra = (0, _changepoint(self.base, places)) if places else (0,)
+            return sorted({*starts, *extra})
         # Beside other sensors, a clock that is off from the first scan shows as well.
         return sorted({*starts, 0} if kind == "clock" and len(self.sensors) > 1 else set(starts))
 
@@ -716,7 +773,10 @@ class _Study:
         mapping = self.settings["mapping"]
         axes = tuple(mapping[::2]) if mapping else (0, 2, 4)
         if kind == "everything":
-            factor = _nis(base, fitted).ratio
+            active = [p for p in fitted if p[0] >= start]
+            factor = _nis(base, active).ratio if active else nan
+            if not active or not factor > 0:
+                return Candidate(kind, problem="the scans do not settle its size"), 0.0, -inf
             root = sqrt(factor)
             run = {
                 p: s._replace(
@@ -724,12 +784,18 @@ class _Study:
                     nis=s.nis / factor,
                     log_likelihood=s.log_likelihood + (s.nis * (1 - 1 / factor) - s.miss.size * log(factor)) / 2,
                 )
+                if p[0] >= start
+                else s
                 for p, s in base.items()
             }
-            spread = exp(1.96 * sqrt(2 / sum(base[p].miss.size for p in fitted)))
+            spread = exp(1.96 * sqrt(2 / sum(base[p].miss.size for p in active)))
             size, problem = ((factor,), (factor / spread,), (factor * spread,)), ""
         elif kind in FACTORS:
-            size, problem = _fit_factor(attempt, base, fitted)
+            active = [p for p in fitted if p[0] >= start]
+            if not active:
+                size, problem = None, "the scans do not settle its size"
+            else:
+                size, problem = _fit_factor(attempt, base, active)
         elif kind == "clock":
             mixed = any(
                 len({_sensor(d) for d in scan}) > 1 and any(_sensor(d) == sensor for d in scan)
@@ -867,7 +933,8 @@ def try_fix(tracker, truths=None, *, cause=None, **options):
 
     The cause is the one that the viewer names most often, or ``cause``: "turn" (more process noise), "offset",
     "bearing" or "range" (the offset is taken off the detections from the scan where it starts), "clock" (the same
-    for their timestamps) or "noise" (more measurement noise). The size is fitted on every other scan of the stretch with the alert. The scans in between
+    for their timestamps) or "noise" (more measurement noise). Noise factors also apply from the scan where the
+    fault starts. The size is fitted on every other scan of the stretch with the alert. The scans in between
     judge it against no change, the other changes, and simply claiming more uncertainty everywhere.
 
     Takes the options of ``monitor()`` that describe the run, except ``compare``. Returns a Fix.
