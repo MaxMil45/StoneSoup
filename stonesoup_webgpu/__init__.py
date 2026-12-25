@@ -1,5 +1,6 @@
 """Live Stone Soup consistency monitoring."""
 
+from .fixing import Fix, try_fix
 from .monitor import monitor
 from .notebook import show
 from .recording import Replay, record
@@ -14,6 +15,8 @@ __all__ = [
     "score",
     "Score",
     "monte_carlo",
+    "try_fix",
+    "Fix",
     "show",
     "StoneSoupWebGPUStream",
     "frame_server",

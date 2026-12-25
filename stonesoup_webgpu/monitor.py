@@ -433,7 +433,7 @@ class _Encoder:
         self.skipped = 0  # Tracks the latest scan could not draw
         self.warned: set = set()
         self.explain = explain
-        self.updates: list | None = None  # Set to a list to collect (seconds, key, NIS, DOF, sensor_id) per update
+        self.updates: list | None = None  # A list collects (seconds, key, NIS, DOF, sensor_id, detection)
         self.misses: dict = {}
         self.causes = b""
         self.previous = None
@@ -496,7 +496,7 @@ class _Encoder:
     def _observe(self, key, measurement, score, dof, time):
         if self.updates is not None:
             sensor = (getattr(measurement, "metadata", None) or {}).get("sensor_id")
-            self.updates.append((time, key, score, dof, sensor))
+            self.updates.append((time, key, score, dof, sensor, measurement))
 
     def encode(self, tick, stamp, seconds, tracks, truths, scan=None):
         previous, self.previous = self.previous, stamp

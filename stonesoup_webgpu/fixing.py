@@ -1,0 +1,705 @@
+"""Try the change that a likely cause suggests: rerun the tracker with it and see whether it explains the alert."""
+
+from copy import copy, deepcopy
+from dataclasses import dataclass, field
+from math import exp, inf, log, nan, pi, sqrt
+from typing import Any, NamedTuple
+
+import numpy as np
+from scipy.stats import chi2, f
+from stonesoup.models.measurement.base import MeasurementModel
+from stonesoup.models.measurement.linear import LinearGaussian
+from stonesoup.models.transition.base import TransitionModel
+from stonesoup.reader.base import GroundTruthReader
+from stonesoup.types.multihypothesis import MultipleHypothesis
+from stonesoup.types.update import Update
+
+from .diagnosis import BEARING, BIAS, LEFT, NOISE, RADARS, RANGE, RIGHT
+from .monitor import _cholesky, _settings, _source, _whiten
+from .recording import Replay
+from .scoring import Consistency, Score, _side
+from .stream import radar_residual
+
+EXPLAINS, HIDES, UNSURE = "this fix explains it", "it only hides it", "can't tell"
+CAUSES = {"turn": (LEFT, RIGHT), "offset": (BIAS,), "bearing": (BEARING,), "range": (RANGE,), "noise": (NOISE,)}
+# The change to try for each cause.
+FACTORS = ("process", "measurement", "everything")
+CHANGES = {"turn": "process", "offset": "shift", "bearing": "bearing", "range": "range", "noise": "measurement"}
+
+# Fixed on the development settings of scripts/check_fixes.py before its held-out settings were run. The unit is
+# the natural logarithm of a likelihood ratio, summed over the scans that were not used for the size.
+MARGIN = 5.0  # How much better than no change, and than every rival, a fix must predict those scans
+PATTERN = 3.0  # Beyond this many standard deviations, each miss still tells something about the next
+PEAK = 0.01  # Below this chance, the largest miss that is left is too large
+WORSE = 1.2  # A fix may not raise the position error by more than this factor. One run hardly shows less
+MIN_UPDATES = 5  # In each half of the scans
+FAILURES = (ArithmeticError, ValueError, np.linalg.LinAlgError)  # What a filter raises with a bad setting
+EPISODE = 10  # Scans without an alert that end the stretch being explained, the length of the ANIS window
+STEPS = 4.0  # The noise factors tried first are powers of this
+LARGEST = 4.0**9
+
+
+class Seen(NamedTuple):
+    """What a run predicted for one detection."""
+
+    miss: np.ndarray
+    covar: np.ndarray
+    white: np.ndarray
+    nis: float
+    log_likelihood: float
+    track: int
+
+
+class Change(NamedTuple):
+    kind: str = "none"
+    size: tuple = ()
+    sensor: Any = None
+    start: int = 0  # The first scan an offset is removed from
+
+
+NAMES = {
+    "none": "no change",
+    "process": "process noise",
+    "measurement": "measurement noise",
+    "bearing": "bearing offset",
+    "range": "range offset",
+    "shift": "shared offset",
+    "everything": "all noise",
+}
+
+
+@dataclass
+class Candidate:
+    """One change with its size, fitted on half of the scans, and what it does to the other half."""
+
+    #: "process", "measurement" or "everything" (a factor on noise variances), or "bearing", "range" or "shift".
+    kind: str
+    #: The factor, or the offset in radians, metres, or metres east and north.
+    size: tuple = ()
+    #: 95% range of each part of the size.
+    low: tuple = ()
+    high: tuple = ()
+    #: How much better than no change it predicts the scans it was not fitted on, as a log likelihood ratio.
+    gain: float = nan
+    #: NIS over its DOF on those scans.
+    nis: Consistency = field(default_factory=lambda: Consistency.of(0, 0, 0))
+    #: How much each miss tells about the next, in standard deviations. Random noise stays between -3 and 3.
+    pattern: float = nan
+    #: The chance that noise alone makes the largest miss that is left.
+    peak: float = nan
+    #: The first scan that an offset is taken off. A noise factor changes the whole run.
+    start: int = 0
+    #: Why there is no size, if there is none.
+    problem: str = ""
+
+    @property
+    def text(self):
+        """The size with its 95% range."""
+
+        def one(value, low, high):
+            if self.kind in FACTORS:
+                return f"x{value:.3g} (95% {low:.3g} to {high:.3g})"
+            scale, unit = (180 / pi, "deg") if self.kind == "bearing" else (1, "m")
+            return f"{value * scale:+.3g} {unit} (95% {low * scale:+.3g} to {high * scale:+.3g})"
+
+        parts = [one(*p) for p in zip(self.size, self.low, self.high)]
+        text = f"east {parts[0]}, north {parts[1]}" if len(parts) == 2 else "".join(parts)
+        return text if self.kind in FACTORS or not parts else f"{text} from scan {self.start}"
+
+    def __str__(self):
+        name = NAMES[self.kind]
+        if self.problem:
+            return f"{name:18} {self.problem}"
+        return f"{name:18} gain {self.gain:8.1f}  NIS/DOF {self.nis.ratio:6.2f}  {self.text}"
+
+
+class _Detector:
+    """Hand out recorded scans. Each reading gives new copies, so no run can change another one's detections."""
+
+    def __init__(self, scans):
+        self.scans = scans
+        self.index = {}  # id(copy) -> (scan, place in the scan)
+        self.given = []  # Keeps the copies, and so their ids, alive
+
+    def __iter__(self):
+        for i, (stamp, scan) in enumerate(self.scans):
+            out = [copy(d) for d in scan]
+            for j, detection in enumerate(out):
+                if type(getattr(detection, "metadata", None)) is dict:
+                    detection.metadata = dict(detection.metadata)
+                self.index[id(detection)] = i, j
+            self.given.append(out)
+            yield stamp, set(out)
+
+
+def _sensor(detection):
+    return (getattr(detection, "metadata", None) or {}).get("sensor_id")
+
+
+def _scaled(model, factor):
+    """A copy of a measurement model with a larger noise covariance."""
+    changed, covar = copy(model), model.covar
+    if hasattr(model, "noise_covar"):
+        changed.noise_covar = model.noise_covar * factor
+    else:
+        changed.covar = lambda *args, **kwargs: covar(*args, **kwargs) * factor
+    return changed
+
+
+def _moved(model, shift):
+    """A copy of a radar's model that puts the radar where its shifted reports come from."""
+    changed, offset = copy(model), model.translation_offset.astype(float)
+    offset[:2, 0] -= shift
+    changed.translation_offset = offset
+    return changed
+
+
+def _edit(scans, change):
+    """The scans with one change made to copies of the detections it concerns."""
+    kind, size, sensor, start = change
+    if kind in ("none", "process"):
+        return scans
+    models: dict = {}
+
+    def edited(detection):
+        model = getattr(detection, "measurement_model", None)
+        if (sensor is not None and _sensor(detection) != sensor) or model is None:
+            return detection
+        out = copy(detection)
+        if kind == "measurement" or (kind == "shift" and type(model) in RADARS):
+            if id(model) not in models:
+                models[id(model)] = _scaled(model, size[0]) if kind == "measurement" else _moved(model, size)
+            out.measurement_model = models[id(model)]
+            return out
+        vector = detection.state_vector.astype(object if type(model) in RADARS else float)
+        for row, value in zip({"shift": (0, 1), "bearing": (-2,), "range": (-1,)}[kind], size):
+            vector[row, 0] = vector[row, 0] - value
+        out.state_vector = vector
+        return out
+
+    begin = 0 if kind == "measurement" else start
+    return [(t, [edited(d) for d in scan] if i >= begin else scan) for i, (t, scan) in enumerate(scans)]
+
+
+def _outer(models):
+    """The models that are not a part of another one. A combined model asks its parts for their covariance."""
+    parts: set = set()
+    for model in models:
+        for value in vars(model).values():
+            parts.update(id(v) for v in (value if isinstance(value, (list, tuple)) else (value,)))
+    return [m for m in models if id(m) not in parts]
+
+
+class Bench:
+    """Rerun copies of one tracker on one recording of its detections."""
+
+    def __init__(self, tracker, scans):
+        self.tracker, self.scans = tracker, scans
+
+    def build(self, change=Change(), end=None):  # noqa: B008
+        """A copy of the tracker with the change, reading its own copy of the detections."""
+        detector = _Detector(_edit(self.scans[:end], change))
+        memo = {id(self.tracker.detector): detector}
+        tracker = deepcopy(self.tracker, memo)
+        tracker.detector = detector
+        if change.kind in ("process", "measurement"):
+            wanted = TransitionModel if change.kind == "process" else MeasurementModel
+            found = {id(m): m for m in memo.values() if isinstance(m, wanted)}
+            # A detection from a named sensor brings its own model.
+            if change.kind == "process" or change.sensor is None:
+                for model in _outer(list(found.values())):
+                    for name, factor in (("covar", change.size[0]), ("sqrt_covar", sqrt(change.size[0]))):
+                        if callable(old := getattr(model, name, None)):
+                            object.__setattr__(
+                                model, name, lambda *a, _old=old, _factor=factor, **k: _old(*a, **k) * _factor
+                            )
+        return tracker
+
+    def run(self, change=Change(), end=None):  # noqa: B008
+        """What the tracker with this change predicted for each detection it used, or {} when it fails."""
+        kept: dict = {}
+        tracker = self.build(change, end)
+        try:
+            for _ in _watched(tracker, kept):
+                pass
+        except FAILURES:
+            return {}
+        return _seen(kept.values(), tracker.detector.index)
+
+
+def _watched(tracker, kept):
+    for stamp, tracks in tracker:
+        kept.update((id(t), t) for t in tracks)
+        yield stamp, tracks
+
+
+def _seen(tracks, index):
+    out: dict = {}
+    for number, track in enumerate(tracks):
+        for state in track.states:
+            hypothesis = getattr(state, "hypothesis", None)
+            if not isinstance(state, Update) or isinstance(hypothesis, MultipleHypothesis) or not hypothesis:
+                continue
+            place = index.get(id(hypothesis.measurement))
+            predicted: Any = getattr(hypothesis, "measurement_prediction", None)
+            covar = getattr(predicted, "covar", None)
+            if place is None or covar is None:
+                continue
+            miss = radar_residual(hypothesis.measurement.state_vector, predicted.mean)
+            covar = np.asarray(covar, dtype=float)
+            white = _whiten(miss, covar)
+            if white is None:
+                continue
+            nis, factor = float(white @ white), _cholesky((covar + covar.T) / 2)
+            fit = -nis / 2 - float(np.sum(np.log(np.diag(factor)))) - miss.size * log(2 * pi) / 2
+            if place not in out or fit > out[place].log_likelihood:
+                out[place] = Seen(miss, covar, white, nis, fit, number)
+    return out
+
+
+def _worst(seen):
+    # A detection the changed tracker turned away was outside its gate: at best a miss of 5 standard deviations.
+    return min(seen.log_likelihood, seen.log_likelihood + (seen.nis - 25) / 2)
+
+
+def _total(run, base, places):
+    """The log likelihood of the same detections in every run. One that was not used counts as a gross miss."""
+    return sum(run[p].log_likelihood if p in run else _worst(base[p]) for p in places)
+
+
+def _nis(run, places):
+    used = [run[p] for p in places if p in run]
+    return Consistency.of(sum(s.nis for s in used), sum(s.miss.size for s in used), len(used))
+
+
+def _pattern(run, places):
+    """Correlation of each track's whitened misses with its next ones, in standard deviations."""
+    last: dict = {}
+    total = power = 0.0
+    for place in places:
+        if place in run:
+            seen = run[place]
+            old = last.get(seen.track)
+            if old is not None and old.white.size == seen.white.size:
+                total += float(old.white @ seen.white)
+                power += old.nis * seen.nis / seen.white.size
+            last[seen.track] = seen
+    return total / sqrt(power) if power else 0.0
+
+
+def _peak(run, places):
+    """The chance that the largest of so many NIS values is at least this large."""
+    return min(
+        1.0, len(places) * min((float(chi2.sf(run[p].nis, run[p].miss.size)) for p in places if p in run), default=1)
+    )
+
+
+def _fit_factor(attempt, base, places):
+    """The noise factor under which the detections in ``places`` are most likely, with its 95% range."""
+    tried = {0.0: _total(base, base, places)}
+
+    def fit(x):
+        if x not in tried:
+            run = attempt((exp(x),))
+            tried[x] = _total(run, base, places) if run else -1e300
+        return tried[x]
+
+    def around(x, gap):
+        """The best point tried below x and above it, no closer than the gap."""
+        return max(t for t in tried if t <= x - gap), min(t for t in tried if t >= x + gap)
+
+    def parabola(left, x, right):
+        a, b = (fit(left) - fit(x)) / (left - x), (fit(right) - fit(x)) / (right - x)
+        bend = 2 * (b - a) / (right - left)
+        return bend, a - bend * (left - x) / 2
+
+    step, x = log(STEPS), 0.0
+    # Walk uphill until both neighbours of x are lower.
+    down = fit(step) <= fit(0.0) and fit(-step) > fit(0.0)
+    way = -step if down else step
+    while fit(x + way) > fit(x):
+        x += way
+        if abs(x) > log(LARGEST) - step:
+            return None, "no factor in the range tried is large enough" if way > 0 else "it fits best without any"
+    fit(x - way)
+    for _ in range(3):
+        left, right = around(x, 1e-9)
+        bend, slope = parabola(left, x, right)
+        if not bend < 0 or tried[x] < -1e299:
+            return None, "the scans do not settle its size"
+        new = x - slope / bend
+        if abs(new - x) < 0.25 / sqrt(-bend):
+            break
+        x = max((new, x), key=fit)
+    # Wide points for the range: a detection that enters or leaves a gate makes small steps in the likelihood.
+    gap = log(1.5)
+    if min(tried) > x - gap:
+        fit(x - step)
+    if max(tried) < x + gap:
+        fit(x + step)
+    left, right = around(x, gap)
+    bend, _ = parabola(left, x, right)
+    spread = 1.96 / sqrt(-bend) if bend < 0 else inf
+    if spread > log(1000):
+        return None, "the scans do not settle its size"
+    return ((exp(x),), (exp(x - spread),), (exp(x + spread),)), ""
+
+
+def _fit_offset(attempt, base, places, steps):
+    """The offset that leaves the smallest misses in ``places``, by least squares, with its 95% range."""
+    unit = np.diag(steps)
+    near = [attempt(tuple(step)) for step in unit]
+    used = [p for p in places if p in base and all(p in run for run in near)]
+    if len(used) < MIN_UPDATES:
+        return None, "the changed tracker lost its tracks"
+    # The misses are close to linear in the offset, so the slopes at zero serve every step.
+    slopes = {p: np.column_stack([(run[p].miss - base[p].miss) / h for run, h in zip(near, steps)]) for p in used}
+    size, here = np.zeros(len(steps)), base
+    for _ in range(3):
+        normal, right = np.zeros(unit.shape), np.zeros(len(steps))
+        for p in used:
+            if p in here:
+                weighted = np.linalg.solve(here[p].covar, slopes[p]).T
+                normal += weighted @ slopes[p]
+                right += weighted @ here[p].miss
+        if not np.linalg.cond(normal) < 1e12:
+            return None, "the scans do not settle its size"
+        spread = 1.96 * np.sqrt(np.diag(np.linalg.inv(normal)))
+        change = -np.linalg.solve(normal, right)
+        size = size + change
+        if np.all(np.abs(change) < spread / 10):
+            break
+        here = attempt(tuple(size))
+    return tuple(tuple(float(x) for x in part) for part in (size, size - spread, size + spread)), ""
+
+
+def _record(detector, truths):
+    """Read the detector once. A simulator only knows its present targets, so keep every path it had."""
+    paths: dict = {}
+    scans = []
+    for stamp, scan in detector:
+        scans.append((stamp, list(scan)))
+        if isinstance(truths, GroundTruthReader):
+            paths.update((id(p), p) for p in truths.groundtruth_paths)
+    if isinstance(truths, GroundTruthReader):
+        return scans, list(paths.values())
+    return scans, truths if truths is None or callable(truths) else tuple(truths)
+
+
+@dataclass
+class Fix:
+    """What try_fix() found. ``print(fix)`` gives a summary."""
+
+    #: "turn", "offset", "bearing", "range" or "noise", or None without an alert that has a known cause.
+    cause: str | None
+    #: "this fix explains it", "it only hides it" or "can't tell".
+    verdict: str
+    reason: str
+    #: The scores of the whole run without and with the change. ``after`` is None if no change was made.
+    before: Score
+    after: Score | None = None
+    #: The suggested change with its size, and the other changes it was compared with.
+    change: Candidate | None = None
+    rivals: list[Candidate] = field(default_factory=list)
+    #: NIS over its DOF without a change, on the scans that were not used for the size.
+    unchanged: Consistency = field(default_factory=lambda: Consistency.of(0, 0, 0))
+    #: RMS position error in metres on the stretch with the alert, without and with the change. NaN without truth.
+    errors: tuple = (nan, nan)
+    #: The first and last scan of the stretch with the alert, and the ``sensor_id`` concerned.
+    scans: tuple = ()
+    sensor: Any = None
+    _tracks: tuple = field(default=(), repr=False)
+
+    @property
+    def replays(self):
+        """Both runs: ``before, after = fix.replays``, then ``monitor(before, compare=after)``."""
+        if len(self._tracks) < 2:
+            raise ValueError("There is no second run to show, because no change was made")
+        return tuple(_Rerun(times, tracks) for times, tracks in self._tracks)
+
+    def __str__(self):
+        cause = f"likely cause '{self.cause}'" if self.cause else "no likely cause"
+        lines = [f"{self.before.name}, {cause}: {self.verdict}", f"  {self.reason}"]
+        rows = [
+            ("NIS/DOF", lambda s: f"{s.nis.ratio:.2f} {s.nis.verdict}"),
+            ("Alerts", lambda s: f"{s.alert_rate:.1%}"),
+            ("Position error", lambda s: f"{s.rmse:.3g} m"),
+            ("NEES/dimension", lambda s: f"{s.nees:.2f}"),
+            ("GOSPA", lambda s: f"{s.gospa:.4g} m"),
+        ]
+        runs = [self.before] if self.after is None else [self.before, self.after]
+        lines.append(f"  {'Whole run':18} " + "".join(f"{h:22}" for h in ("before", "after")[: len(runs)]).rstrip())
+        for name, show in rows:
+            if "nan" not in show(self.before):
+                lines.append(f"  {name:18} " + "".join(f"{show(run):22}" for run in runs).rstrip())
+        if self.change is not None:
+            sensor = "" if self.sensor is None else f" of sensor {self.sensor}"
+            lines.append(
+                f"  Scans {self.scans[0]} to {self.scans[1]}{sensor}, every other one, not used for the sizes:"
+            )
+            tried = [Candidate("none", gain=0.0, nis=self.unchanged), self.change, *self.rivals]
+            lines += [f"  {c}".rstrip() for c in tried]
+        return "\n".join(lines)
+
+
+class _Rerun(Replay):
+    """A replay with the scans of the run, also those without a track."""
+
+    def __init__(self, times, tracks):
+        super().__init__(tracks)
+        self.times = list(times)
+
+
+def _score(tracker, settings):
+    """Score one run and keep what it saw."""
+    log_: tuple[list, list] = ([], [])
+    kept: dict = {}
+    from .reader import decode_message
+
+    info, packets = _source(**{**settings, "tracker": _watched(tracker, kept)}, updates=log_)
+    frames = [decode_message(packet) for packet, *_ in packets]
+    result = _side(settings["name"], frames, log_[0], info.get("labels"))
+    return result, frames, log_[0], list(kept.values())
+
+
+def _alert(frames, updates, index, cause):
+    """The cause to look at, its sensor, and the scans and detections of the stretch with its alert."""
+    codes = {code: name for name, group in CAUSES.items() for code in group}
+    named: list = []
+    alerts = []
+    for i, frame in enumerate(frames):
+        found = (frame.blocks or {}).get("diag", bytes(len(frame.tracks)))
+        for row, code in zip(frame.tracks, found):
+            if row.flags & 1 and not row.flags & 2:
+                alerts.append((i, row.id))
+                if code in codes and cause in (None, codes[code]):
+                    named.append((i, row.id, codes[code]))
+    if not named and (cause is None or not alerts):
+        return None
+    if named:
+        names = [n[2] for n in named]
+        cause = max(CAUSES, key=names.count)
+        flagged = [n[:2] for n in named if n[2] == cause]
+    else:
+        flagged = alerts
+    # One stretch has no more than a full window without an alert. Take the one with the most.
+    stretches: list = []
+    for item in flagged:
+        if not stretches or item[0] > stretches[-1][-1][0] + EPISODE:
+            stretches.append([])
+        stretches[-1].append(item)
+    flagged = max(stretches, key=len)
+    where = {}
+    for _, key, nis, _, sensor, measurement in updates:
+        if (place := index.get(id(measurement))) is not None:
+            where[place] = key, sensor, nis
+    first, key = flagged[0]
+    window = [p for p in sorted(where) if where[p][0] == key and p[0] <= first][-10:]
+    if not window:
+        return None
+    sensor = where[window[-1]][1]
+    keys = {k for _, k in flagged}
+    if cause == "turn":
+        mine = [p for p in sorted(where) if where[p][0] in keys]
+    else:
+        mine = [p for p in sorted(where) if where[p][1] == sensor]
+        keys = {where[p][0] for p in mine}
+    last = first
+    for i, k in alerts:
+        if k in keys and last < i <= last + EPISODE:
+            last = i
+    places = [p for p in mine if window[0][0] <= p[0] <= last]
+    # An offset starts at the first gross miss of the track that alerted, or where the misses of all are largest.
+    start = next((p[0] for p in window if where[p][2] > 3.5**2), window[0][0])
+    total: dict = {}
+    for p in places:
+        total[p[0]] = total.get(p[0], 0.0) + where[p][2]
+    return cause, sensor, (window[0][0], last), (start, max(total, key=lambda i: total[i])), places
+
+
+class _Study:
+    """One tracker on one recording, and the runs with each change, for one or more causes."""
+
+    def __init__(self, tracker, truths, options):
+        if options.get("compare") is not None:
+            raise ValueError("try_fix() changes one tracker. Call it once for each")
+        if getattr(tracker, "detector", None) is None:
+            raise TypeError("try_fix() needs a tracker with a detector, such as a MultiTargetTracker")
+        ran = any(isinstance(s, Update) for t in getattr(tracker, "tracks", None) or () for s in t.states)
+        if ran or getattr(tracker, "detector_iter", None) is not None:
+            raise ValueError(
+                "This tracker has already run. Make a new one, with a detector that starts at the first scan"
+            )
+        self.settings = _settings(tracker, truths=truths, **{**options, "extensions": True})
+        try:
+            pristine = deepcopy(tracker, {id(tracker.detector): tracker.detector})
+        except TypeError as error:
+            raise TypeError(f"try_fix() reruns copies of the tracker, and this one can't be copied: {error}") from error
+        scans, self.settings["truths"] = _record(tracker.detector, truths)
+        if not scans:
+            raise ValueError("The detector has no scans. If it was read before, make a new one or pass a recorded list")
+        self.bench = Bench(pristine, scans)
+        original = self.bench.build()
+        self.index = original.detector.index
+        self.before, self.frames, self.updates, self.tracks = _score(original, self.settings)
+        if len(self.frames) != len(scans):
+            raise ValueError("try_fix() needs a tracker that yields once for each scan of its detector")
+        self.times = [stamp for stamp, _ in scans]
+        self.base = _seen(self.tracks, self.index)
+        self.runs: dict = {}
+        self.fits: dict = {}
+
+    def attempt(self, change, end):
+        key = change, end
+        if key not in self.runs:
+            self.runs[key] = self.bench.run(change, end)
+        return self.runs[key]
+
+    def candidate(self, kind, sensor, starts, end, fitted, judged):
+        """Fit one change on some detections and see what it does to the others."""
+        key = kind, sensor, starts, end, fitted
+        if key not in self.fits:
+            tried = [
+                self._candidate(kind, sensor, start, end, fitted, judged)
+                for start in ((0,) if kind in FACTORS else sorted(set(starts)))
+            ]
+            self.fits[key] = max(tried, key=lambda t: t[2])
+        return self.fits[key]
+
+    def _candidate(self, kind, sensor, start, end, fitted, judged):
+        base = self.base
+
+        def attempt(size):
+            return self.attempt(Change(kind, size, sensor, start), end)
+
+        models: list[Any] = [
+            getattr(self.bench.scans[i][1][j], "measurement_model", None) for i, j in (*fitted, *judged)
+        ]
+        mapping = self.settings["mapping"]
+        axes = tuple(mapping[::2]) if mapping else (0, 2, 4)
+        if kind == "everything":
+            factor = _nis(base, fitted).ratio
+            root = sqrt(factor)
+            run = {
+                p: s._replace(
+                    white=s.white / root,
+                    nis=s.nis / factor,
+                    log_likelihood=s.log_likelihood + (s.nis * (1 - 1 / factor) - s.miss.size * log(factor)) / 2,
+                )
+                for p, s in base.items()
+            }
+            spread = exp(1.96 * sqrt(2 / sum(base[p].miss.size for p in fitted)))
+            size, problem = ((factor,), (factor / spread,), (factor * spread,)), ""
+        elif kind in FACTORS:
+            size, problem = _fit_factor(attempt, base, fitted)
+        elif kind != "shift" and not all(type(m) in RADARS for m in models):
+            size, problem = None, "needs a range and bearing sensor"
+        elif not all(type(m) in (LinearGaussian, *RADARS) and tuple(m.mapping[:2]) == axes[:2] for m in models):
+            size, problem = None, "needs a position or a range and bearing sensor"
+        else:
+            # Start with one standard deviation. A radar's range has that in metres, as a shift needs.
+            sd = np.sqrt(np.diag(base[fitted[0]].covar))
+            east = sd[-1] if type(models[0]) in RADARS else sd[0]
+            steps = {"bearing": sd[-2:-1], "range": sd[-1:], "shift": [east, east]}[kind]
+            size, problem = _fit_offset(attempt, base, fitted, steps)
+        if size and kind != "everything":
+            run = attempt(size[0])
+            problem = "" if run else "the changed tracker fails"
+        if problem or not size:
+            return Candidate(kind, problem=problem), 0.0, -inf
+        gain = _total(run, base, judged) - _total(base, base, judged)
+        both = sorted((*fitted, *judged))
+        found = Candidate(kind, *size, gain, _nis(run, judged), _pattern(run, both), _peak(run, both), start=start)
+        return found, sum(p in run for p in judged) / len(judged), _total(run, base, fitted)
+
+    def judge(self, cause):
+        """The Fix for the cause that was asked for, or for the one the viewer names most."""
+        reason = "The run has no alert with a known cause." if cause is None else "The run has no alert."
+        result = Fix(cause, UNSURE, reason, self.before, _tracks=((self.times, self.tracks),))
+        found = _alert(self.frames, self.updates, self.index, cause)
+        if found is None:
+            return result
+        result.cause, result.sensor, result.scans, starts, places = found
+        places = [p for p in places if p in self.base]
+        ranks = {scan: i for i, scan in enumerate(sorted({p[0] for p in places}))}
+        fitted, judged = (tuple(p for p in places if ranks[p[0]] % 2 == half) for half in (0, 1))
+        result.unchanged = _nis(self.base, judged)
+        if min(len(fitted), len(judged)) < MIN_UPDATES:
+            result.reason = "The stretch with the alert has too few scored updates to fit a size and judge it."
+            return result
+        where = result.sensor, starts, result.scans[1] + 1, fitted, judged
+        kinds = ("measurement", "process", "bearing", "range", "shift", "everything")
+        result.change, used, _ = self.candidate(CHANGES[result.cause], *where)
+        result.rivals = [self.candidate(kind, *where)[0] for kind in kinds if kind != result.change.kind]
+        if result.change.problem:
+            result.reason = f"The size of the change can't be estimated: {result.change.problem}."
+            return result
+        change = Change(result.change.kind, result.change.size, result.sensor, result.change.start)
+        if ("after", change) not in self.runs:
+            try:
+                self.runs["after", change] = _score(self.bench.build(change), self.settings)
+            except FAILURES as error:
+                self.runs["after", change] = error
+        if isinstance(self.runs["after", change], Exception):
+            result.reason = f"The changed tracker fails later in the run: {self.runs['after', change]}"
+            return result
+        result.after, frames, _, tracks = self.runs["after", change]
+        first, last = result.scans
+        result.errors = tuple(_side("", part[first : last + 1], [], None).rmse for part in (self.frames, frames))
+        result._tracks = (*result._tracks, (self.times, tracks))
+        # The size was fitted to a finite number of misses, which widens the range of the others.
+        dof, spent = (sum(self.base[p].miss.size for p in part) for part in (judged, fitted))
+        stays = result.change.nis.ratio > f.ppf(0.975, dof, spent)
+        result.verdict, result.reason = _judge(result, used, stays)
+        return result
+
+
+def try_fix(tracker, truths=None, *, cause=None, **options):
+    """Rerun a tracker with the change its overconfidence alert suggests, and say whether that explains the alert.
+
+    ``tracker`` is a new one with a ``detector``, as for ``monitor(compare=)``. The detector is read once and its
+    scans are kept. The tracker itself never runs: every run is a copy of it on copies of those detections.
+
+    The cause is the one that the viewer names most often, or ``cause``: "turn" (more process noise), "offset",
+    "bearing" or "range" (the offset is taken off the detections from the scan where it starts) or "noise" (more
+    measurement noise). The size is fitted on every other scan of the stretch with the alert. The scans in between
+    judge it against no change, the other changes, and simply claiming more uncertainty everywhere.
+
+    Takes the options of ``monitor()`` that describe the run, except ``compare``. Returns a Fix.
+    """
+    if cause is not None and cause not in CAUSES:
+        raise ValueError(f"cause must be one of {', '.join(CAUSES)}")
+    return _Study(tracker, truths, options).judge(cause)
+
+
+def _judge(result, used, stays):
+    fix, name = result.change, NAMES[result.change.kind]
+    rivals = [r for r in result.rivals if not r.problem]
+    best = max(rivals, key=lambda r: r.gain)
+    # More measurement noise is a part of more noise everywhere, so those two may tie.
+    ties = [r for r in rivals if (fix.kind, r.kind) != ("measurement", "everything")]
+    tied = max(ties, key=lambda r: r.gain, default=None)
+    before, after = result.errors
+    if (fix.low[0] <= 1) if fix.kind in FACTORS else all(low <= 0 <= high for low, high in zip(fix.low, fix.high)):
+        return UNSURE, f"The {name} may not need a change: {fix.text}."
+    if fix.gain < MARGIN:
+        return UNSURE, f"The scans that were not used for the size don't show that the {name} needs this change."
+    if stays:
+        return UNSURE, f"The alert stays with this change to the {name}."
+    if used < 0.9:
+        return UNSURE, f"The tracker loses detections with this change to the {name}."
+    if best.gain > fix.gain + MARGIN:
+        return HIDES, f"The alert goes away, but a change to the {NAMES[best.kind]} fits the same scans better."
+    if abs(fix.pattern) > PATTERN:
+        return HIDES, "The alert goes away, but each miss still helps to predict the next. Noise does not do that."
+    if fix.peak < PEAK:
+        return HIDES, "The alert goes away, but at least one miss is still far too large."
+    if tied is not None and tied.gain > fix.gain - MARGIN:
+        return UNSURE, f"A change to the {NAMES[tied.kind]} fits about as well."
+    if after > WORSE * before:
+        return UNSURE, f"The alert goes away, but the position error there grows from {before:.3g} to {after:.3g} m."
+    reason = f"This change to the {name} removes the alert and fits better than the others: {fix.text}."
+    before, after = result.before.rmse, result.after.rmse
+    if after > WORSE * before:
+        reason += f" Over the whole run the position error grows from {before:.3g} to {after:.3g} m."
+    return EXPLAINS, reason
