@@ -12,6 +12,14 @@ import { eigen } from "./frame.ts";
 import { type Frame, csv } from "./history.ts";
 import { detectionSummary } from "./detectionOverlay.ts";
 import { filterName } from "./filters.ts";
+import {
+  type FixResult,
+  formatFixAlerts,
+  formatFixNis,
+  formatFixSize,
+  isNoiseFactor,
+  parseFix,
+} from "./fixResult.ts";
 import { nameOf } from "./metadata.ts";
 import { history, state } from "./state.ts";
 import {
@@ -129,6 +137,63 @@ function showVerdict({ tone, title, words }: Verdict, markup: string) {
   el("verdictBar").textContent = title + " \u203a";
 }
 
+const DIAG_CAUSE = ["", "turn", "turn", "offset", "noise", "bearing", "range", "clock"];
+let fixRaw: unknown, fixSession: unknown, fixCached: FixResult | undefined, fixKey: string | undefined;
+
+function textNode<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, content: string) {
+  const out = document.createElement(tag);
+  if (className) out.className = className;
+  out.textContent = content;
+  return out;
+}
+
+function showFixResult(track?: Frame["tracks"][number]) {
+  const meta = state.recorded ? state.fileMetadata : state.liveMetadata;
+  if (meta.fix !== fixRaw || meta.session_id !== fixSession) {
+    fixRaw = meta.fix;
+    fixSession = meta.session_id;
+    fixCached = parseFix(meta.fix, meta.session_id);
+    fixKey = undefined;
+  }
+  const box = el("fixResult");
+  if (!fixCached) {
+    box.hidden = true;
+    fixKey = undefined;
+    return;
+  }
+  const trackCause = track && track.flags & 1 ? (DIAG_CAUSE[track.cause ?? 0] ?? "") : "";
+  const mismatch = trackCause && fixCached.cause && trackCause !== fixCached.cause ? trackCause : "";
+  const key = `${mismatch}|${fixCached.verdict}|${fixCached.cause ?? ""}|${fixCached.reason}`;
+  box.hidden = false;
+  if (fixKey === key) return;
+  fixKey = key;
+  box.className = fixCached.tone;
+  const parts: HTMLElement[] = [
+    textNode("div", "fix-head", "Fix check \u00b7 " + (fixCached.cause ? "cause: " + fixCached.cause : "no likely cause") +
+      (mismatch ? ` (this track suggests ${mismatch})` : "")),
+    textNode("h3", "fix-verdict", fixCached.verdict),
+  ];
+  if (fixCached.reason) parts.push(textNode("p", "fix-reason", fixCached.reason));
+  const dl = document.createElement("dl");
+  dl.className = "fix-dl";
+  const row = (label: string, value: string) => dl.append(textNode("dt", "", label), textNode("dd", "", value));
+  if (fixCached.change || fixCached.cause) row("Size", formatFixSize(fixCached.change));
+  row("Alerts", formatFixAlerts(fixCached.before) + " \u2192 " + formatFixAlerts(fixCached.after, "not run"));
+  row("NIS/DOF", formatFixNis(fixCached.before) + " \u2192 " + formatFixNis(fixCached.after, "not run"));
+  const scope = [
+    fixCached.run,
+    fixCached.sensor ? "sensor " + fixCached.sensor : "",
+    fixCached.scans ? `scans ${fixCached.scans[0]}\u2013${fixCached.scans[1]}` : "",
+  ].filter(Boolean).join(" \u00b7 ");
+  if (scope) row("Run", scope);
+  parts.push(dl);
+  if (fixCached.change && isNoiseFactor(fixCached.change.kind))
+    parts.push(textNode("p", "fix-note",
+      "Noise factor 95% range is too narrow (simulated checks: 83% measurement, 75% process)."));
+  parts.push(textNode("p", "fix-foot", "A fit to this run, not proof of the cause. How often it is right was measured on simulated data only."));
+  box.replaceChildren(...parts);
+}
+
 export function inspect(frame: Frame) {
   showStory();
   updateLanes();
@@ -191,6 +256,7 @@ export function inspect(frame: Frame) {
     el("state").textContent = tracks.length ? "Selected track absent" : "No tracks";
     el("motion").textContent = "";
     showVerdict({ tone: "idle", title: tracks.length ? "Selected track absent" : "No tracks", words: "" }, "");
+    showFixResult();
     renderTrackTable(frame);
     return;
   }
@@ -248,6 +314,7 @@ export function inspect(frame: Frame) {
       " tracks alert now. With a correct filter, about " + (0.05 * scored).toFixed(1) + " would.";
   }
   showVerdict(judged, surpriseBar(t) + (actual ? claimBars(t, actual) : ""));
+  showFixResult(t);
   document.querySelector("#meanState tbody")!.innerHTML = ["E", "N", "U"]
     .map(
       (a, i) =>
