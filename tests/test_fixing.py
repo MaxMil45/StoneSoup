@@ -5,7 +5,7 @@ import pytest
 
 from scripts.check_fixes import CASES, TUNE, scenario
 from stonesoup_webgpu import record, score, try_fix
-from stonesoup_webgpu.fixing import EXPLAINS, UNSURE, Change, _Study
+from stonesoup_webgpu.fixing import EXPLAINS, UNSURE, Change, Seen, _clock_step, _fit_offset, _Study
 
 LINEAR, RADAR, GATED = TUNE
 
@@ -152,3 +152,59 @@ def test_what_can_not_be_rerun_is_refused():
     tracker.feed = (x for x in ())
     with pytest.raises(TypeError, match="can't be copied"):
         try_fix(tracker)
+
+
+def test_clock_step_stays_between_scan_crossings():
+    crossings = np.array([2.0, 4.0, 6.0])
+    # Near 4.0 from below, a forward step of 0.2 would cross it; step back instead.
+    step = _clock_step(3.95, 0.2, crossings)
+    assert step < 0 and 3.95 + step > 2.0
+    # Away from any crossing, keep the requested step.
+    assert _clock_step(3.0, 0.02, crossings) == pytest.approx(0.02)
+    # No crossings (all scans shifted together): keep the requested step.
+    assert _clock_step(3.95, 0.02, np.array([])) == pytest.approx(0.02)
+
+
+def test_offset_range_widens_for_overdispersed_residuals():
+    places = [(i, 0) for i in range(10)]
+    eye = np.eye(2)
+    slope = np.array([1.0, 0.0])
+
+    def make_run(scale):
+        rng = np.random.default_rng(0)
+        base_noise = rng.normal(0, 1, (10, 2))
+        base_noise[:, 0] -= base_noise[:, 0].mean()  # Known optimum at offset 0.
+
+        def attempt(size):
+            x = size[0]
+            out = {}
+            for i, p in enumerate(places):
+                miss = scale * base_noise[i] + x * slope
+                nis = float(miss @ miss)
+                out[p] = Seen(miss, eye, miss, nis, -nis / 2, 0, np.zeros(4))
+            return out
+
+        return attempt
+
+    unit = make_run(1.0)
+    over = make_run(3.0)
+    (_, (lo1,), (hi1,)), _ = _fit_offset(unit, unit((0.0,)), places, [0.1])
+    (_, (lo3,), (hi3,)), _ = _fit_offset(over, over((0.0,)), places, [0.1])
+    assert (hi3 - lo3) > 2.0 * (hi1 - lo1)
+
+
+def test_offset_fit_refreshes_slopes_when_relinearizing():
+    places = [(i, 0) for i in range(6)]
+    eye = np.eye(2)
+
+    def attempt(size):
+        x = size[0]
+        # Nonlinear residual whose slope changes away from 0, exact root at x = 2.0.
+        miss = np.array([(x - 2.0) * (1.0 + 0.25 * x), 0.0])
+        nis = float(miss @ miss)
+        return {p: Seen(miss, eye, miss, nis, -nis / 2, 0, np.zeros(4)) for p in places}
+
+    (frozen, _, _), _ = _fit_offset(attempt, attempt((0.0,)), places, [0.1], relinearize=False)
+    (fresh, _, _), _ = _fit_offset(attempt, attempt((0.0,)), places, [0.1], relinearize=True)
+    assert abs(fresh[0] - 2.0) < 0.02
+    assert abs(fresh[0] - 2.0) < abs(frozen[0] - 2.0)

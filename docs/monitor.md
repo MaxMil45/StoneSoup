@@ -96,16 +96,16 @@ monitor(before, compare=after, truths=truth, name="Before", compare_name="After"
 
 ```text
 Harbour radar, likely cause 'bearing': this fix explains it
-  This change to the bearing offset removes the alert and fits better than the others: -10.2 deg (95% -10.8 to -9.5) from scan 14.
+  This change to the bearing offset removes the alert and fits better than the others: -10.1 deg (95% -10.8 to -9.45) from scan 14.
   Whole run          before                after
   NIS/DOF            6.54 overconfident    1.05 consistent
   Alerts             63.1%                 4.2%
-  Position error     729 m                 39.3 m
-  NEES/dimension     199.80                0.91
-  GOSPA              2175 m                124.9 m
+  Position error     729 m                 38.7 m
+  NEES/dimension     199.80                0.90
+  GOSPA              2175 m                123.3 m
   Scans 7 to 41 of sensor one, every other one, not used for the sizes:
   no change          gain      0.0  NIS/DOF   8.30
-  bearing offset     gain    494.3  NIS/DOF   1.03  -10.2 deg (95% -10.8 to -9.5) from scan 14
+  bearing offset     gain    494.3  NIS/DOF   1.03  -10.1 deg (95% -10.8 to -9.45) from scan 14
   measurement noise  gain    340.9  NIS/DOF   1.18  x8.59 (95% 6.73 to 11)
   ...
 ```
@@ -120,7 +120,7 @@ With `cause="noise"` the same run also ends at a NIS/DOF of 1.05. But the positi
 - **"It only hides it"** means that the alert goes away but another change fits better, or the misses still have a pattern. Otherwise the answer is **"can't tell"**, with the reason.
 - **Another cause:** without `cause` the one that the viewer names most often is tried. Pass "turn", "offset", "bearing", "range", "clock" or "noise" to try a guess of your own, also when the viewer calls the cause unclear.
 - **Limits:** only these changes are compared. For another fault the answer should be "can't tell", but one of these can still fit it. A clock that drifts or a delay that varies is not tried. One factor covers all of a sensor's noise, so it does not separate bearing from range noise. A tracker with a gate that loses its target leaves little to judge, and PDA, JPDA and other updates without a score leave nothing. It reruns the tracker about 20 to 40 times.
-- **How often it is right:** this is simulated data only. In 440 runs with seeds and settings that were not used to choose the limits, the right change was confirmed in 286 of 335 trials and a wrong one in 4 of 1,905 (0.2%). In 3 of those 4 there was one target, and in the fourth a gate and false detections made a late clock pass for a turn. A clock offset was confirmed in 63 of the 80 trials where it was the cause and could be told apart, always with the right sign, and in none of the 360 others. The median error of its size was 3.8%, but the 95% range held the true size in only 55 of the 63, so it is somewhat too narrow. One of 20 single targets with a late clock was confirmed as a shared offset. On healthy trackers no change was confirmed in 200 trials. Run `python scripts/check_fixes.py 5` for the table (about 7 minutes), or without the number for a quick look.
+- **How often it is right:** this is simulated data only. In 440 runs with seeds and settings that were not used to choose the limits, the right change was confirmed in 286 of 335 trials and a wrong one in 3 of 1,905 (0.2%). In 2 of those 3 there was one target, and in the third a gate and false detections made a late clock pass for a turn. A clock offset was confirmed in 60 of the 80 trials where it was the cause and could be told apart, always with the right sign, and in none of the 360 others. The median error of its size was 3.6%, and its 95% range held the true size in 56 of 60 (93.3%). For the other offset fixes, the measured coverage on confirmed trials was 74 of 80 (92.5%) per component for shared offsets, 17 of 19 (89.5%) for bearing offsets and 10 of 12 (83.3%) for range offsets. For noise factors, which scale the whole run from scan 0 even when the simulated fault starts at scan 14, it was 49 of 60 (81.7%) for measurement noise and 16 of 20 (80.0%) for process noise. One of 20 single targets with a late clock was confirmed as a shared offset. On healthy trackers no change was confirmed in 200 trials. Run `python scripts/check_fixes.py 5` for the table (about 7 minutes), or without the number for a quick look.
 ### Compare two trackers
 
 ```python

@@ -8,6 +8,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 from scipy.stats import chi2, f
+from scipy.stats import t as student_t
 from stonesoup.models.measurement.base import MeasurementModel
 from stonesoup.models.measurement.linear import LinearGaussian
 from stonesoup.models.transition.base import TransitionModel
@@ -417,42 +418,79 @@ def _fit_factor(attempt, base, places):
     return ((exp(x),), (exp(x - spread),), (exp(x + spread),)), ""
 
 
-def _fit_offset(attempt, base, places, steps, longest=None):
+def _clock_step(offset, limit, crossings):
+    """A finite-difference step from ``offset`` that keeps shifted and unshifted scans in the same order."""
+    if crossings is None or crossings.size == 0:
+        return limit
+    above = crossings[crossings > offset]
+    below = crossings[crossings < offset]
+    plus = float(above.min() - offset) if above.size else inf
+    minus = float(offset - below.max()) if below.size else inf
+    if minus > plus and plus < 2 * limit:
+        step = -min(limit, 0.5 * minus)
+    else:
+        step = min(limit, 0.5 * plus)
+    return step if abs(step) >= 1e-5 else limit
+
+
+def _fit_offset(attempt, base, places, steps, longest=None, *, relinearize=False, crossings=None):
     """The offset that leaves the smallest misses in ``places``, by least squares, with its 95% range.
 
-    ``longest`` is the largest clock offset to try.
+    ``longest`` is the largest clock offset to try. ``relinearize`` refreshes the finite-difference slopes when the
+    offset moves or before stopping. ``crossings`` holds the clock offsets where shifted and unshifted scans swap.
     """
-    unit = np.diag(steps)
     slopes: dict = {}
+    used: list = []
     size, here, far = np.zeros(len(steps)), base, True
-    for _ in range(3 if longest is None else 6):
-        # The misses are close to linear in an offset, so the slopes at zero serve every step. A clock offset also
-        # changes the order of the scans, and needs new ones after a long step.
-        if not slopes or (longest is not None and far):
+    relinearize = relinearize or longest is not None
+    for _ in range(6 if relinearize else 3):
+        # Refresh slopes on the first pass, after a large move on a nonlinear model, or before stopping if stale.
+        recompute = not slopes or (relinearize and far)
+        if recompute:
+            actual = [_clock_step(float(size[0]), float(steps[0]), crossings)] if longest is not None else list(steps)
+            unit = np.diag(actual)
             near = [attempt(tuple(size + step)) for step in unit]
             used = [p for p in places if p in here and all(p in run for run in near)]
             if len(used) < MIN_UPDATES:
                 return None, "the changed tracker lost its tracks"
             slopes = {
-                p: np.column_stack([(run[p].miss - here[p].miss) / h for run, h in zip(near, steps)]) for p in used
+                p: np.column_stack([(run[p].miss - here[p].miss) / h for run, h in zip(near, actual)]) for p in used
             }
-        normal, right = np.zeros(unit.shape), np.zeros(len(steps))
+        normal, right = np.zeros((len(steps), len(steps))), np.zeros(len(steps))
+        chi2_fit, dof = 0.0, 0
         for p in used:
             if p in here:
                 weighted = np.linalg.solve(here[p].covar, slopes[p]).T
                 normal += weighted @ slopes[p]
                 right += weighted @ here[p].miss
+                chi2_fit += here[p].nis
+                dof += here[p].miss.size
         if not np.linalg.cond(normal) < 1e12:
             return None, "the scans do not settle its size"
-        spread = 1.96 * np.sqrt(np.diag(np.linalg.inv(normal)))
+        raw_se = np.sqrt(np.diag(np.linalg.inv(normal)))
+        df = dof - len(steps)
+        # Quasi-likelihood overdispersion floor with Student-t quantile: exact model keeps its covariance, while
+        # unmodeled residual scatter (e.g. slight mismatch) widens the range from the data.
+        if df > 0:
+            scale = max(1.0, chi2_fit / df)
+            crit = float(student_t.ppf(0.975, df))
+        else:
+            scale, crit = 1.0, 1.96
+        spread = crit * np.sqrt(scale) * raw_se
+        step_spread = 1.96 * raw_se
         change = -np.linalg.solve(normal, right)
         size = size + change
         if longest is not None and abs(size[0]) > longest:
             return None, "the scans do not settle its size"
-        far = bool(np.any(np.abs(change) > spread))
-        if np.all(np.abs(change) < spread / 10):
-            break
+        if np.all(np.abs(change) < step_spread / 10):
+            if not relinearize or recompute:
+                break
+            far = True
+        else:
+            far = bool(np.any(np.abs(change) > step_spread / 2))
         here = attempt(tuple(size))
+        if not here:
+            return None, "the changed tracker fails"
     return tuple(tuple(float(x) for x in part) for part in (size, size - spread, size + spread)), ""
 
 
@@ -703,7 +741,27 @@ class _Study:
                 times = self.times[:end]
                 gap = float(np.median([(b - a).total_seconds() for a, b in zip(times, times[1:])]))
                 longest = (times[-1] - times[0]).total_seconds()
-                size, problem = _fit_offset(attempt, base, fitted, [max(gap / 10, 1e-3)], longest)
+                alone = sensor is None or self.sensors == {sensor}
+                shifted = [
+                    t
+                    for i, (t, scan) in enumerate(self.bench.scans[:end])
+                    if i >= start and (alone or any(_sensor(d) == sensor for d in scan))
+                ]
+                fixed = [
+                    t
+                    for i, (t, scan) in enumerate(self.bench.scans[:end])
+                    if not (i >= start and (alone or any(_sensor(d) == sensor for d in scan)))
+                ]
+                crossings = np.array([(s - u).total_seconds() for s in shifted for u in fixed], dtype=float)
+                size, problem = _fit_offset(
+                    attempt,
+                    base,
+                    fitted,
+                    [max(gap / 100, 1e-3)],
+                    longest,
+                    relinearize=True,
+                    crossings=crossings,
+                )
         elif kind != "shift" and not all(type(m) in RADARS for m in models):
             size, problem = None, "needs a range and bearing sensor"
         elif not all(type(m) in (LinearGaussian, *RADARS) and tuple(m.mapping[:2]) == axes[:2] for m in models):
@@ -713,7 +771,9 @@ class _Study:
             sd = np.sqrt(np.diag(base[fitted[0]].covar))
             east = sd[-1] if type(models[0]) in RADARS else sd[0]
             steps = {"bearing": sd[-2:-1], "range": sd[-1:], "shift": [east, east]}[kind]
-            size, problem = _fit_offset(attempt, base, fitted, steps)
+            size, problem = _fit_offset(
+                attempt, base, fitted, steps, relinearize=any(type(m) in RADARS for m in models)
+            )
         if size and kind != "everything":
             run = attempt(size[0])
             problem = "" if run else "the changed tracker fails"
