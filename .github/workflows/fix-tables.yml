@@ -1,10 +1,27 @@
 name: Fix tables
-# Both tables of scripts/check_fixes.py from a clean checkout with pinned versions, split into parts. Started by hand.
+# The tables of scripts/check_fixes.py from a clean checkout with pinned versions, split into parts. Started by hand.
 on:
   workflow_dispatch:
+    inputs:
+      seeds:
+        description: The trials to run, as options of the script
+        type: choice
+        default: --batch all
+        options: ['--batch all', '--batch both', '--batch third', '--batch fourth', '--tune']
+      each:
+        description: Trials per case and setting
+        default: '5'
+      code:
+        description: Commit to take stonesoup_webgpu from, to compare with older code (empty for this branch)
+        default: ''
 
 permissions:
   contents: read
+
+env:
+  SEEDS: ${{ inputs.seeds }}
+  EACH: ${{ inputs.each }}
+  CODE: ${{ inputs.code }}
 
 jobs:
   part:
@@ -14,8 +31,15 @@ jobs:
         os: [ubuntu-24.04, windows-2025]
         part: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - if: inputs.code != ''
+        run: git checkout "$CODE" -- stonesoup_webgpu
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11.9'
@@ -24,7 +48,7 @@ jobs:
       - run: python -m pip install -r scripts/check_fixes.txt
       - run: python -m pip install --no-deps .
       - run: python -m pip freeze
-      - run: python scripts/check_fixes.py 5 --batch both --workers 4 --part ${{ matrix.part }}/8 --save part-${{ matrix.part }}.json
+      - run: python scripts/check_fixes.py "$EACH" $SEEDS --workers 4 --part ${{ matrix.part }}/8 --save part-${{ matrix.part }}.json
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.os }}-${{ matrix.part }}
@@ -49,4 +73,4 @@ jobs:
           path: parts
           merge-multiple: true
       - name: Add up the parts that ran on ${{ matrix.os }}
-        run: python scripts/check_fixes.py 5 --batch both --merge parts/*.json
+        run: python scripts/check_fixes.py "$EACH" $SEEDS --merge parts/*.json

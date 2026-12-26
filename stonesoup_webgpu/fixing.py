@@ -49,6 +49,13 @@ CHANGES = {
 # Fixed on the development settings of scripts/check_fixes.py before its held-out settings were run. The unit is
 # the natural logarithm of a likelihood ratio, summed over the scans that were not used for the size.
 MARGIN = 5.0  # How much better than no change, and than every rival, a fix must predict those scans
+# The same when nobody named the cause and every change is tried, and for a clock or shared offset that only the viewer
+# names. No wrong change got past 10.7 in 1,280 development runs.
+CLEAR = 20.0
+# A late clock moves each target along its own course. A shared offset and a clock offset are too much alike when one
+# does all but this part of what the other does. In development runs with targets on separate courses the part was 0.96
+# or more. With a late clock on targets that share a course it was mostly below 0.25.
+ALIKE = 0.5
 PATTERN = 3.0  # Beyond this many standard deviations, each miss still tells something about the next
 PEAK = 0.01  # Below this chance, the largest miss that is left is too large
 WORSE = 1.2  # A fix may not raise the position error by more than this factor. One run hardly shows less
@@ -579,7 +586,11 @@ class Fix:
     #: The first and last scan of the stretch with the alert, and the ``sensor_id`` concerned.
     scans: tuple = ()
     sensor: Any = None
+    #: Whether every change was tried, because the viewer named no cause for the alert.
+    searched: bool = False
     _tracks: tuple = field(default=(), repr=False)
+    _places: tuple = field(default=(), repr=False)  # The detections that the size was fitted on, and the others
+    _used: float = field(default=nan, repr=False)  # The share of the others that the changed tracker used
 
     @property
     def replays(self):
@@ -590,6 +601,8 @@ class Fix:
 
     def __str__(self):
         cause = f"likely cause '{self.cause}'" if self.cause else "no likely cause"
+        if self.cause and self.searched:
+            cause = f"cause '{self.cause}' found by trying each change, not named by the viewer"
         lines = [f"{self.before.name}, {cause}: {self.verdict}", f"  {self.reason}"]
         rows = [
             ("NIS/DOF", lambda s: f"{s.nis.ratio:.2f} {s.nis.verdict}"),
@@ -635,16 +648,22 @@ def _score(tracker, settings):
     return result, frames, log_[0], list(kept.values())
 
 
+def _alerts(frames):
+    """The scan and track of every overconfidence alert."""
+    return [
+        (i, row.id) for i, frame in enumerate(frames) for row in frame.tracks if row.flags & 1 and not row.flags & 2
+    ]
+
+
 def _alert(frames, updates, index, cause):
     """The cause to look at, its sensor, and the scans and detections of the stretch with its alert."""
     codes = {code: name for name, group in CAUSES.items() for code in group}
     named: list = []
-    alerts = []
+    alerts = _alerts(frames)
     for i, frame in enumerate(frames):
         found = (frame.blocks or {}).get("diag", bytes(len(frame.tracks)))
         for row, code in zip(frame.tracks, found):
             if row.flags & 1 and not row.flags & 2:
-                alerts.append((i, row.id))
                 if code in codes and cause in (None, codes[code]):
                     named.append((i, row.id, codes[code]))
     if not named and (cause is None or not alerts):
@@ -872,6 +891,79 @@ class _Study:
 
     def judge(self, cause):
         """The Fix for the cause that was asked for, or for the one the viewer names most."""
+        result = self._weigh(cause)
+        if result.cause is None and _alerts(self.frames):
+            return self.search()
+        result = self._settle(result)
+        if cause is None and result.verdict == EXPLAINS and result.cause in ("clock", "offset"):
+            if _lead(result) < CLEAR:
+                result.verdict = UNSURE
+                result.reason = f"The viewer names this cause, but another change fits nearly as well as the {NAMES[result.change.kind]}."
+            else:
+                self._doubt(result)
+        return result
+
+    def search(self):
+        """The Fix for an alert whose cause the viewer doesn't name: the one change that beats all others clearly."""
+        passed = []
+        for cause in CAUSES:
+            result = self._weigh(cause)
+            # Most changes fall here, before the whole run is scored again.
+            if result.change is not None and _lead(result) >= MARGIN:
+                result = self._settle(result)
+                if result.verdict == EXPLAINS:
+                    passed.append(result)
+        if len(passed) == 1 and _lead(passed[0]) >= CLEAR:
+            result = passed[0]
+            result.searched = True
+            self._doubt(result)
+            result.reason = f"The viewer names no cause for this alert, so each change was tried. {result.reason}"
+            return result
+        reason = "The viewer names no cause for this alert, so each change was tried. "
+        if len(passed) > 1:
+            reason += f"More than one passes: {', '.join(r.cause for r in passed)}."
+        else:
+            reason += "None is clearly better than all the others."
+        return Fix(None, UNSURE, reason, self.before, _tracks=((self.times, self.tracks),), searched=True)
+
+    def _doubt(self, result):
+        """Take back a clock or shared offset that nobody asked about when the scans can't tell what is off."""
+        if result.cause not in ("clock", "offset"):
+            return
+        if self._apart(result) < ALIKE:
+            result.verdict = UNSURE
+            result.reason = (
+                "A clock offset and a shared offset do nearly the same to these targets. Targets on other courses or "
+                "at other speeds would tell them apart."
+            )
+        elif result.cause == "clock" and len(self.sensors) > 1 and not all(isfinite(e) for e in result.errors):
+            result.verdict = UNSURE
+            result.reason = (
+                "A clock offset fits best, but without truth the scans can't tell which sensor's clock is off."
+            )
+
+    def _apart(self, result):
+        """The part of a shared offset that no clock offset can copy, or the reverse: 0 is a full copy and 1 is none."""
+        change = Change(result.change.kind, result.change.size, result.sensor, result.change.start)
+        run = self.attempt(change, result.scans[1] + 1)
+        speeds = list((self.settings["mapping"] or range(4))[1:4:2])
+        tracks: dict = {}
+        for place in sorted(p for half in result._places for p in half if p in run):
+            tracks.setdefault(run[place].track, []).append(run[place].state[speeds])
+        ways = np.array([np.mean(states, axis=0) for states in tracks.values()])
+        weights = np.array([len(states) for states in tracks.values()], dtype=float)
+        weights /= weights.sum()
+        power = float(weights @ (ways**2).sum(axis=1))
+        if not power:
+            return 1.0  # A clock offset does nothing to targets that stand still.
+        if change.kind == "clock":
+            return sqrt(float(weights @ ((ways - weights @ ways) ** 2).sum(axis=1)) / power)
+        size = np.array(change.size)
+        left = size - ways * (float(weights @ (ways @ size)) / power)
+        return sqrt(float(weights @ (left**2).sum(axis=1)) / float(size @ size))
+
+    def _weigh(self, cause):
+        """Fit the change for a cause and its rivals. A result without a change has no scans to judge one on."""
         reason = "The run has no alert with a known cause." if cause is None else "The run has no alert."
         result = Fix(cause, UNSURE, reason, self.before, _tracks=((self.times, self.tracks),))
         found = _alert(self.frames, self.updates, self.index, cause)
@@ -881,13 +973,14 @@ class _Study:
         places = [p for p in places if p in self.base]
         ranks = {scan: i for i, scan in enumerate(sorted({p[0] for p in places}))}
         fitted, judged = (tuple(p for p in places if ranks[p[0]] % 2 == half) for half in (0, 1))
+        result._places = fitted, judged
         result.unchanged = _nis(self.base, judged)
         if min(len(fitted), len(judged)) < MIN_UPDATES:
             result.reason = "The stretch with the alert has too few scored updates to fit a size and judge it."
             return result
         where = result.sensor, starts, result.scans[1] + 1, fitted, judged
         kinds = ("measurement", "process", "bearing", "range", "shift", "clock", "everything")
-        result.change, used, _ = self.candidate(CHANGES[result.cause], *where)
+        result.change, result._used, _ = self.candidate(CHANGES[result.cause], *where)
         result.rivals = [self.candidate(kind, *where)[0] for kind in kinds if kind != result.change.kind]
         for i, rival in enumerate(result.rivals):
             # Not for a kind that the sensor or its scans rule out.
@@ -897,6 +990,12 @@ class _Study:
                     twin = self._twin(result.change, result.sensor, result.scans[1] + 1, judged, both)
                     if twin is not None and (rival.problem or twin.gain > rival.gain):
                         result.rivals[i] = twin
+        return result
+
+    def _settle(self, result):
+        """Score the whole run with the change and give the verdict."""
+        if result.change is None:
+            return result
         if result.change.problem:
             result.reason = f"The size of the change can't be estimated: {result.change.problem}."
             return result
@@ -909,6 +1008,7 @@ class _Study:
         if isinstance(self.runs["after", change], Exception):
             result.reason = f"The changed tracker fails later in the run: {self.runs['after', change]}"
             return result
+        used, (fitted, judged) = result._used, result._places
         result.after, frames, _, tracks = self.runs["after", change]
         first, last = result.scans
         result.errors = tuple(_side("", part[first : last + 1], [], None).rmse for part in (self.frames, frames))
@@ -928,10 +1028,12 @@ def try_fix(tracker, truths=None, *, cause=None, **options):
     ``tracker`` is a new one with a ``detector``, as for ``monitor(compare=)``. The detector is read once and its
     scans are kept. The tracker itself never runs: every run is a copy of it on copies of those detections.
 
-    The cause is the one that the viewer names most often, or ``cause``: "turn" (more process noise), "offset",
-    "bearing" or "range" (the offset is taken off the detections from the scan where it starts), "clock" (the same
-    for their timestamps) or "noise" (more measurement noise). The size is fitted on every other scan of the stretch with the alert. The scans in between
-    judge it against no change, the other changes, and simply claiming more uncertainty everywhere.
+    The cause is the one that the viewer names most often. When there is an alert and it names none, each change is tried
+    and the result says so (``fix.searched``). It then needs a larger lead over all the others. Or pass ``cause``:
+    "turn" (more process noise), "offset", "bearing" or "range" (the offset is taken off the detections from the scan
+    where it starts), "clock" (the same for their timestamps) or "noise" (more measurement noise). The size is fitted on
+    every other scan of the stretch with the alert. The scans in between judge it against no change, the other changes,
+    and simply claiming more uncertainty everywhere.
 
     Takes the options of ``monitor()`` that describe the run, except ``compare``. Returns a Fix.
     """
@@ -1022,13 +1124,25 @@ def _noise_range(study, result):
     return exp(fine[int(np.argmax(profile))]), exp(fine[inside[0]]), exp(fine[inside[-1]])
 
 
+def _lead(result):
+    """How much better a change predicts the scans that judge it than no change and than its best rival."""
+    fix = result.change
+    if fix.problem:
+        return -inf
+    return fix.gain - max([0.0, *(r.gain for r in _ties(result))])
+
+
+def _ties(result):
+    """The rivals that a change must beat. More measurement noise is a part of more noise everywhere."""
+    both = "measurement", "everything"
+    return [r for r in result.rivals if not r.problem and (result.change.kind, r.kind) != both]
+
+
 def _judge(result, used, stays):
     fix, name = result.change, NAMES[result.change.kind]
     rivals = [r for r in result.rivals if not r.problem]
     best = max(rivals, key=lambda r: r.gain)
-    # More measurement noise is a part of more noise everywhere, so those two may tie.
-    ties = [r for r in rivals if (fix.kind, r.kind) != ("measurement", "everything")]
-    tied = max(ties, key=lambda r: r.gain, default=None)
+    tied = max(_ties(result), key=lambda r: r.gain, default=None)
     before, after = result.errors
     shift = next((r for r in result.rivals if r.kind == "shift"), None)
     if fix.kind == "clock" and shift is not None and shift.problem:
