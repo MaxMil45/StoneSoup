@@ -208,3 +208,19 @@ def test_offset_fit_refreshes_slopes_when_relinearizing():
     (fresh, _, _), _ = _fit_offset(attempt, attempt((0.0,)), places, [0.1], relinearize=True)
     assert abs(fresh[0] - 2.0) < 0.02
     assert abs(fresh[0] - 2.0) < abs(frozen[0] - 2.0)
+
+
+@pytest.mark.parametrize("curve, settles", [(2.0, True), (0.5, False)])
+def test_a_clock_fit_that_is_still_on_its_way_has_no_size(curve, settles):
+    # Far from the answer each step moves the offset by about ``curve`` seconds, so the answer is 12 or 48 steps away.
+    places = [(i, 0) for i in range(6)]
+
+    def attempt(size):
+        miss = np.array([curve * (1 - np.exp((24 - size[0]) / curve))])
+        return {p: Seen(miss, np.eye(1), miss, float(miss @ miss), 0.0, 0, np.zeros(4)) for p in places}
+
+    found, problem = _fit_offset(attempt, attempt((0.0,)), places, [0.01], 100.0)
+    if settles:
+        assert found[0][0] == pytest.approx(24, abs=0.1), problem
+    else:
+        assert found is None and "do not settle" in problem

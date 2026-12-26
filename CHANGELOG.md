@@ -18,6 +18,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Fixed
 
+- The clock fit of `try_fix()` no longer stops after six steps wherever it has got to. Rounding moves each step, so the same scans gave a clock offset of about 24 s on one computer and 23 s on another, and the shared offset led it by 3 or by 23, on either side of the 20 that decides. It now takes up to 20 steps and gives no size unless it has settled. In 112 simulated runs the verdicts stayed as they were.
 - When several tracks first alert together, `try_fix()` chooses the window and offset start by scan time. The order of tracks in a set could previously change the scores for a shared offset and a clock offset, and in one of the checked runs the verdict: a clock offset confirmed in 7 of 12 random orders is now "can't tell" in all of them. The saved example in `tests/test_detection_order.py` now passes.
 
 ## [0.3.0] - 2026-12-25

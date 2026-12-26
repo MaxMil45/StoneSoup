@@ -168,8 +168,8 @@ def test_the_lead_counts_no_change_and_leaves_out_what_was_not_tried(staged):
 
 
 def test_a_clock_and_a_shared_offset_are_not_told_apart_on_one_course(monkeypatch):
-    # A late clock in a formation, from the published trials. On two of three machines the shared offset leads the clock
-    # by 22.9 and on the third by 2.9, since the fit of the clock jumps with rounding. So the lead can't decide this.
+    # A late clock in a formation, from the published trials. The two do nearly the same to these targets, so however
+    # their lead comes out, it may not decide this.
     work = study(*make("late, formation", HELD_OUT[3], 800221))
     assert work.judge(None).verdict == UNSURE
     result = work._weigh("offset")
@@ -180,6 +180,30 @@ def test_a_clock_and_a_shared_offset_are_not_told_apart_on_one_course(monkeypatc
     monkeypatch.setattr(work, "_settle", lambda result: result)
     fix = work.judge(None)
     assert fix.verdict == UNSURE and "other courses" in fix.reason
+
+
+def test_rounding_does_not_change_the_clock_fit_or_the_verdict():
+    # The filter's numeric Jacobian is noisy, so changes near the last digit of a detection move every step of the fit.
+    # It once stopped after six steps wherever it was: about 24.2 s on one computer and 23.4 s on another, which
+    # moved the shared offset's lead over the clock from 3 to 23, on either side of the 20 that decides.
+    found = []
+    for nudge in (0, 1):
+        tracker, truths = make("late, formation", HELD_OUT[3], 800221)
+        rng = np.random.default_rng(nudge)
+        for _, scan in tracker.detector:
+            for detection in scan:
+                if nudge:
+                    vector = detection.state_vector.copy()
+                    for row in range(len(vector)):
+                        vector[row, 0] = type(vector[row, 0])(float(vector[row, 0]) * (1 + 1e-13 * rng.normal()))
+                    detection.state_vector = vector
+        work = study(tracker, truths)
+        result = work._weigh("clock")
+        assert work.judge(None).verdict == UNSURE
+        found.append((result.change.size[0], _lead(result)))
+    sizes, leads = np.array(found).T
+    assert sizes == pytest.approx(24.2, abs=0.2), found
+    assert np.all(np.abs(leads) < CLEAR / 2), found
 
 
 @pytest.mark.parametrize(

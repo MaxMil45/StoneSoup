@@ -64,6 +64,9 @@ FAILURES = (ArithmeticError, ValueError, np.linalg.LinAlgError)  # What a filter
 EPISODE = 10  # Scans without an alert that end the stretch being explained, the length of the ANIS window
 STEPS = 4.0  # The noise factors tried first are powers of this
 LARGEST = 4.0**9
+# Steps a clock fit may take. It starts at no offset and can be many scans from the answer, over ground where rounding
+# moves each step, so a small number ends part way on one computer and at the answer on another.
+CLOCK_STEPS = 20
 # The range of a confirmed noise factor. How often it held the true size was measured on simulated runs only, with
 # seeds that were not used to choose the method: 236 of 250 for measurement noise and 115 of 131 for process noise.
 HELD = {"measurement": 0.95, "process": 0.88}
@@ -493,12 +496,13 @@ def _fit_offset(attempt, base, places, steps, longest=None, *, relinearize=False
 
     ``longest`` is the largest clock offset to try. ``relinearize`` refreshes the finite-difference slopes when the
     offset moves or before stopping. ``crossings`` holds the clock offsets where shifted and unshifted scans swap.
+    A clock offset is returned only when the fit has settled on it.
     """
     slopes: dict = {}
     used: list = []
     size, here, far = np.zeros(len(steps)), base, True
     relinearize = relinearize or longest is not None
-    for _ in range(6 if relinearize else 3):
+    for _ in range(CLOCK_STEPS if longest is not None else 6 if relinearize else 3):
         # Refresh slopes on the first pass, after a large move on a nonlinear model, or before stopping if stale.
         recompute = not slopes or (relinearize and far)
         if recompute:
@@ -546,6 +550,9 @@ def _fit_offset(attempt, base, places, steps, longest=None, *, relinearize=False
         here = attempt(tuple(size))
         if not here:
             return None, "the changed tracker fails"
+    else:
+        if longest is not None:  # Part way there is not a size. Where it stops depends on rounding.
+            return None, "the scans do not settle its size"
     return tuple(tuple(float(x) for x in part) for part in (size, size - spread, size + spread)), ""
 
 
