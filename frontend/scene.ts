@@ -236,7 +236,7 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
   const showLabels = state.labelChoice ?? (!!trackLabels() && tracks.length <= 80);
   button("labels").ariaPressed = String(showLabels);
   let bracketed = 0;
-  function label(p: number[], text: string, key: string, id?: number, radius = 0, secondary = false, always = false, kind: LabelKind = "", priority?: number, keepOffscreen = false) {
+  function label(p: number[], text: string, key: string, id?: number, radius = 0, secondary = false, always = false, kind: LabelKind = "", priority?: number) {
     for (let i = 0; i < 3; i++) v[i] = p[i] - eye[i];
     const z = dot(v, forward);
     if (z <= 0) return;
@@ -260,7 +260,6 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
       oy: (cls === "selected" ? -29 : -18) - rOff,
       cls,
       priority: priority ?? (cls === "selected" ? 4 : cls === "real" ? 3 : secondary ? 0 : 1),
-      keepOffscreen,
     });
   }
   label([gridCentre[0], gridCentre[1] + 25 * step, 0], "N ↑", "axis:N");
@@ -280,14 +279,14 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
     if (state.touring) {
       const estimate = pos(focus.mean), error = Math.hypot(...truth.map((x, i) => x - estimate[i]));
       const apart = error > 0.2 * cam.range;
-      label(truth, "True position", "truth", undefined, apart ? 0 : -0.03 * cam.range, false, false, "real", 3, true);
-      if (apart) label(truth.map((x, i) => 0.9 * x + 0.1 * estimate[i]), Math.round(error) + " m off", "truth-err", undefined, -0.1 * cam.range, false, false, "real", 2, true);
-    } else label(truth, "✛ TRUTH", "truth", undefined, 0, false, false, "real", 3, true);
+      label(truth, "True position", "truth", undefined, apart ? 0 : -0.03 * cam.range, false, false, "real", 3);
+      if (apart) label(truth.map((x, i) => 0.9 * x + 0.1 * estimate[i]), Math.round(error) + " m off", "truth-err", undefined, -0.1 * cam.range, false, false, "real", 2);
+    } else label(truth, "✛ TRUTH", "truth", undefined, 0, false, false, "real", 3);
   }
   if (focus) {
     const center = pos(focus.mean);
     label(center, state.touring ? "Tracker's estimate" : nameOf(focus.id) + " · " + Math.round(center[2]) + " m",
-      "focus", focus.id, (state.touring && focus.flags & 1 ? 4.5 : 3) * Math.sqrt(eigen(focus.cov)[0]), false, false, "selected", 4, true);
+      "focus", focus.id, (state.touring && focus.flags & 1 ? 4.5 : 3) * Math.sqrt(eigen(focus.cov)[0]), false, false, "selected", 4);
   }
   for (const t of tracks) {
     ground[0] = p[0] = t.mean[0];

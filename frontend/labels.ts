@@ -10,7 +10,6 @@ export interface LabelSpec {
   cls?: LabelKind;
   color?: string;
   priority?: number; // 0 = secondary (dropped when crowded), >= 1 = primary
-  keepOffscreen?: boolean;
 }
 
 export interface PlacedLabel {
@@ -61,7 +60,8 @@ export function createLabelPlacer() {
       for (const { s, p: pri } of ordered) {
         const { x, y, text } = s;
         if (!text || !Number.isFinite(x) || !Number.isFinite(y)) continue;
-        if (!s.keepOffscreen && (x < -20 || x > vw + 20 || y < -20 || y > vh + 20)) continue;
+        // Never pin a label to the edge for something that is out of view.
+        if (x < -20 || x > vw + 20 || y < -20 || y > vh + 20) continue;
 
         const cls = s.cls ?? "";
         const lw = Math.min(Math.ceil(metrics.width(text, cls)), Math.floor(vw - 2 * PAD));

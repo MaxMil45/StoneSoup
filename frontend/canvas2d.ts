@@ -122,8 +122,8 @@ export function createCanvas2DRenderer(): ViewerRenderer {
       const meta = state.recorded ? state.fileMetadata : state.liveMetadata;
       const origin = parseOrigin(meta.origin);
       const labelSpecs: LabelSpec[] = [];
-      const addLabel = (key: string, text: string, x: number, y: number, ox = 0, oy = 0, cls: LabelKind = "track", priority = 0, color?: string, keepOffscreen = false) =>
-        labelSpecs.push({ key, text, x, y, ox, oy, cls, priority, color, keepOffscreen });
+      const addLabel = (key: string, text: string, x: number, y: number, ox = 0, oy = 0, cls: LabelKind = "track", priority = 0, color?: string) =>
+        labelSpecs.push({ key, text, x, y, ox, oy, cls, priority, color });
       if (origin) {
         const box = { xmin: minE, xmax: maxE, ymin: minN, ymax: maxN };
         const degStep = graticuleStep(box, origin.lat);
@@ -280,12 +280,12 @@ export function createCanvas2DRenderer(): ViewerRenderer {
           ctx.moveTo(tx, ty - 6);
           ctx.lineTo(tx, ty + 6);
           ctx.stroke();
-          addLabel("truth", state.touring ? "True position" : "✛ TRUTH", tx, ty, 17, -19, "selected", 3, truthColor, true);
+          addLabel("truth", state.touring ? "True position" : "✛ TRUTH", tx, ty, 17, -19, "selected", 3, truthColor);
         }
 
         if (isSelected) {
           addLabel("focus", state.touring ? "Tracker's estimate" : `${clean(nameOf(t.id))} · ${Math.round(t.mean[4])} m`,
-            x, y, 9, state.touring ? -45 : -11, "selected", 4, undefined, true);
+            x, y, 9, state.touring ? -45 : -11, "selected", 4);
         } else if (showLabels) {
           addLabel("t:" + t.id, clean(nameOf(t.id)), x, y, 6, -6);
         }

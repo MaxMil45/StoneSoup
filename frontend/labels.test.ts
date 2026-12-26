@@ -41,9 +41,9 @@ describe("label placement", () => {
     const placer = createLabelPlacer();
     const placed = placer.place(
       [
-        { key: "focus", text: "Tracker's estimate", x: 640, y: 400, ox: 9, oy: -45, cls: "selected", priority: 4, keepOffscreen: true },
-        { key: "truth", text: "True position", x: 640, y: 400, ox: 17, oy: -19, cls: "selected", priority: 3, keepOffscreen: true },
-        { key: "err", text: "25 m off", x: 640, y: 400, ox: 10, oy: -18, cls: "real", priority: 2, keepOffscreen: true },
+        { key: "focus", text: "Tracker's estimate", x: 640, y: 400, ox: 9, oy: -45, cls: "selected", priority: 4 },
+        { key: "truth", text: "True position", x: 640, y: 400, ox: 17, oy: -19, cls: "selected", priority: 3 },
+        { key: "err", text: "25 m off", x: 640, y: 400, ox: 10, oy: -18, cls: "real", priority: 2 },
       ],
       1280,
       800,
@@ -77,13 +77,21 @@ describe("label placement", () => {
     ];
     for (const [x, y] of corners) {
       const placed = placer.place(
-        [{ key: "long", text: "A".repeat(80), x, y, cls: "selected", keepOffscreen: true }],
+        [{ key: "long", text: "A".repeat(80), x, y, cls: "selected" }],
         390,
         844,
       );
       expect(placed).toHaveLength(1);
       assertClean(placed, 390, 844);
     }
+  });
+
+  it("leaves out labels for things that are out of view", () => {
+    const placer = createLabelPlacer();
+    const at = (x: number, y: number) =>
+      placer.place([{ key: "truth", text: "True position", x, y, cls: "selected", priority: 3 }], 800, 600);
+    for (const [x, y] of [[-200, 300], [1000, 300], [400, -200], [400, 800]]) expect(at(x, y)).toEqual([]);
+    expect(at(799, 300)).toHaveLength(1);
   });
 
   it("keeps the previous close slot across frames to avoid jumping", () => {
