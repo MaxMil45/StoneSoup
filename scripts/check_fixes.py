@@ -1,17 +1,28 @@
-"""Seeded trials of try_fix(). --tune uses the development settings and seeds.
+"""Seeded trials of try_fix(), with two separate results.
 
-A number sets the trials per case and setting, --case NAME runs one case and -v prints every verdict.
+1. Asked about a change: every cause is forced in turn, right or wrong, as a user who guesses would. This says how
+   often the right change is confirmed when someone asks about it.
+2. The viewer picks the cause: try_fix() without a cause takes the one the viewer names most often. This says what
+   happens when nobody knows the answer beforehand. Each trial ends in exactly one of four ways: the right change
+   confirmed, a wrong one confirmed, a cause named but not confirmed, or no cause named (a miss, if there is a fault).
 
-Every run has 42 scans and goes wrong at scan 14. "viewer" takes the cause that the viewer names. The other rows
-force each cause in turn, right or wrong, as a user who guesses would. The thresholds in stonesoup_webgpu/fixing.py
-were fixed before the held-out settings below were first run. "wrong" counts a trial in which a change that is not
-the right one was confirmed. In the cases with a late clock and no right change the scans can't tell a clock from a
-shared offset, so confirming either one is wrong. A late target is reported at its true delayed position x(t - tau).
+    python scripts/check_fixes.py                  a quick look: 1 trial per case and setting of the first batch
+    python scripts/check_fixes.py 5 --batch both   both published tables: 5 trials each, seeds 700000+ and 800000+
+
+--case NAME runs one case, --tune uses the development settings and seeds, and -v prints every verdict. --part 1/4
+runs a quarter of the trials and --save FILE keeps the results. --merge FILES, with the same number, batch and case,
+adds saved parts up without running anything and refuses parts that are missing, repeated or from other trials.
+
+Every run has 42 scans and goes wrong at scan 14. The thresholds in stonesoup_webgpu/fixing.py were fixed before the
+held-out settings below were first run. "wrong" counts a trial in which a change that is not the right one was
+confirmed. In the cases with a late clock and no right change the scans can't tell a clock from a shared offset, so
+confirming either one is wrong. A late target is reported at its true delayed position x(t - tau).
 """
 
+import argparse
+import json
 import os
-import sys
-from collections import Counter, defaultdict
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta
 from functools import lru_cache
@@ -48,6 +59,9 @@ HELD_OUT = [
     (0.4, 6, 2, 0.3, 40, 1500, 5000, None),
     (1.6, 50, 3, 0.8, 180, 9000, 30000, None),
 ]
+# The first seed of each published batch. Both use the held-out settings.
+BATCHES = {"first": 700_000, "second": 800_000}
+TUNE_SEED = 10_000
 # The change that is right (None: no change is), and what goes wrong.
 CASES = {
     "healthy 1": (None, dict(n=1)),
@@ -208,16 +222,23 @@ def scenario(
 
 
 def trial(job):
-    """The verdict for the cause that the viewer names, and for every cause a user could ask about."""
-    name, seed, setting = job
+    """One record for the cause that the viewer names, and one for every cause a user could ask about."""
+    batch, name, seed, place = job
+    setting = (TUNE if batch == "tune" else HELD_OUT)[place]
     tracker, truths = scenario(seed, setting, **CASES[name][1])
     study = _Study(tracker, truths, dict(truth_gate=1e6))
     out = []
-    for cause in (None, *CAUSES):
-        if setting[0] or cause not in ("bearing", "range"):
-            fix = study.judge(cause)
-            out.append((cause, fix.cause, fix.verdict, fix.reason, [f"{c} pattern {c.pattern:.1f} peak {c.peak:.1g}" for c in (fix.change, *fix.rivals) if c], fix.sensor, fix.change, *fix.errors))
-    return job, out
+    for asked in (None, *CAUSES):
+        if setting[0] or asked not in ("bearing", "range"):
+            fix = study.judge(asked)
+            right = fix.cause is not None and CHANGES[fix.cause] == CASES[name][0] and fix.sensor in (None, "one")
+            record = dict(batch=batch, case=name, seed=seed, setting=place, asked=asked, found=fix.cause, right=right)
+            record.update(verdict=fix.verdict, reason=fix.reason, change=str(fix.change), errors=fix.errors)
+            record["tried"] = [f"{c} pattern {c.pattern:.1f} peak {c.peak:.1g}" for c in (fix.change, *fix.rivals) if c]
+            if fix.verdict == EXPLAINS and right and fix.cause == "clock":
+                record["clock"] = fix.change.size[0], fix.change.low[0], fix.change.high[0], lateness(name, setting)
+            out.append(record)
+    return out
 
 
 def lateness(name, setting):
@@ -226,52 +247,171 @@ def lateness(name, setting):
     return CASES[name][1].get("late", 0) * (np.radians(sb) * (low + high) / 2 if sb else sr) / speed
 
 
-def main():
-    tune = "--tune" in sys.argv
-    settings = TUNE if tune else HELD_OUT
-    each = next((int(a) for a in sys.argv[1:] if a.isdigit()), 1)
-    only = sys.argv[sys.argv.index("--case") + 1] if "--case" in sys.argv else None
-    jobs = [
-        (name, (10_000 if tune else 700_000) + 100 * i + k, setting)
+def plan(batches, each, only=None):
+    """The trials as (batch, case, seed, number of the setting)."""
+    return [
+        (batch, name, (TUNE_SEED if batch == "tune" else BATCHES[batch]) + 100 * i + k, place)
+        for batch in batches
         for i in range(each)
         for k, (name, (right, _)) in enumerate(CASES.items())
-        for setting in settings
+        for place, setting in enumerate(TUNE if batch == "tune" else HELD_OUT)
         if only in (None, name) and (setting[0] or right not in ("bearing", "range"))
     ]
-    table: dict = defaultdict(Counter)
-    wrong, sizes = [], []
-    with ProcessPoolExecutor(min(10, max(1, (os.cpu_count() or 2) // 2))) as pool:
-        for (name, seed, setting), rows in pool.map(trial, jobs):
-            for cause, found, verdict, reason, tried, sensor, change, *errors in rows:
-                right = found is not None and CHANGES[found] == CASES[name][0] and sensor in (None, "one")
-                kind = "viewer" if cause is None else "right" if right else "wrong"
-                count = table[name, kind]
-                count["trials"] += 1
-                count["no alert"] += not tried
-                count["explains"] += verdict == EXPLAINS
-                count["hides"] += verdict == HIDES
-                count["unsure"] += bool(tried) and verdict not in (EXPLAINS, HIDES)
-                if verdict == EXPLAINS and not right:
-                    count["wrong"] += 1
-                    wrong.append((name, settings.index(setting), seed, cause, found, *tried))
-                if verdict == EXPLAINS and right and found == "clock" and cause is not None:
-                    sizes.append((change.size[0], change.low[0], change.high[0], lateness(name, setting)))
-                if "-v" in sys.argv:
-                    print(name, settings.index(setting), seed, cause, found, verdict, reason, change, *tried, *errors, sep=" | ")
-    heads = ("trials", "no alert", "explains", "hides", "unsure", "wrong")
-    print(f"{'case':16} {'cause':7}", *(f"{h:>8}" for h in heads))
-    totals: dict = defaultdict(Counter)
-    for (_, kind), count in table.items():
-        totals["total", kind].update(count)
-    for (name, kind), count in [*table.items(), *totals.items()]:
-        print(f"{name:16} {kind:7}", *(f"{count[h]:8}" for h in heads))
+
+
+ASKED = ("trials", "no alert", "explains", "hides", "unsure", "wrong")
+VIEWER = ("trials", "right", "wrong", "not confirmed", "none named")
+GROUPS = ("fault, one right change", "fault, no right change", "healthy")
+
+
+def group(case):
+    """Whether a case has a fault, and whether one of the changes is right for it."""
+    return GROUPS[2] if case.startswith("healthy") else GROUPS[CASES[case][0] is None]
+
+
+def ending(record):
+    """How a trial ended: a column of the first table, or of the second when the viewer picked the cause."""
+    if record["asked"] is None:
+        if record["found"] is None:
+            return "none named"
+        return "not confirmed" if record["verdict"] != EXPLAINS else "right" if record["right"] else "wrong"
+    if not record["tried"]:
+        return "no alert"
+    return {EXPLAINS: "explains", HIDES: "hides"}.get(record["verdict"], "unsure")
+
+
+def count(records):
+    """Both tables: {(case, kind): counts} for the forced causes and {case: counts} for the viewer's own."""
+    asked: dict = {}
+    viewer: dict = {}
+    for r in records:
+        if r["asked"] is None:
+            row = viewer.setdefault(r["case"], Counter())
+        else:
+            row = asked.setdefault((r["case"], "right" if r["right"] else "wrong"), Counter())
+            row["wrong"] += r["verdict"] == EXPLAINS and not r["right"]
+        row["trials"] += 1
+        row[ending(r)] += 1
+    return asked, viewer
+
+
+def share(part, whole):
+    return f"{part:,} of {whole:,}" + (f" ({part / whole:.1%})" if whole else "")
+
+
+def report(records, title, cases=True):
+    """Print both tables, or only their totals."""
+    asked, viewer = count(records)
+    totals = {kind: sum((c for (_, k), c in asked.items() if k == kind), Counter()) for kind in ("right", "wrong")}
+    healthy = sum((c for (case, _), c in asked.items() if group(case) == "healthy"), Counter())
+    print(f"\n{title}\n\n1. Asked about a change (each cause forced in turn)")
+    print(f"{'case':24} {'asked':7}", *(f"{h:>8}" for h in ASKED))
+    rows = [(*key, row) for key, row in asked.items()] if cases else []
+    rows += [("total", kind, totals[kind]) for kind in totals] + [("healthy only", "wrong", healthy)]
+    for name, kind, row in rows:
+        print(f"{name:24} {kind:7}", *(f"{row[h]:8}" for h in ASKED))
+    print("\n2. The viewer picks the cause")
+    print(f"{'case':24}", *(f"{h:>13}" for h in VIEWER))
+    groups = [(g, sum((c for case, c in viewer.items() if group(case) == g), Counter())) for g in GROUPS]
+    for name, row in [*(viewer.items() if cases else ()), *groups, ("all", sum(viewer.values(), Counter()))]:
+        print(f"{name:24}", *(f"{row[h]:13}" for h in VIEWER))
+    faults = groups[0][1]
+    print(f"\nAsked about the right change: confirmed in {share(totals['right']['explains'], totals['right']['trials'])}.")
+    print(f"Asked about a wrong change: confirmed in {share(totals['wrong']['wrong'], totals['wrong']['trials'])}.")
+    print(
+        f"Viewer picks the cause, faults with one right change: right confirmed in "
+        f"{share(faults['right'], faults['trials'])}, wrong confirmed in {faults['wrong']}, "
+        f"named but not confirmed in {faults['not confirmed']}, none named in {faults['none named']}."
+    )
+    sizes = [r["clock"] for r in records if "clock" in r and r["asked"] is not None]
     if sizes:
         size, low, high, true = np.array(sizes).T
         print(
             f"Clock offsets confirmed: {len(size)}, sign right {np.sum(size * true > 0)}, in the 95% range "
             f"{np.sum((low < true) & (true < high))}, median error {np.median(np.abs(size / true - 1)):.1%}"
         )
-    print("Wrongly confirmed (case, setting, seed, cause asked for, cause, changes tried)", *wrong[:30], sep="\n")
+    if cases:
+        wrong = [r for r in records if r["verdict"] == EXPLAINS and not r["right"]]
+        print(f"Wrongly confirmed: {len(wrong)} (case, setting, seed, cause asked for, cause, changes tried)")
+        for r in wrong[:30]:
+            print((r["case"], r["setting"], r["seed"], r["asked"] or "viewer", r["found"], *r["tried"]))
+
+
+def merge(paths, jobs):
+    """The records of saved parts, which must be the planned trials, each once."""
+    records = []
+    for path in paths:
+        with open(path, encoding="utf8") as file:
+            records += json.load(file)
+    # Every trial has one record in which the viewer picked the cause.
+    found = Counter((r["batch"], r["case"], r["seed"], r["setting"]) for r in records if r["asked"] is None)
+    planned = set(jobs)
+    missing, extra = len(planned - set(found)), len(set(found) - planned)
+    if repeated := sum(n - 1 for n in found.values()):
+        raise SystemExit(f"{repeated} trials are in the saved parts more than once.")
+    if missing or extra:
+        raise SystemExit(f"The saved parts lack {missing} of the {len(planned)} trials and have {extra} others.")
+    order = {job: i for i, job in enumerate(jobs)}
+    return sorted(records, key=lambda r: order[r["batch"], r["case"], r["seed"], r["setting"]])
+
+
+def whole(least):
+    def read(text):
+        if not text.isdigit() or int(text) < least:
+            raise argparse.ArgumentTypeError(f"{text!r} is not a whole number from {least} up")
+        return int(text)
+
+    return read
+
+
+def part(text):
+    """'2/5' as (2, 5)."""
+    one, _, of = text.partition("/")
+    if not (one.isdigit() and of.isdigit() and 1 <= int(one) <= int(of)):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a part such as 2/5")
+    return int(one), int(of)
+
+
+def options(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("each", nargs="?", type=whole(0), default=1, help="trials per case and setting (default 1)")
+    seeds = parser.add_mutually_exclusive_group()
+    seeds.add_argument("--batch", choices=(*BATCHES, "both"), default="first", help="published seeds (default first)")
+    seeds.add_argument("--tune", action="store_true", help="the development settings and seeds")
+    parser.add_argument("--case", choices=CASES, metavar="NAME", help="one case: " + ", ".join(CASES))
+    parser.add_argument("-v", action="store_true", help="print every verdict")
+    parser.add_argument("--workers", type=whole(1), default=min(10, max(1, (os.cpu_count() or 2) // 2)))
+    parser.add_argument("--part", type=part, default=(1, 1), metavar="K/N", help="run part K of N")
+    parser.add_argument("--save", metavar="FILE", help="keep the results for --merge")
+    parser.add_argument("--merge", nargs="+", metavar="FILE", help="add up saved parts instead of running")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = options(argv)
+    batches = ["tune"] if args.tune else list(BATCHES) if args.batch == "both" else [args.batch]
+    jobs = plan(batches, args.each, args.case)
+    if args.merge:
+        records = merge(args.merge, jobs)
+    else:
+        jobs = jobs[args.part[0] - 1 :: args.part[1]]
+        with ProcessPoolExecutor(args.workers) as pool:
+            records = [r for rows in pool.map(trial, jobs) for r in rows]
+    if args.v:
+        for r in records:
+            print(*(r[k] for k in ("case", "setting", "seed", "asked", "found", "verdict", "reason", "change")), *r["tried"], *r["errors"], sep=" | ")
+    if args.save:
+        with open(args.save, "w", encoding="utf8") as file:
+            json.dump(records, file)
+    if not records:
+        print("No trials were run.")
+        return
+    for batch in batches:
+        seed = TUNE_SEED if batch == "tune" else BATCHES[batch]
+        chosen = [r for r in records if r["batch"] == batch]
+        report(chosen, f"{'Development' if batch == 'tune' else batch.capitalize()} batch, seeds from {seed}")
+    if len(batches) > 1:
+        report(records, "Both batches", cases=False)
 
 
 if __name__ == "__main__":
