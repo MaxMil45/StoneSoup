@@ -6,12 +6,15 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
+- `try_fix()` without a `cause` tries every change when there is an alert and the viewer names no cause for it. It confirms one only when that one passes alone and leads all the others by 20, and says that it was found that way (`fix.searched`). In 1,360 simulated runs with one right change it confirmed it in 1,003, against 381 before, and never a wrong one. In 400 healthy runs and runs that no change is right for it confirmed nothing. Such a call now takes about as long as one with a named cause: 4.3 s on average in these runs, against 1.0 s before.
+- `scripts/check_fixes.py` has a third and a fourth batch of seeds and `--batch all`, and the **Fix tables** workflow can also run development seeds or older code.
 - `scripts/check_fixes.py --batch first|second|both` runs either published batch of `try_fix()` trials or both, and `--part`, `--save` and `--merge` split the work. A second table counts what happens when the viewer picks the cause: right, wrong, not confirmed or none named. The quick look without options is as before. `scripts/check_fixes.txt` pins the versions, and the **Fix tables** workflow runs both batches with them on Ubuntu and Windows when started by hand.
 - The aircraft sample says what its fewer alerts cost: how much the position uncertainty grew, and that without known faults fewer alerts don't prove the change right.
 
 ### Changed
 
-- `docs/monitor.md` says that the 583 of 669 confirmations of 0.3.0 came from asking about the right change. Measured again from a clean checkout this is 579 on Ubuntu and 582 on Windows, with 9 and 8 wrong ones of 3,811 instead of 8. A few runs are so close to a limit that rounding most likely decides them. When the viewer picks the cause, the right change is confirmed in 196 of 680 runs with such a fault and a wrong one in none.
+- Without a `cause`, `try_fix()` no longer confirms a clock or shared offset when the targets' courses are too much alike to tell the two apart, or a clock offset beside other sensors without truth. Answers with a `cause` are as before.
+- `docs/monitor.md` says that the 583 of 669 confirmations of 0.3.0 came from asking about the right change. Measured again from a clean checkout this is 579 on Ubuntu and 582 on Windows, with 9 and 8 wrong ones of 3,811 instead of 8. A few runs are so close to a limit that rounding most likely decides them.
 
 ### Fixed
 
