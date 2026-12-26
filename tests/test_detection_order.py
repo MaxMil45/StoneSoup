@@ -1,10 +1,4 @@
-"""KNOWN ISSUE: the scores that try_fix() gives to rival changes can depend on the order of the detections in a scan.
-
-Detections and tracks are handed around in Python sets, which iterate in the order of their hashes. Those are memory
-addresses, so the order differs from run to run. Here both get fixed hashes, so that a shuffle is repeatable and is the
-only difference. When several tracks start to alert on the same scan, the first one in that order decides from which
-scan an offset is tried, and so what the shared offset and the clock score as rivals.
-"""
+"""Vary set order reproducibly by giving tracks and detections controlled hashes."""
 
 import itertools
 import random
@@ -67,7 +61,6 @@ def test_one_order_gives_one_set_of_scores_and_a_shuffle_keeps_the_verdict(fixes
     assert shuffled.change.gain == pytest.approx(first.change.gain, abs=1e-6)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="known issue: rival scores depend on the detection order")
 def test_the_order_of_detections_does_not_change_a_score(fixes):
     first, _, shuffled = fixes
     assert gains(shuffled) == pytest.approx(gains(first), abs=1e-6)
