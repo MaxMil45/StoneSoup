@@ -52,6 +52,10 @@ MARGIN = 5.0  # How much better than no change, and than every rival, a fix must
 # The same when nobody named the cause and every change is tried, and for a clock or shared offset that only the viewer
 # names. No wrong change got past 10.7 in 1,280 development runs.
 CLEAR = 20.0
+# A late clock moves each target along its own course. A shared offset and a clock offset are too much alike when one
+# does all but this part of what the other does. In development runs with targets on separate courses the part was 0.96
+# or more. With a late clock on targets that share a course it was mostly below 0.25.
+ALIKE = 0.5
 PATTERN = 3.0  # Beyond this many standard deviations, each miss still tells something about the next
 PEAK = 0.01  # Below this chance, the largest miss that is left is too large
 WORSE = 1.2  # A fix may not raise the position error by more than this factor. One run hardly shows less
@@ -896,7 +900,7 @@ class _Study:
                 result.verdict = UNSURE
                 result.reason = f"The viewer names this cause, but another change fits nearly as well as the {NAMES[result.change.kind]}."
             else:
-                self._whose(result)
+                self._doubt(result)
         return result
 
     def search(self):
@@ -912,7 +916,7 @@ class _Study:
         if len(passed) == 1 and _lead(passed[0]) >= CLEAR:
             result = passed[0]
             result.searched = True
-            self._whose(result)
+            self._doubt(result)
             result.reason = f"The viewer names no cause for this alert, so each change was tried. {result.reason}"
             return result
         reason = "The viewer names no cause for this alert, so each change was tried. "
@@ -922,13 +926,41 @@ class _Study:
             reason += "None is clearly better than all the others."
         return Fix(None, UNSURE, reason, self.before, _tracks=((self.times, self.tracks),), searched=True)
 
-    def _whose(self, result):
-        """Without truth nothing tells which of several sensors has the clock that is off."""
-        if result.cause == "clock" and len(self.sensors) > 1 and not all(isfinite(e) for e in result.errors):
+    def _doubt(self, result):
+        """Take back a clock or shared offset that nobody asked about when the scans can't tell what is off."""
+        if result.cause not in ("clock", "offset"):
+            return
+        if self._apart(result) < ALIKE:
+            result.verdict = UNSURE
+            result.reason = (
+                "A clock offset and a shared offset do nearly the same to these targets. Targets on other courses or "
+                "at other speeds would tell them apart."
+            )
+        elif result.cause == "clock" and len(self.sensors) > 1 and not all(isfinite(e) for e in result.errors):
             result.verdict = UNSURE
             result.reason = (
                 "A clock offset fits best, but without truth the scans can't tell which sensor's clock is off."
             )
+
+    def _apart(self, result):
+        """The part of a shared offset that no clock offset can copy, or the reverse: 0 is a full copy and 1 is none."""
+        change = Change(result.change.kind, result.change.size, result.sensor, result.change.start)
+        run = self.attempt(change, result.scans[1] + 1)
+        speeds = list((self.settings["mapping"] or range(4))[1:4:2])
+        tracks: dict = {}
+        for place in sorted(p for half in result._places for p in half if p in run):
+            tracks.setdefault(run[place].track, []).append(run[place].state[speeds])
+        ways = np.array([np.mean(states, axis=0) for states in tracks.values()])
+        weights = np.array([len(states) for states in tracks.values()], dtype=float)
+        weights /= weights.sum()
+        power = float(weights @ (ways**2).sum(axis=1))
+        if not power:
+            return 1.0  # A clock offset does nothing to targets that stand still.
+        if change.kind == "clock":
+            return sqrt(float(weights @ ((ways - weights @ ways) ** 2).sum(axis=1)) / power)
+        size = np.array(change.size)
+        left = size - ways * (float(weights @ (ways @ size)) / power)
+        return sqrt(float(weights @ (left**2).sum(axis=1)) / float(size @ size))
 
     def _weigh(self, cause):
         """Fit the change for a cause and its rivals. A result without a change has no scans to judge one on."""
@@ -997,10 +1029,11 @@ def try_fix(tracker, truths=None, *, cause=None, **options):
     scans are kept. The tracker itself never runs: every run is a copy of it on copies of those detections.
 
     The cause is the one that the viewer names most often. When there is an alert and it names none, each change is tried
-    and the result says so (``fix.searched``). It then needs a larger lead over all the others. Or pass ``cause``: "turn" (more process noise), "offset",
-    "bearing" or "range" (the offset is taken off the detections from the scan where it starts), "clock" (the same
-    for their timestamps) or "noise" (more measurement noise). The size is fitted on every other scan of the stretch with the alert. The scans in between
-    judge it against no change, the other changes, and simply claiming more uncertainty everywhere.
+    and the result says so (``fix.searched``). It then needs a larger lead over all the others. Or pass ``cause``:
+    "turn" (more process noise), "offset", "bearing" or "range" (the offset is taken off the detections from the scan
+    where it starts), "clock" (the same for their timestamps) or "noise" (more measurement noise). The size is fitted on
+    every other scan of the stretch with the alert. The scans in between judge it against no change, the other changes,
+    and simply claiming more uncertainty everywhere.
 
     Takes the options of ``monitor()`` that describe the run, except ``compare``. Returns a Fix.
     """

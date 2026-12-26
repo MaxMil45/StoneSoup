@@ -7,7 +7,7 @@ on:
         description: The trials to run, as options of the script
         type: choice
         default: --batch all
-        options: ['--batch all', '--batch both', '--batch third', '--tune']
+        options: ['--batch all', '--batch both', '--batch third', '--batch fourth', '--tune']
       each:
         description: Trials per case and setting
         default: '5'

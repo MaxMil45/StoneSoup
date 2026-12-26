@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 from stonesoup.types.groundtruth import GroundTruthPath, GroundTruthState
 
-from scripts.check_fixes import CASES, TUNE, scenario
+from scripts.check_fixes import CASES, HELD_OUT, TUNE, scenario
 from stonesoup_webgpu import record, try_fix
-from stonesoup_webgpu.fixing import CLEAR, EXPLAINS, UNSURE, Candidate, _alerts, _lead, _Study
+from stonesoup_webgpu.fixing import ALIKE, CLEAR, EXPLAINS, UNSURE, Candidate, _alerts, _lead, _Study
 from stonesoup_webgpu.reader import open_session
 
 LINEAR, RADAR, _ = TUNE
@@ -150,18 +150,48 @@ def staged(monkeypatch):
 
 
 def test_two_changes_that_tie_are_not_told_apart(staged):
-    fix = staged({"turn": (100, 50), "offset": (100, 50)})
-    assert fix.verdict == UNSURE and fix.cause is None and "turn, offset" in fix.reason
+    fix = staged({"turn": (100, 50), "range": (100, 50)})
+    assert fix.verdict == UNSURE and fix.cause is None and "turn, range" in fix.reason
     assert fix.change is None and "no likely cause" in str(fix)
-    fix = staged({"offset": (100, 100 - CLEAR + 0.1)})
+    fix = staged({"range": (100, 100 - CLEAR + 0.1)})
     assert fix.verdict == UNSURE and "clearly better" in fix.reason
-    assert staged({"offset": (100, 100 - CLEAR)}).verdict == EXPLAINS
+    assert staged({"range": (100, 100 - CLEAR)}).verdict == EXPLAINS
 
 
 def test_the_lead_counts_no_change_and_leaves_out_what_was_not_tried(staged):
-    fix = staged({"offset": (40, -200)})
+    fix = staged({"range": (40, -200)})
     assert _lead(fix) == 40
     fix.rivals = [Candidate("clock", problem="none")]
     assert _lead(fix) == 40
     fix.change.problem = "no size"
     assert _lead(fix) == -np.inf
+
+
+def test_a_clock_and_a_shared_offset_are_not_told_apart_on_one_course(monkeypatch):
+    # A late clock in a formation, from the published trials. On two of three machines the shared offset leads the clock
+    # by 22.9 and on the third by 2.9, since the fit of the clock jumps with rounding. So the lead can't decide this.
+    work = study(*make("late, formation", HELD_OUT[3], 800221))
+    assert work.judge(None).verdict == UNSURE
+    result = work._weigh("offset")
+    assert work._apart(result) < ALIKE / 2
+    result.verdict = EXPLAINS
+    result.rivals = []
+    monkeypatch.setattr(work, "_weigh", lambda cause: result)
+    monkeypatch.setattr(work, "_settle", lambda result: result)
+    fix = work.judge(None)
+    assert fix.verdict == UNSURE and "other courses" in fix.reason
+
+
+@pytest.mark.parametrize(
+    ("name", "cause", "low", "high"),
+    [
+        ("late, formation", "offset", 0, ALIKE / 2),
+        ("late, formation", "clock", 0, ALIKE / 2),
+        ("late, 1 target", "clock", 0, 1e-9),
+        ("shift 10 sd", "offset", 0.9, 1),
+        ("late clock", "clock", 0.9, 1),
+    ],
+)
+def test_how_much_a_clock_and_a_shared_offset_differ(name, cause, low, high):
+    work = study(*make(name, LINEAR, 10000 + list(CASES).index(name)))
+    assert low <= work._apart(work._weigh(cause)) <= high + 1e-9

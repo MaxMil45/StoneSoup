@@ -8,7 +8,7 @@
    The same is counted once more without truth, which leaves out the check of the position error.
 
     python scripts/check_fixes.py                  a quick look: 1 trial per case and setting of the first batch
-    python scripts/check_fixes.py 5 --batch all    the published tables: 5 trials each, seeds 700000+, 800000+ and 900000+
+    python scripts/check_fixes.py 5 --batch all    the published tables: 5 trials each, all four batches of seeds (BATCHES)
 
 --case NAME runs one case, --tune uses the development settings and seeds, and -v prints every verdict. --part 1/4
 runs a quarter of the trials and --save FILE keeps the results. --merge FILES, with the same number, batch and case,
@@ -62,7 +62,7 @@ HELD_OUT = [
     (1.6, 50, 3, 0.8, 180, 9000, 30000, None),
 ]
 # The first seed of each published batch. All use the held-out settings.
-BATCHES = {"first": 700_000, "second": 800_000, "third": 900_000}
+BATCHES = {"first": 700_000, "second": 800_000, "third": 900_000, "fourth": 1_000_000}
 SEVERAL = {"both": ["first", "second"], "all": list(BATCHES)}
 TUNE_SEED = 10_000
 # The change that is right (None: no change is), and what goes wrong.
