@@ -6,6 +6,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
+- The report of `try_fix()` says how much position uncertainty each run claims, in metres, over the track-scans where both used the same detection, with the position error of those with truth or a note that there is no truth. `fix.matched` has the numbers.
 - `try_fix()` without a `cause` tries every change when there is an alert and the viewer names no cause for it. It confirms one only when that one passes alone and leads all the others by 20, and says that it was found that way (`fix.searched`). In 1,360 simulated runs with one right change it confirmed it in 1,003, against 381 before, and never a wrong one. In 400 healthy runs and runs that no change is right for it confirmed nothing. Such a call now takes about as long as one with a named cause: 4.3 s on average in these runs, against 1.0 s before.
 - `scripts/check_fixes.py` has a third and a fourth batch of seeds and `--batch all`, and the **Fix tables** workflow can also run development seeds or older code.
 - `scripts/check_fixes.py --batch first|second|both` runs either published batch of `try_fix()` trials or both, and `--part`, `--save` and `--merge` split the work. A second table counts what happens when the viewer picks the cause: right, wrong, not confirmed or none named. The quick look without options is as before. `scripts/check_fixes.txt` pins the versions, and the **Fix tables** workflow runs both batches with them on Ubuntu and Windows when started by hand.
@@ -18,6 +19,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Fixed
 
+- The clock fit of `try_fix()` no longer stops after six steps wherever it has got to. Rounding moves each step, so the same scans gave a clock offset of about 24 s on one computer and 23 s on another, and the shared offset led it by 3 or by 23, on either side of the 20 that decides. It now takes up to 20 steps and gives no size unless it has settled. It also measures its slopes over a third of the time between scans instead of a hundredth, where rounding noise was larger than the slope and could stop it near no offset. Of 1,072 verdicts in simulated trials the longer distance changed two, both from no size to the right clock offset.
 - When several tracks first alert together, `try_fix()` chooses the window and offset start by scan time. The order of tracks in a set could previously change the scores for a shared offset and a clock offset, and in one of the checked runs the verdict: a clock offset confirmed in 7 of 12 random orders is now "can't tell" in all of them. The saved example in `tests/test_detection_order.py` now passes.
 
 ## [0.3.0] - 2026-12-25

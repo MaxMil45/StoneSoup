@@ -1,11 +1,23 @@
 """try_fix() confirms the right change, does not confirm the wrong one, and leaves its input alone."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 from scripts.check_fixes import CASES, TUNE, scenario
 from stonesoup_webgpu import record, score, try_fix
-from stonesoup_webgpu.fixing import EXPLAINS, UNSURE, Change, Seen, _clock_step, _fit_offset, _Study
+from stonesoup_webgpu.fixing import (
+    EXPLAINS,
+    UNSURE,
+    Change,
+    Seen,
+    _claims,
+    _clock_step,
+    _fit_offset,
+    _matched,
+    _Study,
+)
 
 LINEAR, RADAR, GATED = TUNE
 
@@ -208,3 +220,55 @@ def test_offset_fit_refreshes_slopes_when_relinearizing():
     (fresh, _, _), _ = _fit_offset(attempt, attempt((0.0,)), places, [0.1], relinearize=True)
     assert abs(fresh[0] - 2.0) < 0.02
     assert abs(fresh[0] - 2.0) < abs(frozen[0] - 2.0)
+
+
+@pytest.mark.parametrize("curve, settles", [(2.0, True), (0.5, False)])
+def test_a_clock_fit_that_is_still_on_its_way_has_no_size(curve, settles):
+    # Far from the answer each step moves the offset by about ``curve`` seconds, so the answer is 12 or 48 steps away.
+    places = [(i, 0) for i in range(6)]
+
+    def attempt(size):
+        miss = np.array([curve * (1 - np.exp((24 - size[0]) / curve))])
+        return {p: Seen(miss, np.eye(1), miss, float(miss @ miss), 0.0, 0, np.zeros(4)) for p in places}
+
+    found, problem = _fit_offset(attempt, attempt((0.0,)), places, [0.01], 100.0)
+    if settles:
+        assert found[0][0] == pytest.approx(24, abs=0.1), problem
+    else:
+        assert found is None and "do not settle" in problem
+
+
+def _run(sd, east, scans=range(4), truth=True):
+    """A run of one track: its frames, scored updates and the place of each detection, as _matched() takes them."""
+    detections = {i: object() for i in scans}
+    row = SimpleNamespace(id=1, cov=(sd**2, 0, 0, 0, 0, 0), mean=(east, 0, 0, 0, 0, 0))
+    frames = [SimpleNamespace(tracks=[row], truth=[(0,) * 6] if truth else None) for _ in range(max(scans) + 1)]
+    updates = [(float(i), 1, 0.0, 2, None, detections[i]) for i in scans]
+    return frames, updates, {id(d): (i, 0) for i, d in detections.items()}
+
+
+def test_the_report_shows_an_estimate_that_only_claims_more_uncertainty():
+    found = _matched(_run(5, 3), _run(20, 3))
+    assert found == (4, 5, 20, 3, 3)
+    text = "\n".join(_claims(*found))
+    assert "5 m before, 20 m after" in text and "3 m before, 3 m after" in text
+
+
+def test_the_report_without_truth_says_there_is_nothing_to_compare_with():
+    found = _matched(_run(5, 3, truth=False), _run(4, 1, truth=False))
+    assert found[:3] == (4, 5, 4) and np.isnan(found[3:]).all()
+    assert "no truth to compare it with" in "\n".join(_claims(*found))
+
+
+def test_the_report_says_when_no_track_scans_match():
+    found = _matched(_run(5, 3, range(2)), _run(5, 3, range(2, 4)))
+    assert found[0] == 0 and np.isnan(found[1:]).all()
+    assert "can't be compared" in "\n".join(_claims(*found))
+
+
+def test_the_report_shows_a_real_improvement():
+    tracker, truths = make("late clock", LINEAR, 10016)
+    fix = try_fix(tracker, truths, cause="clock", truth_gate=1e6)
+    count, before, after, error_before, error_after = fix.matched
+    assert count > 100 and error_after < error_before / 4 and after < 1.2 * before
+    assert f"Claimed position uncertainty: {before:.3g} m before, {after:.3g} m after" in str(fix)

@@ -3,7 +3,7 @@
 from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
-from math import exp, inf, isfinite, log, nan, pi, sqrt
+from math import exp, inf, isfinite, isnan, log, nan, pi, sqrt
 from time import monotonic
 from typing import Any, NamedTuple
 
@@ -64,6 +64,12 @@ FAILURES = (ArithmeticError, ValueError, np.linalg.LinAlgError)  # What a filter
 EPISODE = 10  # Scans without an alert that end the stretch being explained, the length of the ANIS window
 STEPS = 4.0  # The noise factors tried first are powers of this
 LARGEST = 4.0**9
+# Steps a clock fit may take. It starts at no offset and can be many scans from the answer, over ground where rounding
+# moves each step, so a small number ends part way on one computer and at the answer on another.
+CLOCK_STEPS = 20
+# How far a clock fit moves the clock to measure a slope, as a part of the time between scans. The numeric Jacobian's
+# noise is divided by this: with a hundredth it was many times the slope itself, and a fit could stop near no offset.
+CLOCK_NUDGE = 1 / 3
 # The range of a confirmed noise factor. How often it held the true size was measured on simulated runs only, with
 # seeds that were not used to choose the method: 236 of 250 for measurement noise and 115 of 131 for process noise.
 HELD = {"measurement": 0.95, "process": 0.88}
@@ -493,12 +499,13 @@ def _fit_offset(attempt, base, places, steps, longest=None, *, relinearize=False
 
     ``longest`` is the largest clock offset to try. ``relinearize`` refreshes the finite-difference slopes when the
     offset moves or before stopping. ``crossings`` holds the clock offsets where shifted and unshifted scans swap.
+    A clock offset is returned only when the fit has settled on it.
     """
     slopes: dict = {}
     used: list = []
     size, here, far = np.zeros(len(steps)), base, True
     relinearize = relinearize or longest is not None
-    for _ in range(6 if relinearize else 3):
+    for _ in range(CLOCK_STEPS if longest is not None else 6 if relinearize else 3):
         # Refresh slopes on the first pass, after a large move on a nonlinear model, or before stopping if stale.
         recompute = not slopes or (relinearize and far)
         if recompute:
@@ -546,6 +553,9 @@ def _fit_offset(attempt, base, places, steps, longest=None, *, relinearize=False
         here = attempt(tuple(size))
         if not here:
             return None, "the changed tracker fails"
+    else:
+        if longest is not None:  # Part way there is not a size. Where it stops depends on rounding.
+            return None, "the scans do not settle its size"
     return tuple(tuple(float(x) for x in part) for part in (size, size - spread, size + spread)), ""
 
 
@@ -583,6 +593,10 @@ class Fix:
     unchanged: Consistency = field(default_factory=lambda: Consistency.of(0, 0, 0))
     #: RMS position error in metres on the stretch with the alert, without and with the change. NaN without truth.
     errors: tuple = (nan, nan)
+    #: Over the track-scans of the whole run where both runs used the same detection: how many there are, the position
+    #: uncertainty claimed without and with the change (one standard deviation, RMS, in metres), and the RMS position
+    #: error of those with truth, likewise. NaN where there is nothing to count. Empty when no change was made.
+    matched: tuple = ()
     #: The first and last scan of the stretch with the alert, and the ``sensor_id`` concerned.
     scans: tuple = ()
     sensor: Any = None
@@ -616,6 +630,8 @@ class Fix:
         for name, show in rows:
             if "nan" not in show(self.before):
                 lines.append(f"  {name:18} " + "".join(f"{show(run):22}" for run in runs).rstrip())
+        if self.matched:
+            lines += _claims(*self.matched)
         if self.change is not None:
             sensor = "" if self.sensor is None else f" of sensor {self.sensor}"
             lines.append(
@@ -626,6 +642,47 @@ class Fix:
             if self.change.note:
                 lines.append(f"  {self.change.note}")
         return "\n".join(lines)
+
+
+def _claims(count, before, after, error_before, error_after):
+    """What the report says about the claimed position uncertainty."""
+    if not count:
+        return ["  The claimed position uncertainty can't be compared: no detection was used by a track in both runs."]
+    lines = [
+        f"  Claimed position uncertainty: {before:.3g} m before, {after:.3g} m after (one standard deviation, over the "
+        f"{count} track-scans where both runs used the same detection)."
+    ]
+    if isnan(error_before):
+        lines.append("  There is no truth to compare it with, so these figures don't show which run is closer.")
+    else:
+        lines.append(f"  Position error on those with truth: {error_before:.3g} m before, {error_after:.3g} m after.")
+    return lines
+
+
+def _matched(before, after):
+    """The numbers for _claims(). Each run is its frames, its scored updates and where each detection came from."""
+
+    def rows(frames, updates, index):
+        found = {}
+        for entry in updates:
+            key, detection = entry[1], entry[5]
+            if (place := index.get(id(detection))) is not None:
+                frame = frames[place[0]]
+                for row, truth in zip(frame.tracks, frame.truth or [None] * len(frame.tracks)):
+                    if row.id == key:
+                        found[place] = row, truth
+        return found
+
+    one, two = rows(*before), rows(*after)
+    pairs = [(one[place], two[place]) for place in sorted(one.keys() & two.keys())]
+    true = [pair for pair in pairs if all(truth is not None for _, truth in pair)]
+
+    def rms(values):
+        return sqrt(sum(values) / len(values)) if values else nan
+
+    claimed = (rms([pair[i][0].cov[0] + pair[i][0].cov[3] + pair[i][0].cov[5] for pair in pairs]) for i in (0, 1))
+    errors = (rms([sum((pair[i][0].mean[k] - pair[i][1][k]) ** 2 for k in (0, 2, 4)) for pair in true]) for i in (0, 1))
+    return (len(pairs), *claimed, *errors)
 
 
 class _Rerun(Replay):
@@ -776,13 +833,13 @@ class _Study:
         """Score the whole run with a change."""
         tracker = self.bench.build(change)
         if change.kind != "clock":
-            return _score(tracker, self.settings)
+            return (*_score(tracker, self.settings), tracker.detector.index)
         kept: dict = {}
         for _ in _watched(tracker, kept):
             pass
         stamps = {new: old for (new, _), old in zip(tracker.detector.scans, self.times)}
         tracks = [_carried(t, stamps, self.settings["mapping"]) for t in kept.values()]
-        return _score(_Rerun(self.times, tracks), self.settings)
+        return (*_score(_Rerun(self.times, tracks), self.settings), tracker.detector.index)
 
     def _candidate(self, kind, sensor, start, end, fitted, judged):
         base = self.base
@@ -837,7 +894,7 @@ class _Study:
                     attempt,
                     base,
                     fitted,
-                    [max(gap / 100, 1e-3)],
+                    [max(gap * CLOCK_NUDGE, 1e-3)],
                     longest,
                     relinearize=True,
                     crossings=crossings,
@@ -1009,7 +1066,8 @@ class _Study:
             result.reason = f"The changed tracker fails later in the run: {self.runs['after', change]}"
             return result
         used, (fitted, judged) = result._used, result._places
-        result.after, frames, _, tracks = self.runs["after", change]
+        result.after, frames, updates, tracks, index = self.runs["after", change]
+        result.matched = _matched((self.frames, self.updates, self.index), (frames, updates, index))
         first, last = result.scans
         result.errors = tuple(_side("", part[first : last + 1], [], None).rmse for part in (self.frames, frames))
         result._tracks = (*result._tracks, (self.times, tracks))
