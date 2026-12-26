@@ -8,7 +8,7 @@ import { overlayLines, parseOverlays, style } from "./overlays.ts";
 import { graticule, graticuleStep, parseOrigin } from "./ground.ts";
 import { type Frame } from "./history.ts";
 import { clean, isDemo, nameOf, trackLabels } from "./metadata.ts";
-import { createDomLabelMetrics, createLabelPlacer, renderLabelTags, type LabelKind, type LabelSpec } from "./labels.ts";
+import { createDomLabelMetrics, createLabelPlacer, firstInView, renderLabelTags, type LabelKind, type LabelSpec } from "./labels.ts";
 import { history, state } from "./state.ts";
 
 export { ellipse2d, type Ellipse2D };
@@ -153,7 +153,9 @@ export function createCanvas2DRenderer(): ViewerRenderer {
         ctx.beginPath();
         xy.forEach(([e, n], i) => (i ? ctx.lineTo(toX(e), toY(n)) : ctx.moveTo(toX(e), toY(n))));
         ctx.stroke();
-        if (name) addLabel("o:" + oi, clean(name), toX(xy[0][0]), toY(xy[0][1]));
+        // Name a long line where it enters the picture: its first point may be far outside.
+        const at = name && firstInView(xy, ([e, n]) => [toX(e), toY(n), 1], w, h);
+        if (at) addLabel("o:" + oi, clean(name), toX(at[0]), toY(at[1]));
       });
       ctx.lineWidth = 1;
 

@@ -35,6 +35,29 @@ const defaultMetrics: LabelMetrics = {
   height: (c) => (c === "track" ? 15 : c === "selected" ? 20 : 16),
 };
 
+// The first point of a line that is in the picture, or undefined when none of it is. `project` gives
+// [X, Y, Z] with the screen position at X / Z, Y / Z, so parts behind the camera (Z <= 0) are cut too.
+export function firstInView(line: number[][], project: (p: number[]) => number[], vw: number, vh: number): number[] | undefined {
+  const edges = (p: number[]) => {
+    const [x, y, z] = project(p);
+    return [z - 1e-6, x, vw * z - x, y, vh * z - y];
+  };
+  let a = edges(line[0]);
+  if (a.every((d) => d >= 0)) return line[0];
+  for (let i = 1; i < line.length; i++) {
+    const b = edges(line[i]);
+    let from = 0, to = 1;
+    for (let k = 0; k < a.length; k++) {
+      if (a[k] < 0 && b[k] < 0) to = -1;
+      else if (a[k] < 0) from = Math.max(from, a[k] / (a[k] - b[k]));
+      else if (b[k] < 0) to = Math.min(to, a[k] / (a[k] - b[k]));
+    }
+    if (from <= to) return line[i - 1].map((v, k) => v + from * (line[i][k] - v));
+    a = b;
+  }
+  return undefined;
+}
+
 // Primary labels (priority >= 1) stay separated and inside the picture even when anchors coincide.
 // Secondary labels (priority 0) stay close to their anchor and are dropped when no nearby slot is free.
 export function createLabelPlacer() {

@@ -8,7 +8,7 @@ import { overlayLines, parseOverlays, style, type Line } from "./overlays.ts";
 import { graticule, graticuleStep, parseOrigin, type Origin, type Tick } from "./ground.ts";
 import { detectionMarks, noteDrawn } from "./detectionOverlay.ts";
 import { parseSensors, type Sensor } from "./sensors.ts";
-import { createDomLabelMetrics, createLabelPlacer, renderLabelTags, type LabelKind, type LabelSpec } from "./labels.ts";
+import { createDomLabelMetrics, createLabelPlacer, firstInView, renderLabelTags, type LabelKind, type LabelSpec } from "./labels.ts";
 import { history, state } from "./state.ts";
 
 // 18,724 segments cover the grid (1,162), the origin graticule and marker (<800), overlays (at most 4,096 points, so 4,096 segments, 8,192 for runways drawn double), 1,024 drops + diamonds + ticks (6,144), selection (<700) and 64 alert brackets (1,024). Up to 64 tracks also get a 48-segment ground footprint, in the room the other drops leave.
@@ -267,7 +267,13 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
   if (reference) label([0, 0, 0], clean(reference.origin.name ?? "") || "ORIGIN", "origin");
   for (let oi = 0; oi < overlays.length; oi++) {
     const o = overlays[oi];
-    if (o.name) label([...o.xy[0], 0], clean(o.name, 40), "o:" + oi, undefined, 0, true, true);
+    if (!o.name) continue;
+    // Name a long line where it enters the picture: its first point may be far outside.
+    const at = firstInView(o.xy, ([e, n]) => {
+      const d = [e - eye[0], n - eye[1], -eye[2]], z = dot(d, forward);
+      return [(w / 2 + cam.shift[0]) * z + dot(d, cam.right) * focal, (h / 2 - cam.shift[1]) * z - dot(d, cam.up) * focal, z];
+    }, w, h);
+    if (at) label([...at, 0], clean(o.name, 40), "o:" + oi, undefined, 0, true, true);
   }
   for (let si = 0; si < sensors.length; si++) {
     const sensor = sensors[si];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createLabelPlacer, type PlacedLabel } from "./labels.ts";
+import { createLabelPlacer, firstInView, type PlacedLabel } from "./labels.ts";
 
 function overlaps(a: PlacedLabel, b: PlacedLabel) {
   return !(
@@ -117,5 +117,30 @@ describe("label placement", () => {
     const t2 = second.find((p) => p.key === "truth")!;
     expect(t2.left - 470).toBe(t1.left - 470);
     assertClean(second, 1000, 600);
+  });
+});
+
+describe("firstInView", () => {
+  const flat = ([x, y]: number[]) => [x, y, 1];
+  it("keeps the first point when it is in the picture", () => {
+    expect(firstInView([[10, 20], [900, 20]], flat, 800, 600)).toEqual([10, 20]);
+  });
+  it("finds where a line enters, even with both ends outside", () => {
+    expect(firstInView([[-100, 300], [900, 300]], flat, 800, 600)).toEqual([0, 300]);
+    expect(firstInView([[-300, -300], [-100, 300], [900, 300]], flat, 800, 600)).toEqual([0, 300]);
+    expect(firstInView([[400, 700], [400, 500]], flat, 800, 600)).toEqual([400, 600]);
+  });
+  it("gives nothing when the line stays outside or only passes a corner", () => {
+    expect(firstInView([[-100, 0], [-100, 600]], flat, 800, 600)).toBeUndefined();
+    expect(firstInView([[-100, 50], [50, -100]], flat, 800, 600)).toBeUndefined();
+    expect(firstInView([[-5, -5]], flat, 800, 600)).toBeUndefined();
+  });
+  it("cuts the part of a line behind the camera", () => {
+    // Camera at 0 looking along +y, picture 200 wide: screen x = 100 + 100 * x / y.
+    const view = ([x, y]: number[]) => [100 * y + 100 * x, 50 * y, y];
+    const [x, y] = firstInView([[2, -10], [2, 10]], view, 200, 100)!;
+    expect(x).toBe(2);
+    expect(y).toBeCloseTo(2);
+    expect(firstInView([[2, -10], [2, -1]], view, 200, 100)).toBeUndefined();
   });
 });
