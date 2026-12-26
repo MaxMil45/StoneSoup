@@ -67,6 +67,9 @@ LARGEST = 4.0**9
 # Steps a clock fit may take. It starts at no offset and can be many scans from the answer, over ground where rounding
 # moves each step, so a small number ends part way on one computer and at the answer on another.
 CLOCK_STEPS = 20
+# How far a clock fit moves the clock to measure a slope, as a part of the time between scans. The numeric Jacobian's
+# noise is divided by this: with a hundredth it was many times the slope itself, and a fit could stop near no offset.
+CLOCK_NUDGE = 1 / 3
 # The range of a confirmed noise factor. How often it held the true size was measured on simulated runs only, with
 # seeds that were not used to choose the method: 236 of 250 for measurement noise and 115 of 131 for process noise.
 HELD = {"measurement": 0.95, "process": 0.88}
@@ -891,7 +894,7 @@ class _Study:
                     attempt,
                     base,
                     fitted,
-                    [max(gap / 100, 1e-3)],
+                    [max(gap * CLOCK_NUDGE, 1e-3)],
                     longest,
                     relinearize=True,
                     crossings=crossings,

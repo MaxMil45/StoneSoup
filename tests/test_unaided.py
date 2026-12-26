@@ -185,9 +185,10 @@ def test_a_clock_and_a_shared_offset_are_not_told_apart_on_one_course(monkeypatc
 def test_rounding_does_not_change_the_clock_fit_or_the_verdict():
     # The filter's numeric Jacobian is noisy, so changes near the last digit of a detection move every step of the fit.
     # It once stopped after six steps wherever it was: about 24.2 s on one computer and 23.4 s on another, which
-    # moved the shared offset's lead over the clock from 3 to 23, on either side of the 20 that decides.
+    # moved the shared offset's lead over the clock from 3 to 23, on either side of the 20 that decides. With slopes
+    # taken over too short a step it also stopped at no offset at all on some processors.
     found = []
-    for nudge in (0, 1):
+    for nudge in range(4):
         tracker, truths = make("late, formation", HELD_OUT[3], 800221)
         rng = np.random.default_rng(nudge)
         for _, scan in tracker.detector:
@@ -203,6 +204,7 @@ def test_rounding_does_not_change_the_clock_fit_or_the_verdict():
         found.append((result.change.size[0], _lead(result)))
     sizes, leads = np.array(found).T
     assert sizes == pytest.approx(24.2, abs=0.2), found
+    assert np.ptp(sizes) < 0.003, found
     assert np.all(np.abs(leads) < CLEAR / 2), found
 
 
