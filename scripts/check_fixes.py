@@ -4,10 +4,11 @@
    often the right change is confirmed when someone asks about it.
 2. The viewer picks the cause: try_fix() without a cause takes the one the viewer names most often. This says what
    happens when nobody knows the answer beforehand. Each trial ends in exactly one of four ways: the right change
-   confirmed, a wrong one confirmed, a cause named but not confirmed, or no cause named (a miss, if there is a fault).
+   confirmed, a wrong one confirmed, a cause named but not confirmed, no cause named, or no alert to start from.
+   The same is counted once more without truth, which leaves out the check of the position error.
 
     python scripts/check_fixes.py                  a quick look: 1 trial per case and setting of the first batch
-    python scripts/check_fixes.py 5 --batch both   both published tables: 5 trials each, seeds 700000+ and 800000+
+    python scripts/check_fixes.py 5 --batch all    the published tables: 5 trials each, seeds 700000+, 800000+ and 900000+
 
 --case NAME runs one case, --tune uses the development settings and seeds, and -v prints every verdict. --part 1/4
 runs a quarter of the trials and --save FILE keeps the results. --merge FILES, with the same number, batch and case,
@@ -60,8 +61,9 @@ HELD_OUT = [
     (0.4, 6, 2, 0.3, 40, 1500, 5000, None),
     (1.6, 50, 3, 0.8, 180, 9000, 30000, None),
 ]
-# The first seed of each published batch. Both use the held-out settings.
-BATCHES = {"first": 700_000, "second": 800_000}
+# The first seed of each published batch. All use the held-out settings.
+BATCHES = {"first": 700_000, "second": 800_000, "third": 900_000}
+SEVERAL = {"both": ["first", "second"], "all": list(BATCHES)}
 TUNE_SEED = 10_000
 # The change that is right (None: no change is), and what goes wrong.
 CASES = {
@@ -227,6 +229,7 @@ def trial(job):
     batch, name, seed, place = job
     setting = (TUNE if batch == "tune" else HELD_OUT)[place]
     tracker, truths = scenario(seed, setting, **CASES[name][1])
+    blind = _Study(scenario(seed, setting, **CASES[name][1])[0], None, {}).judge(None)
     began = perf_counter()
     study = _Study(tracker, truths, dict(truth_gate=1e6))
     alert = any(row.flags & 1 and not row.flags & 2 for frame in study.frames for row in frame.tracks)
@@ -236,9 +239,11 @@ def trial(job):
             fix = study.judge(asked)
             # The viewer's own answer comes first, so nothing is reused in its time.
             seconds = perf_counter() - began if asked is None else None
-            right = fix.cause is not None and CHANGES[fix.cause] == CASES[name][0] and fix.sensor in (None, "one")
+            right = _right(name, fix)
             record = dict(batch=batch, case=name, seed=seed, setting=place, asked=asked, found=fix.cause, right=right)
             record.update(verdict=fix.verdict, reason=fix.reason, change=str(fix.change), errors=fix.errors)
+            if asked is None:
+                record["blind"] = [blind.verdict == EXPLAINS, _right(name, blind)]
             record.update(alert=alert, seconds=seconds, scans=fix.scans, sensor=fix.sensor)
             record["scores"] = [_plain(c) for c in (fix.change, *fix.rivals) if c]
             record["tried"] = [f"{c} pattern {c.pattern:.1f} peak {c.peak:.1g}" for c in (fix.change, *fix.rivals) if c]
@@ -246,6 +251,10 @@ def trial(job):
                 record["clock"] = fix.change.size[0], fix.change.low[0], fix.change.high[0], lateness(name, setting)
             out.append(record)
     return out
+
+
+def _right(name, fix):
+    return fix.cause is not None and CHANGES[fix.cause] == CASES[name][0] and fix.sensor in (None, "one")
 
 
 def _plain(candidate):
@@ -273,7 +282,7 @@ def plan(batches, each, only=None):
 
 
 ASKED = ("trials", "no alert", "explains", "hides", "unsure", "wrong")
-VIEWER = ("trials", "right", "wrong", "not confirmed", "none named")
+VIEWER = ("trials", "right", "wrong", "not confirmed", "none named", "no alert")
 GROUPS = ("fault, one right change", "fault, no right change", "healthy")
 
 
@@ -286,7 +295,7 @@ def ending(record):
     """How a trial ended: a column of the first table, or of the second when the viewer picked the cause."""
     if record["asked"] is None:
         if record["found"] is None:
-            return "none named"
+            return "none named" if record["alert"] else "no alert"
         return "not confirmed" if record["verdict"] != EXPLAINS else "right" if record["right"] else "wrong"
     if not record["tried"]:
         return "no alert"
@@ -334,8 +343,18 @@ def report(records, title, cases=True):
     print(
         f"Viewer picks the cause, faults with one right change: right confirmed in "
         f"{share(faults['right'], faults['trials'])}, wrong confirmed in {faults['wrong']}, "
-        f"named but not confirmed in {faults['not confirmed']}, none named in {faults['none named']}."
+        f"named but not confirmed in {faults['not confirmed']}, none named in {faults['none named']}, "
+        f"no alert in {faults['no alert']}."
     )
+    mine = [r for r in records if r["asked"] is None]
+    blind = Counter((group(r["case"]), r["blind"][1]) for r in mine if r["blind"][0])
+    print(
+        f"The same without truth: right confirmed in {blind[GROUPS[0], True]}, wrong confirmed in "
+        f"{blind[GROUPS[0], False]}, with no right change {blind[GROUPS[1], False]}, healthy {blind[GROUPS[2], False]}."
+    )
+    if mine:
+        took = [r["seconds"] for r in mine]
+        print(f"Seconds per call when the viewer picks: mean {np.mean(took):.2f}, median {np.median(took):.2f}, longest {max(took):.2f}")
     sizes = [r["clock"] for r in records if "clock" in r and r["asked"] is not None]
     if sizes:
         size, low, high, true = np.array(sizes).T
@@ -389,7 +408,7 @@ def options(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("each", nargs="?", type=whole(0), default=1, help="trials per case and setting (default 1)")
     seeds = parser.add_mutually_exclusive_group()
-    seeds.add_argument("--batch", choices=(*BATCHES, "both"), default="first", help="published seeds (default first)")
+    seeds.add_argument("--batch", choices=(*BATCHES, *SEVERAL), default="first", help="published seeds (default first)")
     seeds.add_argument("--tune", action="store_true", help="the development settings and seeds")
     parser.add_argument("--case", choices=CASES, metavar="NAME", help="one case: " + ", ".join(CASES))
     parser.add_argument("-v", action="store_true", help="print every verdict")
@@ -402,7 +421,7 @@ def options(argv=None):
 
 def main(argv=None):
     args = options(argv)
-    batches = ["tune"] if args.tune else list(BATCHES) if args.batch == "both" else [args.batch]
+    batches = ["tune"] if args.tune else SEVERAL.get(args.batch, [args.batch])
     jobs = plan(batches, args.each, args.case)
     if args.merge:
         records = merge(args.merge, jobs)
@@ -424,7 +443,7 @@ def main(argv=None):
         chosen = [r for r in records if r["batch"] == batch]
         report(chosen, f"{'Development' if batch == 'tune' else batch.capitalize()} batch, seeds from {seed}")
     if len(batches) > 1:
-        report(records, "Both batches", cases=False)
+        report(records, f"{args.batch.capitalize()} batches", cases=False)
 
 
 if __name__ == "__main__":

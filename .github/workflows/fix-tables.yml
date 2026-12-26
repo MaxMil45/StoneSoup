@@ -6,11 +6,14 @@ on:
       seeds:
         description: The trials to run, as options of the script
         type: choice
-        default: --batch both
-        options: ['--batch both', '--tune']
+        default: --batch all
+        options: ['--batch all', '--batch both', '--batch third', '--tune']
       each:
         description: Trials per case and setting
         default: '5'
+      code:
+        description: Commit to take stonesoup_webgpu from, to compare with older code (empty for this branch)
+        default: ''
 
 permissions:
   contents: read
@@ -18,6 +21,7 @@ permissions:
 env:
   SEEDS: ${{ inputs.seeds }}
   EACH: ${{ inputs.each }}
+  CODE: ${{ inputs.code }}
 
 jobs:
   part:
@@ -32,6 +36,10 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - if: inputs.code != ''
+        run: git checkout "$CODE" -- stonesoup_webgpu
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11.9'
