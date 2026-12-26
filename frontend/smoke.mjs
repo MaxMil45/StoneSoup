@@ -839,6 +839,11 @@ try {
   // Say what the viewer showed, since CI has no screen to look at.
   for (const selector of ["#status", "#state", "#time", "#notice", "#count"])
     console.log(selector, "=", await page?.textContent(selector, { timeout: 1000 }).catch(() => "?"));
+  console.log("labels:", await page?.evaluate(() => {
+    const c = document.querySelector("canvas"), scale = document.querySelector("#scaleText").textContent;
+    return `${c.clientWidth}x${c.clientHeight}, scale ${scale}: ` + [...document.querySelectorAll("#tags span")]
+      .map((s) => `${s.textContent} @ ${s.style.left},${s.style.top}`).join(" | ");
+  }).catch((e) => "? " + e));
   console.log("adapter:", await page?.evaluate(async () => {
     const adapter = await navigator.gpu?.requestAdapter();
     return adapter ? JSON.stringify(adapter.info) : "none";
