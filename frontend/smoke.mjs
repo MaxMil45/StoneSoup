@@ -405,7 +405,8 @@ try {
     await target.setInputFiles("#file", overlayFile([
       { kind: "runway", name: "09L", points: [[51.4775, -0.4614], [51.4777, -0.4333]] },
       { kind: "runway", points_enu_m: [[-20000, -20000], [20000, 20000]] },
-      { kind: "coast", name: "SHORE", points_enu_m: [[-15000, 5000], [0, 8000], [30000, 4000]] },
+      // Starts and ends outside both views, so its name must sit where the line enters the picture.
+      { kind: "coast", name: "SHORE", points_enu_m: [[-15000, 1500], [0, 2500], [30000, 500]] },
       { kind: "river", name: "NOPE", points_enu_m: [[0, 0], [1, 1]] },
       { kind: "road", name: "BAD", points_enu_m: [[0, 0]] },
     ]));
