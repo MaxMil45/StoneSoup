@@ -254,6 +254,14 @@ def analysis(frames, meta):
     out["ordinary_nis"] = float(np.mean(ordinary))
     out["alerts"] = [sum(1 for f in frames for r in f.pair[s].tracks if r.flags & 1) for s in (0, 1)]
     out["track_scans"] = sum(len(f.pair[0].tracks) for f in frames)
+    # What the fewer alerts cost: the mean position uncertainty of every track-scan, with and without a new position.
+    out["uncertainty"] = {
+        kind: [
+            float(np.mean([sd(r) for f in frames for r in f.pair[s].tracks if bool(r.flags & 2) == blind]))
+            for s in (0, 1)
+        ]
+        for kind, blind in (("updated", False), ("coasting", True))
+    }
     return out
 
 
@@ -271,6 +279,7 @@ def story(frames, meta):
     most = info["coasting"]["most"]
     updated = len(frames[gap["frame"]].pair[0].tracks)
     limit = chi2.ppf(0.95, ra.dof)
+    sure, blind = info["uncertainty"]["updated"], info["uncertainty"]["coasting"]
     captions = [
         {
             "time": 0.0,
@@ -319,7 +328,7 @@ def story(frames, meta):
             ),
         },
         {
-            "time": t[-2],
+            "time": t[-3],
             "tracker": "a",
             "text": (
                 f"Turning at {TURN:g} degree per second or more below {CEILING:.0f} ft, A alerts on {turn['alerts'][0]} of "
@@ -329,13 +338,22 @@ def story(frames, meta):
             ),
         },
         {
-            "time": t[-1],
+            "time": t[-2],
             "tracker": "b",
             "text": (
                 f"B is not only turn-tolerant. In straight flight its mean NIS falls from {straight['nis'][0]:.1f} to "
                 f"{straight['nis'][1]:.1f} (about 3 is right) and its alerts from {straight['alerts'][0]} of "
                 f"{straight['scans']} to {straight['alerts'][1]}, with {straight['sd'][1] / straight['sd'][0]:.1f} times the "
                 "position uncertainty. A looser filter also hides errors."
+            ),
+        },
+        {
+            "time": t[-1],
+            "tracker": "b",
+            "text": (
+                f"The trade-off: A alerts {info['alerts'][0]} times and B {info['alerts'][1]}, but B is less sure where each aircraft "
+                f"is. Its average position uncertainty (one standard deviation) is {sure[1]:.0f} m, not {sure[0]:.0f} m, and "
+                f"{blind[1]:.0f} m, not {blind[0]:.0f} m, with no new position. No faults are labelled here, so fewer alerts do not prove B right."
             ),
         },
     ]

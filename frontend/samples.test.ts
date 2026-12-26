@@ -85,7 +85,7 @@ describe("approach.ssr", () => {
     const origin = meta.origin as { lat: number; lon: number; name: string };
     expect(origin).toEqual({ lat: 51.47, lon: -0.4543, name: "LHR" });
     const story = parseStory(meta.story);
-    expect(story?.captions.map((c) => c.tracker)).toEqual([undefined, "a", "a", "b", "a", "a", "b"]);
+    expect(story?.captions.map((c) => c.tracker)).toEqual([undefined, "a", "a", "b", "a", "a", "b", "b"]);
     expect(parseOverlays(meta.overlays, origin).map((o) => o.kind)).toEqual(["runway", "runway"]);
   });
 });

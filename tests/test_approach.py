@@ -122,6 +122,10 @@ def test_b_changes_nis_and_alerts_in_the_turns_and_the_numbers_are_the_recording
     for g in info["after_gap"]:
         assert g["seconds"] == pytest.approx(20, abs=0.1) and g["nis"][0] > 2 * info["ordinary_nis"] and g["nis"][1] < 3
     assert info["coasting"]["total"] == 203 and info["track_scans"] == 2602 and info["max_tracks"] == 57
+    # Fewer alerts, for more position uncertainty.
+    assert info["alerts"] == [617, 120]
+    assert [round(x, 1) for x in info["uncertainty"]["updated"]] == [19.2, 22.7]
+    assert [round(x) for x in info["uncertainty"]["coasting"]] == [161, 587]
 
 
 def test_the_story_numbers_come_from_the_recording():
@@ -132,7 +136,7 @@ def test_the_story_numbers_come_from_the_recording():
     assert len(story["title"]) <= 80 and len(story["question"]) <= 200
     assert [c["time"] for c in captions] == sorted(c["time"] for c in captions)
     assert all(len(c["text"]) <= 280 for c in captions)
-    assert [c.get("tracker") for c in captions] == [None, "a", "a", "b", "a", "a", "b"]
+    assert [c.get("tracker") for c in captions] == [None, "a", "a", "b", "a", "a", "b", "b"]
     texts = {i: c["text"] for i, c in enumerate(captions)}
     t = info["times"]
     assert "adsb.lol (ODbL)" in texts[0] and "13:11 UTC on 19 Dec 2026" in texts[0] and "71 aircraft" in texts[0]
@@ -149,6 +153,10 @@ def test_the_story_numbers_come_from_the_recording():
     assert f"A alerts on {turn['alerts'][0]} of {turn['scans']} track-scans" in texts[5]
     assert f"A {final['alerts'][0]} of {final['scans']}" in texts[5]
     assert f"{straight['alerts'][0]} of {straight['scans']} to {straight['alerts'][1]}" in texts[6]
+    sure, blind = info["uncertainty"]["updated"], info["uncertainty"]["coasting"]
+    assert f"A alerts {info['alerts'][0]} times and B {info['alerts'][1]}" in texts[7]
+    assert f"is {sure[1]:.0f} m, not {sure[0]:.0f} m, and {blind[1]:.0f} m, not {blind[0]:.0f} m" in texts[7]
+    assert "fewer alerts do not prove B right" in texts[7]
 
 
 def test_the_runway_overlays_sit_on_the_runways():
