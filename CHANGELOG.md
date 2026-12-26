@@ -4,6 +4,19 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/check_fixes.py --batch first|second|both` runs either published batch of `try_fix()` trials or both, and `--part`, `--save` and `--merge` split the work. A second table counts what happens when the viewer picks the cause: right, wrong, not confirmed or none named. The quick look without options is as before. `scripts/check_fixes.txt` pins the versions, and the **Fix tables** workflow runs both batches with them on Ubuntu and Windows when started by hand.
+- The aircraft sample says what its fewer alerts cost: how much the position uncertainty grew, and that without known faults fewer alerts don't prove the change right.
+
+### Changed
+
+- `docs/monitor.md` says that the 583 of 669 confirmations of 0.3.0 came from asking about the right change. Measured again from a clean checkout this is 580 on Ubuntu and 581 or 582 on Windows, with 8 to 11 wrong ones of 3,811 instead of 8, most likely because a few runs are so close to a limit that rounding decides them. When the viewer picks the cause, the right change is confirmed in 196 of 680 runs with such a fault and a wrong one in none.
+
+### Known issues
+
+- The order of the detections in a scan can change the scores that `try_fix()` gives to the changes it compares. No verdict changed in the runs looked at. `tests/test_detection_order.py` keeps an example as an expected failure.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

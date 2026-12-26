@@ -1,0 +1,23 @@
+# The exact versions behind the try_fix() tables in docs/monitor.md, for Python 3.11.
+# pip install -r scripts/check_fixes.txt && pip install --no-deps .
+contourpy==1.3.3
+cycler==0.12.1
+fonttools==4.69.1
+kiwisolver==1.5.1
+matplotlib==3.11.2
+narwhals==2.31.0
+numpy==2.4.6
+ordered-set==4.1.0
+packaging==26.4
+pillow==13.0.0
+plotly==7.3.0
+pymap3d==3.2.0
+pyparsing==3.3.4
+python-dateutil==4.0.0
+rtree==1.4.1
+ruamel.yaml==0.19.1
+scipy==1.17.1
+stonesoup==1.9.1
+tzdata==2026.6
+utm==0.9.0
+websockets==17.4
