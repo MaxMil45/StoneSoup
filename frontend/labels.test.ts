@@ -1,0 +1,113 @@
+import { describe, expect, it } from "vitest";
+import { createLabelPlacer, type PlacedLabel } from "./labels.ts";
+
+function overlaps(a: PlacedLabel, b: PlacedLabel) {
+  return !(
+    a.left + a.width <= b.left ||
+    b.left + b.width <= a.left ||
+    a.top + a.height <= b.top ||
+    b.top + b.height <= a.top
+  );
+}
+
+function assertClean(placed: PlacedLabel[], w: number, h: number) {
+  for (const p of placed) {
+    expect(p.left).toBeGreaterThanOrEqual(4);
+    expect(p.top).toBeGreaterThanOrEqual(4);
+    expect(p.left + p.width).toBeLessThanOrEqual(w - 4);
+    expect(p.top + p.height).toBeLessThanOrEqual(h - 4);
+  }
+  for (let i = 0; i < placed.length; i++) {
+    for (let j = i + 1; j < placed.length; j++) {
+      expect(overlaps(placed[i], placed[j])).toBe(false);
+    }
+  }
+}
+
+describe("label placement", () => {
+  it("handles empty and single-label scenes", () => {
+    const placer = createLabelPlacer();
+    expect(placer.place([], 800, 600)).toEqual([]);
+    const one = placer.place(
+      [{ key: "t:1", text: "T-01 · 100 m", x: 400, y: 300, cls: "selected", priority: 4 }],
+      800,
+      600,
+    );
+    expect(one).toHaveLength(1);
+    assertClean(one, 800, 600);
+  });
+
+  it("separates coincident primary labels without overlapping or clipping", () => {
+    const placer = createLabelPlacer();
+    const placed = placer.place(
+      [
+        { key: "focus", text: "Tracker's estimate", x: 640, y: 400, ox: 9, oy: -45, cls: "selected", priority: 4, keepOffscreen: true },
+        { key: "truth", text: "True position", x: 640, y: 400, ox: 17, oy: -19, cls: "selected", priority: 3, keepOffscreen: true },
+        { key: "err", text: "25 m off", x: 640, y: 400, ox: 10, oy: -18, cls: "real", priority: 2, keepOffscreen: true },
+      ],
+      1280,
+      800,
+    );
+    expect(placed).toHaveLength(3);
+    assertClean(placed, 1280, 800);
+  });
+
+  it("drops crowded secondary labels instead of overlapping", () => {
+    const placer = createLabelPlacer();
+    const specs = Array.from({ length: 30 }, (_, i) => ({
+      key: `t:${i}`,
+      text: `TRACK-${i}`,
+      x: 400,
+      y: 300,
+      cls: "track" as const,
+    }));
+    const placed = placer.place(specs, 800, 600);
+    expect(placed.length).toBeGreaterThan(0);
+    expect(placed.length).toBeLessThan(specs.length);
+    assertClean(placed, 800, 600);
+  });
+
+  it("clamps labels at every edge and caps long names to viewport width", () => {
+    const placer = createLabelPlacer();
+    const corners: [number, number][] = [
+      [0, 0],
+      [390, 0],
+      [0, 844],
+      [390, 844],
+    ];
+    for (const [x, y] of corners) {
+      const placed = placer.place(
+        [{ key: "long", text: "A".repeat(80), x, y, cls: "selected", keepOffscreen: true }],
+        390,
+        844,
+      );
+      expect(placed).toHaveLength(1);
+      assertClean(placed, 390, 844);
+    }
+  });
+
+  it("keeps the previous close slot across frames to avoid jumping", () => {
+    const placer = createLabelPlacer();
+    const first = placer.place(
+      [
+        { key: "focus", text: "Tracker's estimate", x: 500, y: 300, ox: 9, oy: -34, cls: "selected", priority: 4 },
+        { key: "truth", text: "True position", x: 470, y: 290, ox: 17, oy: -19, cls: "selected", priority: 3 },
+      ],
+      1000,
+      600,
+    );
+    const t1 = first.find((p) => p.key === "truth")!;
+    // Move slightly while the preferred slot would still conflict, then open up space.
+    const second = placer.place(
+      [
+        { key: "focus", text: "Tracker's estimate", x: 500, y: 300, ox: 9, oy: -34, cls: "selected", priority: 4 },
+        { key: "truth", text: "True position", x: 470, y: 260, ox: 17, oy: -19, cls: "selected", priority: 3 },
+      ],
+      1000,
+      600,
+    );
+    const t2 = second.find((p) => p.key === "truth")!;
+    expect(t2.left - 470).toBe(t1.left - 470);
+    assertClean(second, 1000, 600);
+  });
+});

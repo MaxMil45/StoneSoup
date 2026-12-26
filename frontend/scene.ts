@@ -8,6 +8,7 @@ import { overlayLines, parseOverlays, style, type Line } from "./overlays.ts";
 import { graticule, graticuleStep, parseOrigin, type Origin, type Tick } from "./ground.ts";
 import { detectionMarks, noteDrawn } from "./detectionOverlay.ts";
 import { parseSensors, type Sensor } from "./sensors.ts";
+import { createDomLabelMetrics, createLabelPlacer, renderLabelTags, type LabelKind, type LabelSpec } from "./labels.ts";
 import { history, state } from "./state.ts";
 
 // 18,724 segments cover the grid (1,162), the origin graticule and marker (<800), overlays (at most 4,096 points, so 4,096 segments, 8,192 for runways drawn double), 1,024 drops + diamonds + ticks (6,144), selection (<700) and 64 alert brackets (1,024). Up to 64 tracks also get a 48-segment ground footprint, in the room the other drops leave.
@@ -211,7 +212,7 @@ function updateGrid() {
 export const values = new Float32Array(12 * 1024);
 export const tracks: Frame["tracks"] = [];
 const p = [0, 0, 0], ground = [0, 0, 0], v = [0, 0, 0];
-const occupied = new Set<number>();
+const placer = createLabelPlacer();
 let lastTags = "";
 
 // Fill lines, values and the label overlay for the selected frame.
@@ -229,74 +230,64 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
   scene.lineSize = scene.fixed;
   if (focus) motion(focus);
   picks.size = 0;
-  let tags = "";
+  const labelSpecs: LabelSpec[] = [];
   const eyeDepth = dot(eye, forward);
   const showMarkers = !isDemo() || cam.range > 6550;
   const showLabels = state.labelChoice ?? (!!trackLabels() && tracks.length <= 80);
   button("labels").ariaPressed = String(showLabels);
-  occupied.clear();
   let bracketed = 0;
-  function label(p: number[], text: string, id?: number, radius = 0, secondary = false, always = false, kind = "") {
+  function label(p: number[], text: string, key: string, id?: number, radius = 0, secondary = false, always = false, kind: LabelKind = "", priority?: number, keepOffscreen = false) {
     for (let i = 0; i < 3; i++) v[i] = p[i] - eye[i];
     const z = dot(v, forward);
     if (z <= 0) return;
-    let x = w / 2 + cam.shift[0] + (dot(v, cam.right) * focal) / z;
-    let y = h / 2 - cam.shift[1] - (dot(v, cam.up) * focal) / z;
+    const x = w / 2 + cam.shift[0] + (dot(v, cam.right) * focal) / z;
+    const y = h / 2 - cam.shift[1] - (dot(v, cam.up) * focal) / z;
     if (id !== undefined) {
       picks.points[picks.size++] = x;
       picks.points[picks.size++] = y;
       picks.points[picks.size++] = id;
     }
     if (!text) return;
-    // Keep the name of the selected track, and of the truth, whole at the right edge.
-    const right = w - 34 - 7 * text.length;
-    if (x < w && x > right && (kind || (id !== undefined && !secondary))) {
-      x = right;
-      if (!kind) y -= 16;
-    }
-    const top = y - 18 - (radius * focal) / z;
-    if ((showLabels || always) && x > -300 && x < w && top > -30 && top < h) {
-      // Reserve small cells for the selected tag and scene annotations first.
-      const left = Math.floor((x + 10) / 16);
-      const end = Math.ceil((x + 10 + text.length * 7 + (secondary ? 0 : 28)) / 16);
-      const row = Math.floor((top - (secondary ? 0 : 11)) / 8);
-      const bottom = Math.ceil((top + 13) / 8);
-      for (let j = row; j < bottom; j++)
-        for (let i = left; i < end; i++)
-          if (secondary && occupied.has(j * 65536 + i)) return;
-      for (let j = row; j < bottom; j++)
-        for (let i = left; i < end; i++) occupied.add(j * 65536 + i);
-    } else if (secondary) return;
-    tags +=
-      '<span class="' +
-      (kind || (secondary ? "track" : id !== undefined ? "selected" : "")) +
-      '" style="left:' +
-      (x + 10) +
-      "px;top:" +
-      top +
-      'px">' +
-      text.replaceAll("&", "&amp;").replaceAll("<", "&lt;") +
-      "</span>";
+    if (secondary && !showLabels && !always) return;
+    const cls: LabelKind = kind || (secondary ? "track" : id !== undefined ? "selected" : "");
+    const rOff = (radius * focal) / z;
+    labelSpecs.push({
+      key,
+      text,
+      x,
+      y,
+      ox: cls === "selected" ? 19 : 10,
+      oy: (cls === "selected" ? -29 : -18) - rOff,
+      cls,
+      priority: priority ?? (cls === "selected" ? 4 : cls === "real" ? 3 : secondary ? 0 : 1),
+      keepOffscreen,
+    });
   }
-  label([gridCentre[0], gridCentre[1] + 25 * step, 0], "N ↑");
-  label([gridCentre[0] + 25 * step, gridCentre[1], 0], "E →");
-  if (reference) label([0, 0, 0], clean(reference.origin.name ?? "") || "ORIGIN");
-  for (const o of overlays) if (o.name) label([...o.xy[0], 0], clean(o.name, 40), undefined, 0, true, true);
-  for (const sensor of sensors) label([sensor.x, sensor.y, sensor.z], "\u25b2 " + (clean(sensor.name ?? "") || "SENSOR"));
+  label([gridCentre[0], gridCentre[1] + 25 * step, 0], "N ↑", "axis:N");
+  label([gridCentre[0] + 25 * step, gridCentre[1], 0], "E →", "axis:E");
+  if (reference) label([0, 0, 0], clean(reference.origin.name ?? "") || "ORIGIN", "origin");
+  for (let oi = 0; oi < overlays.length; oi++) {
+    const o = overlays[oi];
+    if (o.name) label([...o.xy[0], 0], clean(o.name, 40), "o:" + oi, undefined, 0, true, true);
+  }
+  for (let si = 0; si < sensors.length; si++) {
+    const sensor = sensors[si];
+    label([sensor.x, sensor.y, sensor.z], "\u25b2 " + (clean(sensor.name ?? "") || "SENSOR"), "s:" + si, undefined, 0, false, false, "", 2);
+  }
   const actual = focus && frame?.truth?.[frame.tracks.indexOf(focus)];
   if (state.showTruth && actual) {
     const truth = pos(actual);
     if (state.touring) {
       const estimate = pos(focus.mean), error = Math.hypot(...truth.map((x, i) => x - estimate[i]));
       const apart = error > 0.2 * cam.range;
-      label(truth, "True position", undefined, apart ? 0 : -0.03 * cam.range, false, false, "real");
-      if (apart) label(truth.map((x, i) => 0.9 * x + 0.1 * estimate[i]), Math.round(error) + " m off", undefined, -0.1 * cam.range, false, false, "real");
-    } else label(truth, "✛ TRUTH", undefined, 0, false, false, "real");
+      label(truth, "True position", "truth", undefined, apart ? 0 : -0.03 * cam.range, false, false, "real", 3, true);
+      if (apart) label(truth.map((x, i) => 0.9 * x + 0.1 * estimate[i]), Math.round(error) + " m off", "truth-err", undefined, -0.1 * cam.range, false, false, "real", 2, true);
+    } else label(truth, "✛ TRUTH", "truth", undefined, 0, false, false, "real", 3, true);
   }
   if (focus) {
     const center = pos(focus.mean);
     label(center, state.touring ? "Tracker's estimate" : nameOf(focus.id) + " · " + Math.round(center[2]) + " m",
-      focus.id, (state.touring && focus.flags & 1 ? 4.5 : 3) * Math.sqrt(eigen(focus.cov)[0]));
+      "focus", focus.id, (state.touring && focus.flags & 1 ? 4.5 : 3) * Math.sqrt(eigen(focus.cov)[0]), false, false, "selected", 4, true);
   }
   for (const t of tracks) {
     ground[0] = p[0] = t.mean[0];
@@ -314,7 +305,7 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
     if (active && !footed) circle(p[0], p[1], 0, 0.0137 * cam.range, 0.9, color);
     if (showMarkers) marker(t, p, pixel);
     if (alert && pixel > 0 && bracketed++ < 64) brackets(t, p, pixel);
-    if (!active) label(p, showLabels ? nameOf(t.id) : "", t.id, 0, true);
+    if (!active) label(p, showLabels ? nameOf(t.id) : "", "t:" + t.id, t.id, 0, true);
   }
   // Detections: a diamond where a tracker used the detection, an X where it did not, and a line to that track.
   const marks = state.showDetections ? detectionMarks(frame, Number(state.ukf && !!frame?.pair)) : [];
@@ -336,7 +327,14 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
     }
   }
   // Graticule labels yield to track labels and don't depend on the Labels toggle.
-  if (reference) for (const t of reference.ticks) label([t.x, t.y, 0], t.text, undefined, 0, true, true);
-  if (tags !== lastTags) el("tags").innerHTML = lastTags = tags;
+  if (reference) for (let gi = 0; gi < reference.ticks.length; gi++) {
+    const t = reference.ticks[gi];
+    label([t.x, t.y, 0], t.text, "g:" + gi, undefined, 0, true, true);
+  }
+  const tagsEl = el("tags");
+  const tags = labelSpecs.length
+    ? renderLabelTags(placer.place(labelSpecs, w, h, createDomLabelMetrics(tagsEl)))
+    : (placer.reset(), "");
+  if (tags !== lastTags) tagsEl.innerHTML = lastTags = tags;
   return { offset, gridChanged };
 }
