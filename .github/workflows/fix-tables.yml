@@ -2,8 +2,6 @@ name: Fix tables
 # Both tables of scripts/check_fixes.py from a clean checkout with pinned versions, split into parts. Started by hand.
 on:
   workflow_dispatch:
-  push:
-    branches: [test/both-seed-batches]
 
 permissions:
   contents: read
