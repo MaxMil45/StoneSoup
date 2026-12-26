@@ -26,6 +26,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta
 from functools import lru_cache
+from time import perf_counter
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # The trials run side by side, on matrices of 4 by 4.
 
@@ -226,19 +227,31 @@ def trial(job):
     batch, name, seed, place = job
     setting = (TUNE if batch == "tune" else HELD_OUT)[place]
     tracker, truths = scenario(seed, setting, **CASES[name][1])
+    began = perf_counter()
     study = _Study(tracker, truths, dict(truth_gate=1e6))
+    alert = any(row.flags & 1 and not row.flags & 2 for frame in study.frames for row in frame.tracks)
     out = []
     for asked in (None, *CAUSES):
         if setting[0] or asked not in ("bearing", "range"):
             fix = study.judge(asked)
+            # The viewer's own answer comes first, so nothing is reused in its time.
+            seconds = perf_counter() - began if asked is None else None
             right = fix.cause is not None and CHANGES[fix.cause] == CASES[name][0] and fix.sensor in (None, "one")
             record = dict(batch=batch, case=name, seed=seed, setting=place, asked=asked, found=fix.cause, right=right)
             record.update(verdict=fix.verdict, reason=fix.reason, change=str(fix.change), errors=fix.errors)
+            record.update(alert=alert, seconds=seconds, scans=fix.scans, sensor=fix.sensor)
+            record["scores"] = [_plain(c) for c in (fix.change, *fix.rivals) if c]
             record["tried"] = [f"{c} pattern {c.pattern:.1f} peak {c.peak:.1g}" for c in (fix.change, *fix.rivals) if c]
             if fix.verdict == EXPLAINS and right and fix.cause == "clock":
                 record["clock"] = fix.change.size[0], fix.change.low[0], fix.change.high[0], lateness(name, setting)
             out.append(record)
     return out
+
+
+def _plain(candidate):
+    """The numbers of one change, for --save."""
+    names = ("kind", "size", "low", "high", "gain", "pattern", "peak", "start", "problem")
+    return {**{name: getattr(candidate, name) for name in names}, "nis": candidate.nis.ratio}
 
 
 def lateness(name, setting):
