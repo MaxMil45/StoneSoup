@@ -11,7 +11,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Changed
 
-- `docs/monitor.md` says that the 583 of 669 confirmations of 0.3.0 came from asking about the right change. Measured again from a clean checkout this is 580 on Ubuntu and 581 on Windows, with 9 and 11 wrong ones of 3,811 instead of 8, most likely because a few runs are so close to a limit that rounding decides them. When the viewer picks the cause, the right change is confirmed in 196 of 680 runs with such a fault and a wrong one in none.
+- `docs/monitor.md` says that the 583 of 669 confirmations of 0.3.0 came from asking about the right change. Measured again from a clean checkout this is 580 on Ubuntu and 581 or 582 on Windows, with 8 to 11 wrong ones of 3,811 instead of 8, most likely because a few runs are so close to a limit that rounding decides them. When the viewer picks the cause, the right change is confirmed in 196 of 680 runs with such a fault and a wrong one in none.
 
 ### Known issues
 
