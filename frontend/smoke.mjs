@@ -405,7 +405,8 @@ try {
     await target.setInputFiles("#file", overlayFile([
       { kind: "runway", name: "09L", points: [[51.4775, -0.4614], [51.4777, -0.4333]] },
       { kind: "runway", points_enu_m: [[-20000, -20000], [20000, 20000]] },
-      { kind: "coast", name: "SHORE", points_enu_m: [[-15000, 5000], [0, 8000], [30000, 4000]] },
+      // Starts and ends outside both views, so its name must sit where the line enters the picture.
+      { kind: "coast", name: "SHORE", points_enu_m: [[-15000, 1500], [0, 2500], [30000, 500]] },
       { kind: "river", name: "NOPE", points_enu_m: [[0, 0], [1, 1]] },
       { kind: "road", name: "BAD", points_enu_m: [[0, 0]] },
     ]));
@@ -839,6 +840,11 @@ try {
   // Say what the viewer showed, since CI has no screen to look at.
   for (const selector of ["#status", "#state", "#time", "#notice", "#count"])
     console.log(selector, "=", await page?.textContent(selector, { timeout: 1000 }).catch(() => "?"));
+  console.log("labels:", await page?.evaluate(() => {
+    const c = document.querySelector("canvas"), scale = document.querySelector("#scaleText").textContent;
+    return `${c.clientWidth}x${c.clientHeight}, scale ${scale}: ` + [...document.querySelectorAll("#tags span")]
+      .map((s) => `${s.textContent} @ ${s.style.left},${s.style.top}`).join(" | ");
+  }).catch((e) => "? " + e));
   console.log("adapter:", await page?.evaluate(async () => {
     const adapter = await navigator.gpu?.requestAdapter();
     return adapter ? JSON.stringify(adapter.info) : "none";

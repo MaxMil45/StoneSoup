@@ -8,13 +8,10 @@ import { overlayLines, parseOverlays, style } from "./overlays.ts";
 import { graticule, graticuleStep, parseOrigin } from "./ground.ts";
 import { type Frame } from "./history.ts";
 import { clean, isDemo, nameOf, trackLabels } from "./metadata.ts";
+import { createDomLabelMetrics, createLabelPlacer, firstInView, renderLabelTags, type LabelKind, type LabelSpec } from "./labels.ts";
 import { history, state } from "./state.ts";
 
 export { ellipse2d, type Ellipse2D };
-
-function labelText(text: string) {
-  return clean(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;");
-}
 
 function niceStep(span: number) {
   const raw = Math.max(1e-3, span / 8);
@@ -30,6 +27,7 @@ export function createCanvas2DRenderer(): ViewerRenderer {
       "WebGPU and Canvas 2D are unavailable in this browser · Use Chrome, Edge, Firefox or Safari",
     );
   }
+  const placer = createLabelPlacer();
   let lastTags = "";
 
   return {
@@ -123,7 +121,9 @@ export function createCanvas2DRenderer(): ViewerRenderer {
       // Optional lat/lon graticule when metadata has origin.
       const meta = state.recorded ? state.fileMetadata : state.liveMetadata;
       const origin = parseOrigin(meta.origin);
-      const tags: string[] = [];
+      const labelSpecs: LabelSpec[] = [];
+      const addLabel = (key: string, text: string, x: number, y: number, ox = 0, oy = 0, cls: LabelKind = "track", priority = 0, color?: string) =>
+        labelSpecs.push({ key, text, x, y, ox, oy, cls, priority, color });
       if (origin) {
         const box = { xmin: minE, xmax: maxE, ymin: minN, ymax: maxN };
         const degStep = graticuleStep(box, origin.lat);
@@ -141,30 +141,26 @@ export function createCanvas2DRenderer(): ViewerRenderer {
         ctx.beginPath();
         ctx.arc(ox, oy, 8, 0, Math.PI * 2);
         ctx.stroke();
-        tags.push(
-          `<span class="track" style="left:${ox + 10}px;top:${oy - 8}px">${labelText(origin.name ?? "") || "ORIGIN"}</span>`,
-        );
-        for (const tick of grat.ticks) {
-          const tx = toX(tick.x), ty = toY(tick.y);
-          if (tx >= 4 && tx <= w - 40 && ty >= 4 && ty <= h - 16)
-            tags.push(`<span class="track" style="left:${tx}px;top:${ty}px">${labelText(tick.text)}</span>`);
-        }
+        addLabel("origin", clean(origin.name ?? "") || "ORIGIN", ox, oy, 10, -8, "track", 1);
+        grat.ticks.forEach((tick, gi) => addLabel("g:" + gi, clean(tick.text), toX(tick.x), toY(tick.y)));
       }
 
       // Overlays under the tracks: runways heaviest, the coast in its own hue.
-      for (const { kind, name, xy } of overlayLines(parseOverlays(meta.overlays, origin), origin)) {
+      overlayLines(parseOverlays(meta.overlays, origin), origin).forEach(({ kind, name, xy }, oi) => {
         const { rgb, alpha, width } = style[kind];
         ctx.strokeStyle = `rgba(${rgb.map((v) => Math.round(v * 255 * (light ? 0.55 : 1)))},${alpha})`;
         ctx.lineWidth = width;
         ctx.beginPath();
         xy.forEach(([e, n], i) => (i ? ctx.lineTo(toX(e), toY(n)) : ctx.moveTo(toX(e), toY(n))));
         ctx.stroke();
-        if (name) tags.push(`<span class="track" style="left:${toX(xy[0][0])}px;top:${toY(xy[0][1])}px">${labelText(name)}</span>`);
-      }
+        // Name a long line where it enters the picture: its first point may be far outside.
+        const at = name && firstInView(xy, ([e, n]) => [toX(e), toY(n), 1], w, h);
+        if (at) addLabel("o:" + oi, clean(name), toX(at[0]), toY(at[1]));
+      });
       ctx.lineWidth = 1;
 
       // Sensor markers: position only, so no coverage is drawn.
-      for (const sensor of parseSensors(meta)) {
+      parseSensors(meta).forEach((sensor, si) => {
         const sx = toX(sensor.x), sy = toY(sensor.y);
         ctx.strokeStyle = nominal;
         ctx.beginPath();
@@ -173,10 +169,8 @@ export function createCanvas2DRenderer(): ViewerRenderer {
         ctx.lineTo(sx + 7, sy + 6);
         ctx.closePath();
         ctx.stroke();
-        tags.push(
-          `<span class="track" style="left:${sx + 10}px;top:${sy - 8}px">\u25b2 ${labelText(sensor.name ?? "") || "SENSOR"}</span>`,
-        );
-      }
+        addLabel("s:" + si, "\u25b2 " + (clean(sensor.name ?? "") || "SENSOR"), sx, sy, 10, -8, "track", 2);
+      });
 
       picks.size = 0;
       const tracks = frame?.tracks ?? [];
@@ -288,15 +282,14 @@ export function createCanvas2DRenderer(): ViewerRenderer {
           ctx.moveTo(tx, ty - 6);
           ctx.lineTo(tx, ty + 6);
           ctx.stroke();
-          tags.push(`<span class="selected" style="left:${tx + 8}px;top:${ty - 8}px;color:${truthColor}">${state.touring ? "True position" : "✛ TRUTH"}</span>`);
+          addLabel("truth", state.touring ? "True position" : "✛ TRUTH", tx, ty, 17, -19, "selected", 3, truthColor);
         }
 
         if (isSelected) {
-          tags.push(
-            `<span class="selected" style="left:${state.touring ? Math.min(x, w - 178) : x}px;top:${state.touring ? y - 34 : y}px">${state.touring ? "Tracker's estimate" : `${labelText(nameOf(t.id))} · ${Math.round(t.mean[4])} m`}</span>`,
-          );
-        } else if (showLabels && x > -80 && x < w + 80 && y > -20 && y < h + 20) {
-          tags.push(`<span class="track" style="left:${x + 6}px;top:${y - 6}px">${labelText(nameOf(t.id))}</span>`);
+          addLabel("focus", state.touring ? "Tracker's estimate" : `${clean(nameOf(t.id))} · ${Math.round(t.mean[4])} m`,
+            x, y, 9, state.touring ? -45 : -11, "selected", 4);
+        } else if (showLabels) {
+          addLabel("t:" + t.id, clean(nameOf(t.id)), x, y, 6, -6);
         }
       }
 
@@ -335,8 +328,11 @@ export function createCanvas2DRenderer(): ViewerRenderer {
       void follow;
 
       ctx.restore();
-      const markup = tags.join("");
-      if (markup !== lastTags) el("tags").innerHTML = lastTags = markup;
+      const tagsEl = el("tags");
+      const markup = labelSpecs.length
+        ? renderLabelTags(placer.place(labelSpecs, w, h, createDomLabelMetrics(tagsEl)))
+        : (placer.reset(), "");
+      if (markup !== lastTags) tagsEl.innerHTML = lastTags = markup;
     },
   };
 }
