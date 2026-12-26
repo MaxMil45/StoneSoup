@@ -11,11 +11,11 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Changed
 
-- `docs/monitor.md` says that the 583 of 669 confirmations of 0.3.0 came from asking about the right change. Measured again from a clean checkout this is 580 on Ubuntu and 581 or 582 on Windows, with 8 to 11 wrong ones of 3,811 instead of 8, most likely because a few runs are so close to a limit that rounding decides them. When the viewer picks the cause, the right change is confirmed in 196 of 680 runs with such a fault and a wrong one in none.
+- `docs/monitor.md` says that the 583 of 669 confirmations of 0.3.0 came from asking about the right change. Measured again from a clean checkout this is 579 on Ubuntu and 582 on Windows, with 9 and 8 wrong ones of 3,811 instead of 8. A few runs are so close to a limit that rounding most likely decides them. When the viewer picks the cause, the right change is confirmed in 196 of 680 runs with such a fault and a wrong one in none.
 
-### Known issues
+### Fixed
 
-- The order of the detections in a scan can change the scores that `try_fix()` gives to the changes it compares. No verdict changed in the runs looked at. `tests/test_detection_order.py` keeps an example as an expected failure.
+- When several tracks first alert together, `try_fix()` chooses the window and offset start by scan time. The order of tracks in a set could previously change the scores for a shared offset and a clock offset, and in one of the checked runs the verdict: a clock offset confirmed in 7 of 12 random orders is now "can't tell" in all of them. The saved example in `tests/test_detection_order.py` now passes.
 
 ## [0.3.0] - 2026-12-25
 

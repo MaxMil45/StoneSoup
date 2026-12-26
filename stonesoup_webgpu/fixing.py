@@ -547,7 +547,9 @@ def _record(detector, truths):
     paths: dict = {}
     scans = []
     for stamp, scan in detector:
-        scans.append((stamp, list(scan)))
+        # Stable places also fix the order of sums and the first covariance used for offset steps.
+        ordered = sorted(scan, key=lambda d: (repr(_sensor(d)), tuple(np.asarray(d.state_vector, dtype=float).ravel())))
+        scans.append((stamp, ordered))
         if isinstance(truths, GroundTruthReader):
             paths.update((id(p), p) for p in truths.groundtruth_paths)
     if isinstance(truths, GroundTruthReader):
@@ -664,11 +666,22 @@ def _alert(frames, updates, index, cause):
     for _, key, nis, _, sensor, measurement in updates:
         if (place := index.get(id(measurement))) is not None:
             where[place] = key, sensor, nis
-    first, key = flagged[0]
-    window = [p for p in sorted(where) if where[p][0] == key and p[0] <= first][-10:]
-    if not window:
+    # Keep the longest look-back in scans, then the earliest proposed onset. Neither depends on
+    # track IDs or on how well a change scores. Break remaining sensor ties by label.
+    first = flagged[0][0]
+    windows: dict = {k: [] for i, k in flagged if i == first}
+    for p in sorted(where):
+        key = where[p][0]
+        if p[0] <= first and key in windows:
+            windows[key].append(p)
+    choices = []
+    for history in windows.values():
+        if window := history[-10:]:
+            start = next((p[0] for p in window if where[p][2] > 3.5**2), window[0][0])
+            choices.append((window[0][0], start, where[window[-1]][1]))
+    if not choices:
         return None
-    sensor = where[window[-1]][1]
+    begin, start, sensor = min(choices, key=lambda c: (c[0], c[1], repr(c[2])))
     keys = {k for _, k in flagged}
     if cause == "turn":
         mine = [p for p in sorted(where) if where[p][0] in keys]
@@ -679,13 +692,11 @@ def _alert(frames, updates, index, cause):
     for i, k in alerts:
         if k in keys and last < i <= last + EPISODE:
             last = i
-    places = [p for p in mine if window[0][0] <= p[0] <= last]
-    # An offset starts at the first gross miss of the track that alerted, or where the misses of all are largest.
-    start = next((p[0] for p in window if where[p][2] > 3.5**2), window[0][0])
+    places = [p for p in mine if begin <= p[0] <= last]
     total: dict = {}
     for p in places:
         total[p[0]] = total.get(p[0], 0.0) + where[p][2]
-    return cause, sensor, (window[0][0], last), (start, max(total, key=lambda i: total[i])), places
+    return cause, sensor, (begin, last), (start, max(total, key=lambda i: total[i])), places
 
 
 class _Study:
@@ -981,7 +992,7 @@ def _noise_range(study, result):
             if not run:
                 raise _NoRange("the tracker fails with some of the factors to compare")
             left, total = counts.copy(), 0.0
-            for (scan, _), one in run.items():
+            for (scan, _), one in sorted(run.items()):
                 left[scan] -= 1
                 total += one.log_likelihood if begin <= scan < end else 0.0
             table[key] = total + float(left[begin:end].sum()) * log(max(left.sum(), 0.5) / len(scans) / area)
