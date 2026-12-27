@@ -12,6 +12,7 @@ export interface PlotSummaryInput {
   mode: PlotMode;
   values: number[];
   limits?: number[];
+  band?: number[];
   spanSeconds: number;
   lostFrames?: number;
 }
@@ -23,6 +24,7 @@ export function summarizePlot({
   mode,
   values,
   limits = [],
+  band: [lo, hi] = [NaN, NaN],
   spanSeconds,
   lostFrames = 0,
 }: PlotSummaryInput): string {
@@ -48,8 +50,9 @@ export function summarizePlot({
   }
   if (mode === "NEES") {
     const state =
-      latest.v < 1.237 ? "below 95% band" : latest.v > 14.449 ? "above 95% band" : "inside 95% band";
-    return `NEES: latest ${latest.v.toFixed(2)} (${state} 1.24–14.45); peak ${peak.v.toFixed(2)} across ${countText}.${gap}`;
+      latest.v < lo ? " (below" : latest.v > hi ? " (above" : " (inside";
+    const range = Number.isFinite(hi) ? `${state} 95% band ${lo.toFixed(2)}–${hi.toFixed(2)})` : "";
+    return `NEES: latest ${latest.v.toFixed(2)}${range}; peak ${peak.v.toFixed(2)} across ${countText}.${gap}`;
   }
   if (mode === "Error") {
     return `3D position error: latest ${latest.v.toFixed(1)} m; peak ${peak.v.toFixed(1)} m across ${countText}.${gap}`;

@@ -17,7 +17,7 @@ On macOS or Linux run `./start.sh` or `./start.sh radar`. The first run creates 
 
 To run the pieces by hand, start `backend/.venv/Scripts/python backend/stream.py` (add `--scenario radar` if wanted) and, in another terminal, `npm run dev -- --host 127.0.0.1` from frontend.
 
-Drag to orbit, Shift-drag or right-drag to pan, and scroll to zoom. Click a track or use the selector. P95 measures the last 120 animation frame intervals.
+Drag to orbit, Shift-drag or right-drag to pan, and scroll to zoom. Click a track or use the selector. The P95 time in the inspector's notes measures the last 120 animation frame intervals.
 
 ## Live aircraft (ADS-B)
 

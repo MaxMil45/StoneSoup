@@ -38,6 +38,8 @@ States are `[x, vx, y, vy, z, vz]` or `[x, vx, y, vy]` in metres and m/s, Gaussi
 
 ![A simulated radar whose bearing is off by 10 degrees from the 14th scan. The inspector says not to trust the track, and the fix check below it says that taking off a bearing offset of -10.1 degrees explains the alert: alerts fall from 63.1% to 4.2%.](https://raw.githubusercontent.com/MaxMil45/StoneSoup/main/docs/fix.png)
 
+*`try_fix` on a simulated radar that points 10 degrees off from its 14th scan. It finds the offset from the detections alone.*
+
 ### A complete example
 
 The filter expects straight flight, and the target starts to turn after 10 s. The alert comes 1.8 s into the turn. Paste it into a file and run it, or take [quickstart.py](https://github.com/MaxMil45/StoneSoup/blob/main/examples/quickstart.py).

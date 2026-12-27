@@ -1,5 +1,5 @@
 import { KEYBOARD_SHORTCUTS } from "./a11y.ts";
-import { button, canvas, el, onCanvasChange } from "./dom.ts";
+import { button, canvas, el, keyTaken, onCanvasChange } from "./dom.ts";
 import { eigen } from "./frame.ts";
 import type { Frame } from "./history.ts";
 import { isDemo } from "./metadata.ts";
@@ -115,7 +115,7 @@ export function initCamera() {
     else delete document.documentElement.dataset.palette;
     state.revision++;
   };
-  const shortcuts = el("shortcuts");
+  const shortcuts = el("shortcuts") as HTMLDialogElement;
   const list = el("shortcutsList");
   list.replaceChildren(
     ...KEYBOARD_SHORTCUTS.flatMap(([key, desc]) => {
@@ -126,38 +126,23 @@ export function initCamera() {
       return [dt, dd];
     }),
   );
-  const toggleHelp = (open?: boolean) => {
-    const show = open ?? shortcuts.hidden;
-    shortcuts.hidden = !show;
-    if (show) button("closeHelp").focus();
-    else button("helpBtn").focus();
-  };
-  button("helpBtn").onclick = () => toggleHelp();
-  button("closeHelp").onclick = () => toggleHelp(false);
+  button("helpBtn").onclick = () => shortcuts.showModal();
+  button("closeHelp").onclick = () => shortcuts.close();
   shortcuts.onclick = (e) => {
-    if (e.target === shortcuts) toggleHelp(false);
+    if (e.target === shortcuts) shortcuts.close();
   };
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !shortcuts.hidden) {
+    if (e.key === "?" && shortcuts.open) {
       e.preventDefault();
-      toggleHelp(false);
+      shortcuts.close();
       return;
     }
-    if (
-      e.ctrlKey ||
-      e.metaKey ||
-      e.altKey ||
-      e.target instanceof HTMLSelectElement ||
-      e.target instanceof HTMLInputElement ||
-      e.target instanceof HTMLTextAreaElement
-    )
-      return;
+    if (keyTaken(e)) return;
     if (e.key === "?") {
       e.preventDefault();
-      toggleHelp();
+      shortcuts.showModal();
       return;
     }
-    if (!shortcuts.hidden) return;
     const k = e.key.toLowerCase();
     if (k === "a" || k === "d") {
       e.preventDefault();

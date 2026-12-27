@@ -63,7 +63,10 @@ export function initSession() {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
   const file = el("file") as HTMLInputElement;
-  button("open").onclick = () => file.click();
+  button("open").onclick = el("startOpen").onclick = () => file.click();
+  el("startSample").onclick = () => void openSample("radar.ssr").catch((e) => alert("Cannot load sample. " + e));
+  el("start").hidden = !!viewerMode;
+  el("startSample").hidden = !sampleBundled("radar.ssr");
 
   function commitSession(buf: ArrayBuffer, start: DeepLink = {}) {
     // Decode completely before mutating the active review, so failures keep the previous review intact.

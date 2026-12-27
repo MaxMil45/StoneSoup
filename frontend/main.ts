@@ -28,7 +28,9 @@ const dark = (on: boolean) => document.querySelector("main")!.classList.toggle("
 function showFallbackBanner(badge: string, reason: string) {
   el("rendererBadge").textContent = badge;
   const info = el("fallbackInfo");
-  info.textContent = reason;
+  const summary = document.createElement("summary");
+  summary.textContent = "2D view from above";
+  info.replaceChildren(summary, reason);
   info.hidden = false;
 }
 
@@ -58,20 +60,20 @@ async function boot() {
     renderer = createCanvas2DRenderer();
     showFallbackBanner(
       "2D",
-      "Top-down 2D view. For 3D, take renderer=2d out of the address",
+      "For 3D, take renderer=2d out of the address",
     );
   } else {
     try {
       renderer = await createWebGPURenderer((lostReason) => {
         switchToCanvas(
-          `Switched to the top-down 2D view: ${lostReason}. Reload for 3D`,
+          `The 3D view stopped: ${lostReason}. Reload for 3D`,
         );
       });
       el("rendererBadge").textContent = "WEBGPU";
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       renderer = switchToCanvas(
-        `Top-down 2D view: ${detail}`,
+        detail,
       );
     }
   }
@@ -96,9 +98,6 @@ async function boot() {
     nameOf,
     setText: (id, value) => {
       el(id).textContent = value;
-    },
-    setHtml: (id, value) => {
-      el(id).innerHTML = value;
     },
     setDisabled: (id, disabled) => {
       button(id).disabled = disabled;

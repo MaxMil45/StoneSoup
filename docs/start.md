@@ -22,7 +22,7 @@ Run [adsb_live.py](adsb_live.py) with `--airport LHR` for a network-backed feed.
 
 ## Read the consistency plots
 
-Open the radar recording and scrub to 19.15 seconds. Select T-01. NIS measures the surprise of one measurement relative to its predicted uncertainty. ANIS averages recent innovations. Amber HIGH ANIS means the average exceeds the displayed upper bound. Teal indicates no current alert. A grey coasting track has no new measurement. Switch to NEES to compare state error with covariance using matched truth. Sustained high values can mean underestimated uncertainty or a missed manoeuvre. One exceedance alone is not a diagnosis.
+Open the radar recording and scrub to 19.15 seconds. Select T-01. NIS measures the surprise of one measurement relative to its predicted uncertainty. ANIS averages recent innovations. An amber "ANIS over limit" means the average exceeds the displayed upper bound. Teal indicates no current alert. A grey coasting track has no new measurement. Switch to NEES to compare state error with covariance using matched truth. Sustained high values can mean underestimated uncertainty or a missed manoeuvre. One exceedance alone is not a diagnosis.
 
 ## Troubleshooting
 

@@ -83,7 +83,7 @@ try {
   );
   await page.locator("input[type=range]").fill("383");
   await page.waitForFunction(() =>
-    document.querySelector("#state").textContent.includes("HIGH ANIS"),
+    document.querySelector("#state").textContent.includes("ANIS over limit"),
   );
   assert.equal(await page.textContent("#time"), "19.15 s");
   await page.click("#previous");
@@ -144,14 +144,44 @@ try {
   const saved = await recording;
   await page.setInputFiles("#file", await saved.path());
   await page.waitForFunction(() =>
-    document.querySelector("#status").textContent.includes("FILE"),
+    document.querySelector("#status").textContent.includes("RECORDING"),
   );
   assert.equal(await page.textContent("#time"), "0.00 s");
   await page.locator("input[type=range]").fill("383");
   await page.waitForFunction(() =>
-    document.querySelector("#state").textContent.includes("HIGH ANIS"),
+    document.querySelector("#state").textContent.includes("ANIS over limit"),
   );
   assert.match(await page.textContent("#state"), /UKF/);
+  // A click on a diamond goes to its peak, not to the scan under the pointer, which is just before it here.
+  const diamond = await page.evaluate(() => {
+    const lane = document.querySelector("#lifetime").getBoundingClientRect();
+    const all = [...document.querySelectorAll("#lifetime .peak")].map((m) => m.getBoundingClientRect());
+    return { x: all[0].left + 2 - lane.left, y: lane.height / 2 };
+  });
+  await page.locator("#lifetime").click({ position: diamond });
+  await page.waitForFunction(() => document.querySelector("#previous").disabled);
+  assert.equal(await page.locator("#state.warn").count(), 1, "a diamond should open on an alert");
+  // Space opens and closes the numbers when they have the focus, and otherwise plays.
+  const opened = await page.evaluate(() => document.querySelector("#numbers").open);
+  await page.locator("#numbers summary").focus();
+  await page.keyboard.press("Space");
+  assert.equal(await page.evaluate(() => document.querySelector("#numbers").open), !opened);
+  assert.equal(await page.getAttribute("#pause", "aria-label"), "Play");
+  await page.keyboard.press("Space");
+  // Viewer keys do nothing behind the shortcuts, and the focus stays in them.
+  const held = await page.textContent("#time");
+  await page.keyboard.press("?");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.textContent("#time"), held);
+  assert.equal(await page.evaluate(() => document.querySelector("header, footer, aside").contains(document.activeElement)), false);
+  await page.keyboard.press("?");
+  assert.equal(await page.isVisible("#shortcuts"), false);
+  // Play at the end of a recording starts it again.
+  await page.locator("input[type=range]").fill(await page.getAttribute("input[type=range]", "max"));
+  await page.click("#pause");
+  await page.waitForFunction(() => parseFloat(document.querySelector("#time").textContent) < 5);
+  await page.click("#pause");
   await page.click("#ekf");
   const downloaded = page.waitForEvent("download");
   await page.click("#export");
@@ -198,7 +228,7 @@ try {
   await page.click("#ukf");
   await page.waitForFunction(() => document.querySelector("#pick").options.length === 0);
   await page.locator("input[type=range]").fill("100");
-  await page.waitForFunction(() => document.querySelector("#state").textContent.includes("TRACKER B"));
+  await page.waitForFunction(() => document.querySelector("#state").textContent.includes("Tracker B"));
   await page.click("#ekf");
   // Wrap one synthetic demo packet in SSR2 with stale scores and an untrusted label.
   const sample = readFileSync("../examples/turn.ssr");
@@ -218,7 +248,7 @@ try {
   const labelled = { name: "coast.ssr", mimeType: "application/octet-stream",
     buffer: Buffer.concat([header, meta, packet]) };
   await page.setInputFiles("#file", labelled);
-  await page.waitForFunction(() => document.querySelector("#state").textContent.includes("COASTING"));
+  await page.waitForFunction(() => document.querySelector("#state").textContent.includes("Coasting"));
   assert.match(await page.textContent("#plain"), /^No measurement: predicting/);
   assert.equal(await page.locator("#pick option").first().textContent(), "<b>TEST</b>");
   assert.equal(await page.getAttribute("#labels", "aria-pressed"), "true");
@@ -235,7 +265,7 @@ try {
   }
   await page.setInputFiles("#file", { name: "noscore.ssr", mimeType: "application/octet-stream",
     buffer: Buffer.concat([header, meta, packet]) });
-  await page.waitForFunction(() => document.querySelector("#state").textContent.includes("NO SCORE"));
+  await page.waitForFunction(() => document.querySelector("#state").textContent.includes("No score"));
   assert.match(await page.textContent("#metrics"), /NIS\u2014 \/ [0-9.]+ANIS\u2014 \/ \u2014/);
   // The Stone Soup-free codec's golden recording: a generic and a particle filter are not shown as EKF.
   await page.setInputFiles("#file", "../tests/fixtures/golden.ssr");
@@ -476,7 +506,7 @@ try {
   await page.waitForFunction(() => document.querySelector("#scene").textContent.includes("GOSPA 104.5 m"));
   assert.match(await page.textContent("#scene"), /1 MISSED.*1 FALSE.*2 ID SWITCHES/);
   await page.click("#modes button:has-text('GOSPA')");
-  await page.waitForFunction(() => document.querySelector("#plotKey").textContent.startsWith("GOSPA (m)"));
+  await page.waitForFunction(() => document.querySelector("#plotKey").textContent.startsWith("GOSPA 104.5 m now"));
   const selection = await page.inputValue("#pick");
   await page.click("#switches");
   await page.locator("#switches").press("Home");
@@ -684,6 +714,11 @@ try {
   };
   await pMobile.goto(site.resolvedUrls.local[0] + "?renderer=2d&producer=ws://127.0.0.1:65530");
   await pMobile.waitForFunction(() => document.querySelector("#rendererBadge").textContent === "2D");
+  // Before anything is open, a phone can still open a file, from the scene and from the sheet.
+  assert.equal(await pMobile.isVisible("#startOpen"), true);
+  await pMobile.click("#drawerBtn");
+  assert.equal(await pMobile.isVisible("#open"), true);
+  await pMobile.click("#closeDrawer");
   await pMobile.selectOption("#samples", "radar.ssr");
   await pMobile.waitForFunction(() => document.querySelector("#count").textContent === "25");
   await pMobile.waitForFunction(() => document.querySelector("#tags").textContent.includes("SENSOR"));
@@ -734,6 +769,10 @@ try {
   assert.equal(await pMobile.isVisible("#inspector"), true);
   assert.equal(await pMobile.getAttribute("#drawerBtn", "aria-expanded"), "true");
   assert.equal(await pMobile.evaluate(() => document.activeElement?.id), "closeDrawer");
+  // The keyboard cannot go behind the sheet.
+  await pMobile.keyboard.press("Shift+Tab");
+  assert.equal(await pMobile.evaluate(() => document.querySelector("header").contains(document.activeElement)
+    || document.querySelector("footer").contains(document.activeElement)), false);
   await pMobile.selectOption("#pick", "2");
   assert.equal(await pMobile.locator("#pick").inputValue(), "2");
   await runAxeOn(pMobile, "mobile-portrait-open");
@@ -778,13 +817,13 @@ try {
     assert.equal(await intro.textContent("#tourTitle"), "Is this tracker telling the truth?");
     await runAxeOn(intro, "introduction");
     // It plays by itself up to the alert.
-    await intro.waitForFunction(() => document.querySelector("#tourTitle").textContent === "Confidently wrong", null, { timeout: 60000 });
+    await intro.waitForFunction(() => document.querySelector("#tourTitle").textContent === "Sure to 6 m, wrong by 38 m", null, { timeout: 60000 });
     await intro.waitForFunction(() => document.querySelector("#time").textContent === "35.00 s", null, { timeout: 60000 });
-    assert.match(await intro.textContent("#state"), /TRACKER A.*HIGH ANIS/);
+    assert.match(await intro.textContent("#state"), /Tracker A.*ANIS over limit/);
     await intro.waitForFunction(() => /5\.8 m.*38\.1 m/.test(document.querySelector("#tourBars").textContent));
     await intro.click(primary);
     assert.equal(await intro.textContent("#tourTitle"), "Same measurements, honest answer");
-    await intro.waitForFunction(() => /TRACKER B.*NOMINAL/.test(document.querySelector("#state").textContent));
+    await intro.waitForFunction(() => /Tracker B.*ANIS within limit/.test(document.querySelector("#state").textContent));
     assert.equal(await intro.textContent("#time"), "35.00 s");
     await intro.focus(primary);
     await intro.keyboard.press("Enter");
@@ -793,11 +832,15 @@ try {
     await intro.keyboard.press("Enter");
     assert.equal(await intro.isVisible("#tour"), false);
     await intro.waitForSelector("#story");
-    assert.match(await intro.textContent("#status"), /FILE/);
+    assert.match(await intro.textContent("#status"), /RECORDING/);
     // It can be played again, and Escape leaves it.
+    // With the truth switched off before, the introduction still shows it, and leaves it off afterwards.
+    await intro.click("#truth");
     await intro.click("#intro");
     await intro.waitForSelector("#tour");
+    await intro.waitForFunction(() => document.querySelector("#tags").textContent.includes("True position"));
     await intro.keyboard.press("Escape");
+    assert.equal(await intro.getAttribute("#truth", "aria-pressed"), "false");
     assert.equal(await intro.isVisible("#tour"), false);
     assert.deepEqual(introErrors, []);
     await intro.close();
@@ -828,13 +871,14 @@ try {
   assert.equal(rendered.status, 0, rendered.stderr);
   await tour.setContent("<!doctype html><title>Guided examples</title><main>" + rendered.stdout + "</main>");
   const reached = new Set();
-  for (let i = 0; i < queries.length + 2; i++) {
+  const links = await tour.locator("a").evaluateAll((all) => all.map((a) => a.getAttribute("href")));
+  for (let i = 0; i < links.length + 2; i++) {
     await tour.keyboard.press("Tab");
     reached.add(await tour.evaluate(() => document.activeElement.getAttribute("href")));
   }
   reached.delete(null);
-  assert.deepEqual([...reached].sort(), queries.map((q) => "../?" + q).sort());
-  assert.equal(await tour.locator("li > a").count(), queries.length);
+  assert.deepEqual([...reached].sort(), [...new Set(links)].sort());
+  assert.deepEqual(links.filter((href) => href.startsWith("../?")), queries.map((q) => "../?" + q));
   await tour.close();
 } catch (error) {
   // Say what the viewer showed, since CI has no screen to look at.

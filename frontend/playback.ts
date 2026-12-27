@@ -1,4 +1,4 @@
-import { button, el, slider } from "./dom.ts";
+import { button, el, keyTaken, slider } from "./dom.ts";
 import { showSource } from "./metadata.ts";
 import { cancelPendingLoad } from "./session.ts";
 import { history, state } from "./state.ts";
@@ -12,7 +12,13 @@ export function seek(index: number) {
 export function playback(on: boolean) {
   history.playing = on;
   el("pause").textContent = on ? "Ⅱ" : "▶";
-  el("pause").ariaLabel = on ? "Pause" : "Replay";
+  el("pause").ariaLabel = on ? "Pause" : "Play";
+}
+
+// The play button. At the end of a recording there is nothing left to play, so it starts again.
+export function togglePlay() {
+  if (!history.playing && state.recorded && history.cursor >= history.frames.length - 1) seek(0);
+  playback(!history.playing);
 }
 
 // Leave a recording and show the live tracker, even before its first frame.
@@ -32,21 +38,18 @@ export function initPlayback() {
   button("next").onclick = () =>
     seek(state.peaks.find((p) => p > history.cursor) ?? history.cursor);
   document.addEventListener("keydown", (e) => {
-    if (
-      e.target instanceof HTMLSelectElement ||
-      e.target instanceof HTMLInputElement
-    )
-      return;
-    if (e.code === "Space" && !(e.target instanceof HTMLButtonElement)) {
+    if (keyTaken(e)) return;
+    // Space presses the button, link or heading that has the focus.
+    if (e.code === "Space" && !(e.target as Element).closest?.("button, summary, a")) {
       e.preventDefault();
-      playback(!history.playing);
+      togglePlay();
     }
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
       e.preventDefault();
       seek(history.cursor + (e.key === "ArrowRight" ? 1 : -1));
     }
   });
-  el("pause").onclick = () => playback(!history.playing);
+  el("pause").onclick = togglePlay;
   const speed = el("speed") as HTMLSelectElement;
   speed.onchange = () => {
     const value = Number(speed.value);

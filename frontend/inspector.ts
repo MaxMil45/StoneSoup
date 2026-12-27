@@ -26,6 +26,7 @@ import {
   type SortDir,
   type TrackSortKey,
   buildTrackRows,
+  describeAlert,
   formatScore,
   nextSort,
   sortTrackRows,
@@ -87,7 +88,9 @@ function trackerSummary(pair: NonNullable<Frame["pair"]>) {
     const value = lines.find(([key]) => key === name)?.[1] ?? "-";
     return `<td class="${i === Number(state.ukf) ? "chosen" : ""}${value.startsWith("\u26a0") ? " warn" : ""}">${value}</td>`;
   }).join("") + "</tr>").join("");
-  if (summaryMarkup !== markup) el("summary").innerHTML = summaryMarkup = markup;
+  const heads = "<caption>All tracks, at this moment</caption><tr><td></td>" + [0, 1].map((i) =>
+    `<th scope="col">${button(i ? "ukf" : "ekf").innerHTML}</th>`).join("") + "</tr>";
+  if (summaryMarkup !== heads + markup) el("summary").innerHTML = summaryMarkup = heads + markup;
 }
 
 let pickerIds: number[] = [];
@@ -100,6 +103,7 @@ function updateLanes() {
   function bind(id:string, indices:number[], markup:string){
     const lane=button(id);
     lane.disabled=!indices.length;
+    lane.hidden=id==="switches"&&!indices.length;
     if(lane.dataset.layout!==markup){lane.dataset.layout=markup;lane.innerHTML=markup;}
     function go(index:number|undefined){
       if(index===undefined)return;
@@ -118,8 +122,11 @@ function updateLanes() {
       const rect=lane.getBoundingClientRect();
       const pos=(e.clientX-rect.left)/rect.width*frames.length;
       if(id==="lifetime"){
+        // A diamond is wider than its scan, so a click on any part of one goes to the peak.
+        const reach=8*frames.length/rect.width;
         const span=spans.find(s=>s.start<=pos&&pos<s.end);
-        if(span&&!peaks.includes(Math.floor(pos))){go(Math.floor(pos));return}
+        if(span&&!peaks.some(p=>Math.abs(p-pos)<=reach)){go(Math.floor(pos));return}
+        if(span)indices=peaks;
       }
       go(indices.reduce((a,b)=>Math.abs(b-pos)<Math.abs(a-pos)?b:a));
     };
@@ -134,7 +141,8 @@ function showVerdict({ tone, title, words }: Verdict, markup: string) {
   el("verdictTitle").textContent = title;
   el("plain").textContent = words.replace(/^./gm, (c) => c.toUpperCase());
   el("verdictBars").innerHTML = markup;
-  el("verdictBar").textContent = title + " \u203a";
+  const name = pick.selectedOptions[0]?.text;
+  el("verdictBar").textContent = (name && tone !== "idle" ? name + " \u00b7 " : "") + title + " \u203a";
 }
 
 const DIAG_CAUSE = ["", "turn", "turn", "offset", "noise", "bearing", "range", "clock"];
@@ -173,12 +181,12 @@ function showFixResult(track?: Frame["tracks"][number]) {
       (mismatch ? ` (this track suggests ${mismatch})` : "")),
     textNode("h3", "fix-verdict", fixCached.verdict),
   ];
+  parts.push(textNode("p", "fix-big", "Alerts " + formatFixAlerts(fixCached.before) + " \u2192 " + formatFixAlerts(fixCached.after, "not run")));
   if (fixCached.reason) parts.push(textNode("p", "fix-reason", fixCached.reason));
   const dl = document.createElement("dl");
   dl.className = "fix-dl";
   const row = (label: string, value: string) => dl.append(textNode("dt", "", label), textNode("dd", "", value));
   if (fixCached.change || fixCached.cause) row("Size", formatFixSize(fixCached.change));
-  row("Alerts", formatFixAlerts(fixCached.before) + " \u2192 " + formatFixAlerts(fixCached.after, "not run"));
   row("NIS/DOF", formatFixNis(fixCached.before) + " \u2192 " + formatFixNis(fixCached.after, "not run"));
   const scope = [
     fixCached.run,
@@ -210,7 +218,10 @@ export function inspect(frame: Frame) {
   }
   el("count").textContent = String(tracks.length);
   slider.value = String(cursor);
-  el("time").textContent = frame.time.toFixed(2) + " s";
+  const at = el("time").textContent = frame.time.toFixed(2) + " s";
+  const total = state.recorded ? history.frames.at(-1)!.time.toFixed(2) + " s" : "";
+  el("total").textContent = total && "/ " + total;
+  slider.setAttribute("aria-valuetext", at + (total && " of " + total));
   const t = tracks.find((t) => t.id === state.selected);
   pick.disabled = !tracks.length;
   button("export").disabled = !t;
@@ -302,11 +313,15 @@ export function inspect(frame: Frame) {
     trailNote +
     gapNote;
   pick.value = String(state.selected);
-  el("state").innerHTML =
-    (frame.pair ? "TRACKER " + (state.ukf ? "B" : "A") : filterName(t.type, (state.recorded ? state.fileMetadata : state.liveMetadata).filter_labels)) +
-    " &nbsp; / &nbsp; " +
-    (t.flags & 2 ? "\u25cc COASTING" : t.flags & 4 ? "\u25cb NO SCORE" : t.flags & 1 ? '<span class="warn">⚠ HIGH ANIS</span>' : "● NOMINAL");
+  const { text: score, isAlert } = describeAlert(t.flags);
+  el("state").textContent =
+    (frame.pair ? "Tracker " + (state.ukf ? "B" : "A") : filterName(t.type, (state.recorded ? state.fileMetadata : state.liveMetadata).filter_labels)) +
+    " \u00b7 " + score.replace(/(Over|Within) limit/, (m) => "ANIS " + m.toLowerCase());
+  el("state").classList.toggle("warn", isAlert);
   const judged = verdict(t, !!actual);
+  const [low, high] = band(t);
+  if (actual && !(t.flags & 2) && (t.nees < low || t.nees > high))
+    judged.words += `\nNEES is ${t.nees.toFixed(1)}. ${low.toFixed(1)} to ${high.toFixed(1)} is normal.`;
   if (t.flags & 1) {
     // A 95% test on many tracks always has a few alerts. Say how many are normal.
     const scored = tracks.filter((row) => !(row.flags & 6)).length;
@@ -506,14 +521,18 @@ function drawPlot(frame: Frame) {
   });
   const primary = series("track"), secondary = frame.sigma || (gospa && frame.pair) ? series("other") : [];
   const limits = mode === "ANIS" ? samples.map(s => s.track.limit) : [];
-  const maximum = Math.max(mode === "NEES" ? 14.449 : mode === "ANIS" ? 6 : 0.001,
+  const bands = mode === "NEES" ? samples.map((s) => band(s.track)) : [];
+  const maximum = Math.max(mode === "ANIS" ? 6 : 0.001, ...bands.map(([, hi]) => hi).filter(Number.isFinite),
     ...limits.filter(Number.isFinite), ...primary.filter(Number.isFinite), ...secondary.filter(Number.isFinite));
-  const y = (value: number) => 66 - 63 * value / maximum;
+  const count = primary.length;
+  // The whole width is the time that has been recorded, with room for the marks at both ends.
+  const x = (i: number) => count > 1 ? 5 + 210 * i / (count - 1) : 110;
+  const y = (value: number) => 64 - 58 * value / maximum;
   function path(values: number[], style: string) {
     let d = "", start = true;
     values.forEach((value, i) => {
       if (!Number.isFinite(value)) { start = true; return; }
-      d += (start ? "M" : "L") + (100 - values.length + i) * 2.2 + "," + y(value);
+      d += (start ? "M" : "L") + x(i).toFixed(1) + "," + y(value).toFixed(1);
       if (start) d += "h0";
       start = false;
     });
@@ -532,34 +551,38 @@ function drawPlot(frame: Frame) {
   });
   const peakMarker = peakIndex >= 0
     ? (() => {
-        const px = (100 - primary.length + peakIndex) * 2.2;
+        const px = x(peakIndex);
         const py = y(peakVal);
         const over = mode === "ANIS" && Number.isFinite(limits[peakIndex]) && peakVal > limits[peakIndex];
         return `<polygon points="${px},${py - 4} ${px + 4},${py} ${px},${py + 4} ${px - 4},${py}" fill="${over ? alertStroke : accent}" stroke="var(--surface)" stroke-width="0.8"/>`;
       })()
     : "";
+  const width = 210 / Math.max(1, count - 1);
+  const limit = limits.at(-1) ?? NaN;
   const reference = mode === "NEES"
-    ? samples.map(({track},i)=>{
-        const [lo,hi]=band(track);
-        return Number.isFinite(hi) ? `<rect x="${(100-samples.length+i)*2.2}" width="2.2" y="${y(hi)}" height="${y(lo)-y(hi)}" fill="${alertStroke}" opacity=".2"/>` : "";
-      }).join("")
-    : path(limits, `stroke="${alertStroke}" stroke-dasharray="4 4"`);
-  el("plot").innerHTML = reference + path(secondary, `stroke="${otherStroke}" opacity=".55"`) +
+    ? bands.map(([lo, hi], i) => Number.isFinite(hi)
+        ? `<rect x="${x(i) - width / 2}" width="${width}" y="${y(hi)}" height="${y(lo) - y(hi)}" fill="${accent}" opacity=".2"/>` : "").join("")
+    : (count > 1 ? path(limits, `stroke="${alertStroke}" stroke-dasharray="4 4"`) : "") + (count > 1 && Number.isFinite(limit)
+        ? `<text x="215" y="${y(limit) - 3}" text-anchor="end" fill="${alertStroke}">limit ${limit.toFixed(1)}</text>` : "");
+  el("plot").innerHTML = reference + path(secondary, `stroke="${otherStroke}" stroke-dasharray="2 3" opacity=".7"`) +
     path(primary, `stroke="${accent}"`) + peakMarker;
-  const key = gospa ? "GOSPA (m)" : mode === "Error" ? "3D ERROR (m)" : mode === "NEES" ? "NEES · 95% BAND" : "ANIS";
-  const shown = gospa ? scenes.length : samples.length;
-  const span = shown ? Math.max(0, frame.time - frames[cursor - shown + 1].time) : 0;
+  const unit = gospa || mode === "Error" ? " m" : "";
+  const from = count ? frames[cursor - count + 1].time : frame.time;
+  const span = Math.max(0, frame.time - from);
   const seconds = span < 4.9 ? Number(span.toFixed(2)) : Math.round(span);
   const lost = lostFramesBefore(frames, cursor);
-  const gap = lost ? ` · ${lost} LOST` : "";
-  const faint = frame.sigma ? (state.ukf ? " · EKF faint" : " · UKF faint")
-    : gospa && frame.pair ? (state.ukf ? " · A faint" : " · B faint") : "";
-  el("plotKey").textContent = key + " / LAST " + seconds + " S" + gap + faint;
+  const latest = primary.at(-1) ?? NaN;
+  el("plotKey").textContent = mode + (Number.isFinite(latest) ? ` ${latest.toFixed(1)}${unit} now · peak ${peakVal.toFixed(1)}${unit}` : " has no score now") +
+    (lost ? ` · ${lost} lost` : "") +
+    (frame.sigma ? (state.ukf ? " · EKF dotted" : " · UKF dotted") : gospa && frame.pair ? (state.ukf ? " · A dotted" : " · B dotted") : "");
+  el("plotSpan").textContent = count > 1 ? from.toFixed(2) + " s" : "One scan so far. Play on to see a trend.";
+  el("plotEnd").textContent = count > 1 ? frame.time.toFixed(2) + " s" : "";
   el("plotHelp").textContent = PLOT_HELP[mode as PlotMode];
   el("plotSummary").textContent = summarizePlot({
     mode: mode as PlotMode,
     values: primary,
     limits,
+    band: bands.at(-1),
     spanSeconds: seconds,
     lostFrames: lost,
   });
@@ -609,22 +632,30 @@ export function initInspector() {
   // The open or closed numbers are remembered. A link or a live tracker opens them, a first visit does not.
   const numbers = el("numbers") as HTMLDetailsElement;
   numbers.querySelector("summary")!.onclick = () => remember("numbers", numbers.open ? "closed" : "open");
-  // On a narrow screen the file buttons move from the header into the drawer.
+  // On a narrow screen the file and connect buttons move from the header into the drawer.
   const narrow = matchMedia("(max-width: 700px), (max-height: 500px)");
-  const place = () => (narrow.matches ? el("fileActions").append(button("open"), button("save"))
-    : el("files").append(button("open"), button("save")));
-  narrow.addEventListener("change", place);
-  place();
   const drawer = el("inspector");
   const drawerBtn = button("drawerBtn");
   const closeDrawer = button("closeDrawer");
   const setDrawer = (open: boolean, moveFocus = true) => {
     drawer.classList.toggle("open", open);
     drawerBtn.ariaExpanded = String(open);
+    // The sheet covers the page, so the keyboard stays on the sheet too.
+    for (const part of document.querySelectorAll<HTMLElement>("header, main, footer")) part.inert = open;
     if (moveFocus) (open ? closeDrawer : drawerBtn).focus();
   };
   drawerBtn.onclick = el("verdictBar").onclick = () => setDrawer(!drawer.classList.contains("open"));
   closeDrawer.onclick = () => setDrawer(false);
+  document.addEventListener("click", (e) => {
+    if (e.target === document.body || e.target === document.documentElement)
+      if (drawer.classList.contains("open")) setDrawer(false);
+  });
+  const place = () => {
+    setDrawer(false, false);
+    el(narrow.matches ? "fileActions" : "files").append(button("connect"), button("open"), button("save"));
+  };
+  narrow.addEventListener("change", place);
+  place();
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && drawer.classList.contains("open") && !document.querySelector(".def:popover-open")) {
       e.preventDefault();

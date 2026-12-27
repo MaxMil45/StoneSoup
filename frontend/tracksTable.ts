@@ -21,10 +21,10 @@ export interface TrackTableRow {
 }
 
 export function describeAlert(flags: number): { rank: number; text: string; isAlert: boolean } {
-  if (flags & 2) return { rank: 2, text: "\u25cc COASTING", isAlert: false };
-  if (flags & 4) return { rank: 1, text: "\u25cb NO SCORE", isAlert: false };
-  if (flags & 1) return { rank: 3, text: "\u26a0 HIGH ANIS", isAlert: true };
-  return { rank: 0, text: "\u25cf NOMINAL", isAlert: false };
+  if (flags & 2) return { rank: 2, text: "\u25cc Coasting", isAlert: false };
+  if (flags & 4) return { rank: 1, text: "\u25cb No score", isAlert: false };
+  if (flags & 1) return { rank: 3, text: "\u26a0 Over limit", isAlert: true };
+  return { rank: 0, text: "\u25cf Within limit", isAlert: false };
 }
 
 export function buildTrackRows(

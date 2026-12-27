@@ -14,6 +14,12 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Changed
 
+- The trend plot uses its full width, shows its start and end times and its limit, and gives the value now and the peak in words.
+- A finished fix check shows the change in alerts in large figures.
+- Labels are in plain words: "ANIS over limit" for "HIGH ANIS", "Within limit" for "NOMINAL", "RECORDING" for "FILE". In the 2D view an alerting track also has a diamond, so colour is not the only sign.
+- The introduction holds the picture still while you read, always shows the true position, and hides the controls that it doesn't need.
+- A viewer with nothing open has **Try a sample** and **Open session** buttons in the middle.
+- The examples page starts with three to try and a list of all of them, and the published documents follow a dark colour scheme.
 - A viewer with nothing open says what to do next. It used to show an empty verdict, empty tables and buttons that did nothing.
 - The note about the 2D view is one short line in the legend. It used to cover the legend and the tool buttons on windows up to about 1,050 pixels wide.
 - When no tracker is running, or a tracker or recording has no name, the viewer says so in plain words.
@@ -23,6 +29,12 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Fixed
 
+- On a phone, a session file can be opened before anything else is open.
+- Play at the end of a recording starts it again. It used to do nothing.
+- A click on an alert's diamond goes to its peak. It could land on the scan beside it.
+- The plot's text for screen readers uses the NEES band of the track on show. It always used the one for six dimensions, which is wrong for a track with four.
+- Keys no longer act on the viewer behind the shortcuts list or the details sheet, the focus stays inside them, Esc closes one thing at a time, and Space on **All numbers** opens it without starting playback.
+- The crossing example named buttons that the viewer doesn't have.
 - A link to a recording that can't be opened now leaves the reason on the page. It used to be a pop-up, with a blank page behind it.
 - In the 2D view a sensor no longer has two triangles.
 - The clock fit of `try_fix()` no longer stops after six steps wherever it has got to. Rounding moves each step, so the same scans gave a clock offset of about 24 s on one computer and 23 s on another, and the shared offset led it by 3 or by 23, on either side of the 20 that decides. It now takes up to 20 steps and gives no size unless it has settled. It also measures its slopes over a third of the time between scans instead of a hundredth, where rounding noise was larger than the slope and could stop it near no offset. Of 1,072 verdicts in simulated trials the longer distance changed two, both from no size to the right clock offset.
