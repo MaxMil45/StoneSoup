@@ -205,7 +205,7 @@ def test_offset_range_widens_for_overdispersed_residuals():
     assert (hi3 - lo3) > 2.0 * (hi1 - lo1)
 
 
-def test_offset_fit_refreshes_slopes_when_relinearizing():
+def test_an_offset_fit_measures_its_slopes_again():
     places = [(i, 0) for i in range(6)]
     eye = np.eye(2)
 
@@ -216,10 +216,8 @@ def test_offset_fit_refreshes_slopes_when_relinearizing():
         nis = float(miss @ miss)
         return {p: Seen(miss, eye, miss, nis, -nis / 2, 0, np.zeros(4)) for p in places}
 
-    (frozen, _, _), _ = _fit_offset(attempt, attempt((0.0,)), places, [0.1], relinearize=False)
-    (fresh, _, _), _ = _fit_offset(attempt, attempt((0.0,)), places, [0.1], relinearize=True)
-    assert abs(fresh[0] - 2.0) < 0.02
-    assert abs(fresh[0] - 2.0) < abs(frozen[0] - 2.0)
+    (size, _, _), _ = _fit_offset(attempt, attempt((0.0,)), places, [0.1])
+    assert abs(size[0] - 2.0) < 0.02
 
 
 @pytest.mark.parametrize("curve, settles", [(2.0, True), (0.5, False)])
@@ -236,6 +234,21 @@ def test_a_clock_fit_that_is_still_on_its_way_has_no_size(curve, settles):
         assert found[0][0] == pytest.approx(24, abs=0.1), problem
     else:
         assert found is None and "do not settle" in problem
+
+
+def test_an_offset_fit_that_goes_round_in_circles_has_no_size():
+    # On each side of 5 m the detections belong to other tracks, and either side points across to the other.
+    places = [(i, 0) for i in range(6)]
+    asked = []
+
+    def attempt(size):
+        asked.append(size[0])
+        miss = np.array([size[0] - (8 if size[0] < 5 else 2)])
+        return {p: Seen(miss, np.eye(1), miss, float(miss @ miss), 0.0, 0, np.zeros(4)) for p in places}
+
+    found, problem = _fit_offset(attempt, attempt((0.0,)), places, [0.1])
+    assert found is None and "do not settle" in problem
+    assert {round(size) for size in asked} == {0, 2, 8}
 
 
 def _run(sd, east, scans=range(4), truth=True):
