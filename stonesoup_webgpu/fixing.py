@@ -64,9 +64,10 @@ FAILURES = (ArithmeticError, ValueError, np.linalg.LinAlgError)  # What a filter
 EPISODE = 10  # Scans without an alert that end the stretch being explained, the length of the ANIS window
 STEPS = 4.0  # The noise factors tried first are powers of this
 LARGEST = 4.0**9
-# Steps a clock fit may take. It starts at no offset and can be many scans from the answer, over ground where rounding
-# moves each step, so a small number ends part way on one computer and at the answer on another.
-CLOCK_STEPS = 20
+# Steps the fit of an offset may take. A clock can be many scans from the answer, over ground where rounding moves each
+# step, so a small number ends part way on one computer and at the answer on another. The other offsets settle in fewer
+# or never do: when a new offset makes detections change tracks, the steps can go round the same few places for ever.
+OFFSET_STEPS = 20
 # How far a clock fit moves the clock to measure a slope, as a part of the time between scans. The numeric Jacobian's
 # noise is divided by this: with a hundredth it was many times the slope itself, and a fit could stop near no offset.
 CLOCK_NUDGE = 1 / 3
@@ -494,21 +495,21 @@ def _clock_step(offset, limit, crossings):
     return step if abs(step) >= 1e-5 else limit
 
 
-def _fit_offset(attempt, base, places, steps, longest=None, *, relinearize=False, crossings=None):
+def _fit_offset(attempt, base, places, steps, longest=None, crossings=None):
     """The offset that leaves the smallest misses in ``places``, by least squares, with its 95% range.
 
-    ``longest`` is the largest clock offset to try. ``relinearize`` refreshes the finite-difference slopes when the
-    offset moves or before stopping. ``crossings`` holds the clock offsets where shifted and unshifted scans swap.
-    A clock offset is returned only when the fit has settled on it.
+    ``longest`` is the largest clock offset to try. ``crossings`` holds the clock offsets where shifted and unshifted
+    scans swap. The finite-difference slopes are measured again when the offset moves far and before stopping. A size
+    is returned only when the fit has settled on it.
     """
     slopes: dict = {}
     used: list = []
     size, here, far = np.zeros(len(steps)), base, True
-    relinearize = relinearize or longest is not None
-    for _ in range(CLOCK_STEPS if longest is not None else 6 if relinearize else 3):
-        # Refresh slopes on the first pass, after a large move on a nonlinear model, or before stopping if stale.
-        recompute = not slopes or (relinearize and far)
-        if recompute:
+    for _ in range(OFFSET_STEPS):
+        # Refresh slopes on the first pass, after a large move, or before stopping if stale. Also for a linear model:
+        # its slopes change when detections change tracks.
+        fresh = far
+        if fresh:
             actual = [_clock_step(float(size[0]), float(steps[0]), crossings)] if longest is not None else list(steps)
             unit = np.diag(actual)
             near = [attempt(tuple(size + step)) for step in unit]
@@ -545,7 +546,7 @@ def _fit_offset(attempt, base, places, steps, longest=None, *, relinearize=False
         if longest is not None and abs(size[0]) > longest:
             return None, "the scans do not settle its size"
         if np.all(np.abs(change) < step_spread / 10):
-            if not relinearize or recompute:
+            if fresh:
                 break
             far = True
         else:
@@ -554,8 +555,7 @@ def _fit_offset(attempt, base, places, steps, longest=None, *, relinearize=False
         if not here:
             return None, "the changed tracker fails"
     else:
-        if longest is not None:  # Part way there is not a size. Where it stops depends on rounding.
-            return None, "the scans do not settle its size"
+        return None, "the scans do not settle its size"  # Part way there, or going round, is not a size.
     return tuple(tuple(float(x) for x in part) for part in (size, size - spread, size + spread)), ""
 
 
@@ -896,8 +896,7 @@ class _Study:
                     fitted,
                     [max(gap * CLOCK_NUDGE, 1e-3)],
                     longest,
-                    relinearize=True,
-                    crossings=crossings,
+                    crossings,
                 )
         elif kind != "shift" and not all(type(m) in RADARS for m in models):
             size, problem = None, "needs a range and bearing sensor"
@@ -908,9 +907,7 @@ class _Study:
             sd = np.sqrt(np.diag(base[fitted[0]].covar))
             east = sd[-1] if type(models[0]) in RADARS else sd[0]
             steps = {"bearing": sd[-2:-1], "range": sd[-1:], "shift": [east, east]}[kind]
-            size, problem = _fit_offset(
-                attempt, base, fitted, steps, relinearize=any(type(m) in RADARS for m in models)
-            )
+            size, problem = _fit_offset(attempt, base, fitted, steps)
         if size and kind != "everything":
             run = attempt(size[0])
             problem = "" if run else "the changed tracker fails"
