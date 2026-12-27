@@ -254,7 +254,8 @@ def test_an_offset_fit_that_goes_round_in_circles_has_no_size():
 def _run(sd, east, scans=range(4), truth=True):
     """A run of one track: its frames, scored updates and the place of each detection, as _matched() takes them."""
     detections = {i: object() for i in scans}
-    row = SimpleNamespace(id=1, cov=(sd**2, 0, 0, 0, 0, 0), mean=(east, 0, 0, 0, 0, 0))
+    # In two dimensions the viewer gets a made-up height variance of 1 m2, which is no part of the claim.
+    row = SimpleNamespace(id=1, cov=(sd**2, 0, 0, 0, 0, 1), mean=(east, 0, 0, 0, 0, 0), state_dim=4)
     frames = [SimpleNamespace(tracks=[row], truth=[(0,) * 6] if truth else None) for _ in range(max(scans) + 1)]
     updates = [(float(i), 1, 0.0, 2, None, detections[i]) for i in scans]
     return frames, updates, {id(d): (i, 0) for i, d in detections.items()}
@@ -265,6 +266,22 @@ def test_the_report_shows_an_estimate_that_only_claims_more_uncertainty():
     assert found == (4, 5, 20, 3, 3)
     text = "\n".join(_claims(*found))
     assert "5 m before, 20 m after" in text and "3 m before, 3 m after" in text
+
+
+def test_the_claimed_uncertainty_counts_height_only_for_a_tracker_that_has_it():
+    run = _run(0.1, 0)
+    assert _matched(run, run)[1] == pytest.approx(0.1)
+    run[0][0].tracks[0].state_dim = 6
+    assert _matched(run, run)[1] == pytest.approx(np.sqrt(1.01))
+
+
+def test_a_clock_offset_of_one_whole_scan_keeps_every_detection():
+    # The corrected scans of one sensor then have the times of the other sensor's scans.
+    work = _Study(*make("late, 2 sensors", LINEAR, 10022), dict(truth_gate=1e6))
+    after, frames, updates, _, index = work._rescore(Change("clock", (1.0,), "one"))
+    assert all(frame.tracks for frame in frames)
+    assert _matched((work.frames, work.updates, work.index), (frames, updates, index))[0] == 168
+    assert after.rmse < work.before.rmse
 
 
 def test_the_report_without_truth_says_there_is_nothing_to_compare_with():

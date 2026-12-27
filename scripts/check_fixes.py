@@ -8,7 +8,7 @@
    The same is counted once more without truth, which leaves out the check of the position error.
 
     python scripts/check_fixes.py                  a quick look: 1 trial per case and setting of the first batch
-    python scripts/check_fixes.py 5 --batch all    the published tables: 5 trials each, all four batches of seeds (BATCHES)
+    python scripts/check_fixes.py 5 --batch all    the published tables: 5 trials each, all five batches of seeds (BATCHES)
 
 --case NAME runs one case, --tune uses the development settings and seeds, and -v prints every verdict. --part 1/4
 runs a quarter of the trials and --save FILE keeps the results. --merge FILES, with the same number, batch and case,
@@ -62,7 +62,7 @@ HELD_OUT = [
     (1.6, 50, 3, 0.8, 180, 9000, 30000, None),
 ]
 # The first seed of each published batch. All use the held-out settings.
-BATCHES = {"first": 700_000, "second": 800_000, "third": 900_000, "fourth": 1_000_000}
+BATCHES = {"first": 700_000, "second": 800_000, "third": 900_000, "fourth": 1_000_000, "fifth": 1_100_000}
 SEVERAL = {"both": ["first", "second"], "all": list(BATCHES)}
 TUNE_SEED = 10_000
 # The change that is right (None: no change is), and what goes wrong.
@@ -297,8 +297,8 @@ def ending(record):
         if record["found"] is None:
             return "none named" if record["alert"] else "no alert"
         return "not confirmed" if record["verdict"] != EXPLAINS else "right" if record["right"] else "wrong"
-    if not record["tried"]:
-        return "no alert"
+    if not record["tried"]:  # An alert can also have too few updates to judge a change.
+        return "unsure" if record["alert"] else "no alert"
     return {EXPLAINS: "explains", HIDES: "hides"}.get(record["verdict"], "unsure")
 
 
@@ -339,6 +339,10 @@ def report(records, title, cases=True):
         print(f"{name:24}", *(f"{row[h]:13}" for h in VIEWER))
     faults = groups[0][1]
     print(f"\nAsked about the right change: confirmed in {share(totals['right']['explains'], totals['right']['trials'])}.")
+    # The caller picks the cause and not the sensor, so with two sensors the right change can go to the wrong one.
+    meant = [r for r in records if r["asked"] is not None and CHANGES[r["asked"]] == CASES[r["case"]][0]]
+    good = sum(r["right"] and r["verdict"] == EXPLAINS for r in meant)
+    print(f"The same, counting a wrong sensor as missed: {share(good, len(meant))}.")
     print(f"Asked about a wrong change: confirmed in {share(totals['wrong']['wrong'], totals['wrong']['trials'])}.")
     print(
         f"Viewer picks the cause, faults with one right change: right confirmed in "

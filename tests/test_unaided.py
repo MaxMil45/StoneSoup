@@ -8,7 +8,7 @@ from stonesoup.types.groundtruth import GroundTruthPath, GroundTruthState
 
 from scripts.check_fixes import CASES, HELD_OUT, TUNE, scenario
 from stonesoup_webgpu import record, try_fix
-from stonesoup_webgpu.fixing import ALIKE, CLEAR, EXPLAINS, UNSURE, Candidate, _alerts, _lead, _Study
+from stonesoup_webgpu.fixing import ALIKE, CLEAR, EXPLAINS, MARGIN, TWICE, UNSURE, Candidate, _alerts, _lead, _Study
 from stonesoup_webgpu.reader import open_session
 
 LINEAR, RADAR, _ = TUNE
@@ -103,9 +103,10 @@ def test_with_several_sensors_only_truth_tells_whose_clock_is_off():
     assert fix.verdict == UNSURE and "which sensor's clock" in fix.reason, fix
 
 
-def test_a_clock_that_only_the_viewer_names_needs_the_larger_lead():
-    # A formation, in which a clock and a shared offset look alike.
-    assert study(*make("late, formation", RADAR, 10921)).judge("clock").verdict == EXPLAINS
+def test_a_clock_in_a_formation_is_not_confirmed_when_asked_or_named():
+    # A clock and a shared offset look alike here, although the clock leads by 7.
+    fix = study(*make("late, formation", RADAR, 10921)).judge("clock")
+    assert _lead(fix) > 5 and fix.verdict == UNSURE and "other courses" in fix.reason, fix
     fix = study(*make("late, formation", RADAR, 10921)).judge(None)
     assert fix.verdict == UNSURE and not fix.searched and "fits nearly as well" in fix.reason, fix
 
@@ -129,10 +130,10 @@ def staged(monkeypatch):
         work = study(*make("range 10 sd", RADAR, 10215))
         weigh = work._weigh
 
-        def fake(cause):
+        def fake(cause, wanted=(), swap=False):
             result = weigh(None)
             if cause in table:
-                gain, rival = table[cause]
+                gain, rival = table[cause][2 * swap :][:2]
                 result.cause = cause
                 result.change, result.rivals = Candidate("shift", gain=gain), [Candidate("clock", gain=rival)]
             return result
@@ -153,9 +154,52 @@ def test_two_changes_that_tie_are_not_told_apart(staged):
     fix = staged({"turn": (100, 50), "range": (100, 50)})
     assert fix.verdict == UNSURE and fix.cause is None and "turn, range" in fix.reason
     assert fix.change is None and "no likely cause" in str(fix)
-    fix = staged({"range": (100, 100 - CLEAR + 0.1)})
+    fix = staged({"range": (100, 100 - CLEAR + 0.1, 100, 100 - TWICE + CLEAR)})
     assert fix.verdict == UNSURE and "clearly better" in fix.reason
     assert staged({"range": (100, 100 - CLEAR)}).verdict == EXPLAINS
+
+
+@pytest.mark.parametrize(
+    ("lead", "swapped", "enough"),
+    [
+        (10, TWICE - 10, True),
+        (10, TWICE - 10.1, False),
+        (TWICE, MARGIN - 0.1, True),
+        (19, MARGIN - 0.1, False),
+        (4.9, 90, False),
+    ],
+)
+def test_a_smaller_lead_counts_when_the_other_half_of_the_scans_agrees(staged, lead, swapped, enough):
+    fix = staged({"range": (100, 100 - lead, 100, 100 - swapped)})
+    assert (fix.verdict == EXPLAINS) == enough, fix
+
+
+def test_a_change_that_leads_by_little_on_each_half_is_found():
+    work = study(*make("bearing 4 sd", RADAR, 10212))
+    fix = work.judge(None)
+    assert (fix.verdict, fix.cause) == (EXPLAINS, "bearing") and MARGIN < _lead(fix) < CLEAR, fix
+
+
+def test_another_change_is_tried_when_the_one_the_viewer_names_fails():
+    # The viewer takes this process noise for measurement noise. A trial of the second published batch.
+    fix = study(*make("Q low x100", HELD_OUT[0], 800306)).judge(None)
+    assert fix.searched and (fix.verdict, fix.cause) == (EXPLAINS, "turn"), fix
+    assert "names 'noise', which fails" in fix.reason
+
+
+def test_a_sensor_that_saw_nothing_in_the_stretch_has_no_change_to_judge():
+    work = study(*make("late, 2 sensors", LINEAR, 10022))
+    assert work._weigh("clock", ("one",)).change is not None
+    assert work._weigh("clock", ("three",)).change is None
+
+
+def test_truth_finds_the_sensor_whose_clock_is_off():
+    # The alert starts with a scan of the sensor whose clock is right.
+    make_ = lambda: make("late, 2 sensors", TUNE[2], 10022)  # noqa: E731
+    fix = study(*make_()).judge(None)
+    assert (fix.verdict, fix.cause, fix.sensor) == (EXPLAINS, "clock", "one"), fix
+    assert fix.change.size[0] == pytest.approx(0.75, abs=0.1) and fix.errors[1] < fix.errors[0] / 2
+    assert study(make_()[0]).judge(None).verdict == UNSURE
 
 
 def test_the_lead_counts_no_change_and_leaves_out_what_was_not_tried(staged):
