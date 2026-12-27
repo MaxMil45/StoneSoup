@@ -59,7 +59,7 @@ async function run(command, args, expected) {
     page.on("websocket", socket => sockets.push(socket.url()));
     await page.goto(url + "?renderer=2d");
     await page.waitForFunction(s => document.querySelector("#status").textContent.includes(s), expected);
-    if (expected === "FILE") {
+    if (expected === "RECORDING") {
       assert.equal(await page.textContent("#count"), "25");
       assert.deepEqual(sockets, []);
     } else {
@@ -77,7 +77,7 @@ async function run(command, args, expected) {
   }
 }
 try {
-  await run("stonesoup-webgpu", ["view", fixture, "--no-browser"], "FILE");
+  await run("stonesoup-webgpu", ["view", fixture, "--no-browser"], "RECORDING");
   await run("stonesoup-webgpu-demo", ["--scenario", "radar", "--live"], "LIVE");
   await run("python", ["-I", "-c", "from stonesoup_webgpu import monitor; from datetime import datetime; from itertools import count; monitor(((datetime.now(), []) for _ in count()), port=0)"], "LIVE");
 } finally {
