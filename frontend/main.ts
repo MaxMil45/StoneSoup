@@ -58,20 +58,20 @@ async function boot() {
     renderer = createCanvas2DRenderer();
     showFallbackBanner(
       "2D",
-      "Top-down Canvas 2D mode (?renderer=2d) · Remove ?renderer=2d for 3D WebGPU in Chrome or Edge",
+      "Top-down 2D view. For 3D, take renderer=2d out of the address",
     );
   } else {
     try {
       renderer = await createWebGPURenderer((lostReason) => {
         switchToCanvas(
-          `${lostReason} · Switched to top-down Canvas 2D fallback (WebGPU works in Chrome and Edge)`,
+          `Switched to the top-down 2D view: ${lostReason}. Reload for 3D`,
         );
       });
       el("rendererBadge").textContent = "WEBGPU";
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       renderer = switchToCanvas(
-        `${detail} · Showing top-down Canvas 2D fallback (3D WebGPU works in Chrome and Edge)`,
+        `Top-down 2D view: ${detail}`,
       );
     }
   }

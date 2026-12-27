@@ -154,22 +154,7 @@ canvas, #tags { position: absolute; width: 100%; height: 100%; touch-action: non
 #scaleBar { display: inline-block; height: 5px; border: 1px solid; border-top: 0; }
 #notice { top: 44%; left: 50%; transform: translateX(-50%); width: min(560px, 90%); text-align: center; color: var(--fg-strong); font-size: 15px; }
 #notice button { pointer-events: auto; margin-left: 8px; }
-#fallbackInfo {
-  position: absolute;
-  left: 50%;
-  top: 56px;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: min(520px, 100% - 24px);
-  padding: 5px 12px;
-  border: 1px solid var(--btn-border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--fg-strong);
-  font-size: 12px;
-  pointer-events: none;
-  text-align: center;
-}
+#fallbackInfo { margin-top: 4px; line-height: 1.4; color: var(--fg-strong); }
 .tools { position: absolute; right: 16px; top: 14px; display: flex; gap: 5px; }
 .tools button { font-size: 12px; padding: 6px 10px; }
 
@@ -243,13 +228,18 @@ aside select { width: 100%; }
 #verdict.warn { border-left-color: var(--warn); }
 #verdict.warn h2, .warn, td.warn { color: var(--warn); }
 #plain { white-space: pre-line; margin-top: 4px; }
-#plain:empty, .bars:empty { display: none; }
+#emptyHint { display: none; padding: 18px 0; }
+/* Nothing is open, so there is no verdict, track or number to show */
+.empty aside > :not(.drawer-head, #emptyHint), .empty #verdictBar { display: none; }
+.empty #emptyHint { display: block; }
+#scenario:empty, #plain:empty, .bars:empty { display: none; }
 #fixResult { margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--btn-border); border-left-width: 4px; background: var(--bg); }
 #fixResult.explains { border-color: var(--a); }
 #fixResult.hides { border-color: var(--bad); }
 #fixResult.unsure { border-color: var(--warn); }
 .fix-head { font-size: 11px; color: var(--fg); }
 .fix-verdict { font-size: 15px; font-weight: 700; text-transform: none; letter-spacing: 0; margin: 2px 0 4px; }
+.fix-verdict::first-letter { text-transform: uppercase; }
 #fixResult.explains .fix-verdict { color: var(--a); }
 #fixResult.hides .fix-verdict { color: var(--bad); }
 #fixResult.unsure .fix-verdict { color: var(--warn); }
@@ -369,7 +359,6 @@ footer { border-top: 1px solid var(--line); padding-block: 14px 10px; }
   #verdictBar.warn { color: var(--warn); border-color: var(--warn); }
   #verdictBar.good { color: var(--a); }
   .touring :is(#verdictBar, footer) { display: none; }
-  #fallbackInfo { top: auto; bottom: 0; font-size: 11px; position: static; transform: none; }
   footer { flex-wrap: wrap; gap: 8px; padding: 16px 12px max(10px, env(safe-area-inset-bottom)); }
   .timeline { order: -1; flex: 0 0 100%; }
   .timeline input { height: 26px; }

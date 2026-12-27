@@ -169,7 +169,7 @@ export function createCanvas2DRenderer(): ViewerRenderer {
         ctx.lineTo(sx + 7, sy + 6);
         ctx.closePath();
         ctx.stroke();
-        addLabel("s:" + si, "\u25b2 " + (clean(sensor.name ?? "") || "SENSOR"), sx, sy, 10, -8, "track", 2);
+        addLabel("s:" + si, clean(sensor.name ?? "") || "SENSOR", sx, sy, 10, -8, "track", 2);
       });
 
       picks.size = 0;

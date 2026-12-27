@@ -513,7 +513,7 @@ try {
   assert.ok(await page.isVisible("#notice"));
   // The sorted fallback, last for WebGPU: CI's software GPU stalls on a second WebGPU page, so reuse this one.
   await page.goto(site.resolvedUrls.local[0] + "?oit=0&producer=ws://127.0.0.1:65530");
-  await page.waitForFunction(() => document.querySelector("#notice").textContent.includes("No producer"),
+  await page.waitForFunction(() => document.querySelector("#notice").textContent.includes("No tracker is running"),
     null, { timeout: 60000 });
   await page.setInputFiles("#file", overlap);
   await page.waitForFunction(() => document.querySelector("#count").textContent === "2");

@@ -4,7 +4,7 @@ Every control and readout, sharing, offline use, and how the scores are computed
 
 ## Open the viewer
 
-**Open the viewer:** https://maxmil45.github.io/StoneSoup/ (3D WebGPU in Chrome or Edge; automatic top-down Canvas 2D fallback elsewhere, or force 2D with `?renderer=2d`). Pick a recording from **Samples** or drop an `.ssr` file onto the page. Nothing is uploaded.
+**Open the viewer:** https://maxmil45.github.io/StoneSoup/ (3D in Chrome or Edge, and a top-down 2D view in browsers without WebGPU or with `?renderer=2d`). Pick a recording from **Samples** or drop an `.ssr` file onto the page. Nothing is uploaded.
 
 Without link parameters the viewer opens with a short introduction to one overconfident tracker. **Skip intro** or Esc leaves it, **Intro** in the header or `?tour` plays it again, and links with parameters go straight to what they name. If a tracker is already running on this computer and the browser may reach it, the viewer shows that instead.
 

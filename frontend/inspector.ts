@@ -194,6 +194,7 @@ function showFixResult(track?: Frame["tracks"][number]) {
 }
 
 export function inspect(frame: Frame) {
+  document.body.classList.remove("empty");
   showStory();
   updateLanes();
   const { cursor } = history;

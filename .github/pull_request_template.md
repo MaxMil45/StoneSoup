@@ -1,6 +1,6 @@
 ## What and why
 
-<!-- One or two sentences. Link the issue or the roadmap task. -->
+<!-- One or two sentences. Link the issue if there is one. -->
 
 ## How to reproduce or try it
 

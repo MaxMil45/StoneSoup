@@ -158,9 +158,13 @@ export function initSession() {
   const shared = viewerMode === "file"
     ? "/recording.ssr" : new URLSearchParams(location.search).get("recording");
   if (shared)
-    openRecording(new URL(shared, location.href), parseDeepLink(location.search)).catch((e) =>
-      alert("Cannot open shared recording. " + e),
-    );
+    openRecording(new URL(shared, location.href), parseDeepLink(location.search)).catch((e) => {
+      if (state.renderFailed) return;
+      // The message stays on the page, because nothing else is there to see.
+      el("notice").textContent = "This recording could not be opened (" + (e instanceof Error ? e.message : e) +
+        "). Check the link, or pick a recording from Samples";
+      el("notice").hidden = false;
+    });
   const samples = el("samples") as HTMLSelectElement;
   const { keep, showMenu } = filterSampleNames(
     [...samples.options].map((o) => o.value),

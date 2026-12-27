@@ -14,11 +14,17 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Changed
 
+- A viewer with nothing open says what to do next. It used to show an empty verdict, empty tables and buttons that did nothing.
+- The note about the 2D view is one short line in the legend. It used to cover the legend and the tool buttons on windows up to about 1,050 pixels wide.
+- When no tracker is running, or a tracker or recording has no name, the viewer says so in plain words.
+- The README shows a fix check and says which trackers `try_fix()` accepts, and the roadmap is one page.
 - Without a `cause`, `try_fix()` no longer confirms a clock or shared offset when the targets' courses are too much alike to tell the two apart, or a clock offset beside other sensors without truth. Answers with a `cause` are as before.
 - `docs/monitor.md` says that the 583 of 669 confirmations of 0.3.0 came from asking about the right change. Measured again from a clean checkout this is 579 on Ubuntu and 582 on Windows, with 9 and 8 wrong ones of 3,811 instead of 8. A few runs are so close to a limit that rounding most likely decides them.
 
 ### Fixed
 
+- A link to a recording that can't be opened now leaves the reason on the page. It used to be a pop-up, with a blank page behind it.
+- In the 2D view a sensor no longer has two triangles.
 - The clock fit of `try_fix()` no longer stops after six steps wherever it has got to. Rounding moves each step, so the same scans gave a clock offset of about 24 s on one computer and 23 s on another, and the shared offset led it by 3 or by 23, on either side of the 20 that decides. It now takes up to 20 steps and gives no size unless it has settled. It also measures its slopes over a third of the time between scans instead of a hundredth, where rounding noise was larger than the slope and could stop it near no offset. Of 1,072 verdicts in simulated trials the longer distance changed two, both from no size to the right clock offset.
 - When several tracks first alert together, `try_fix()` chooses the window and offset start by scan time. The order of tracks in a set could previously change the scores for a shared offset and a clock offset, and in one of the checked runs the verdict: a clock offset confirmed in 7 of 12 random orders is now "can't tell" in all of them. The saved example in `tests/test_detection_order.py` now passes.
 

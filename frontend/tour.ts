@@ -148,7 +148,7 @@ export async function startTour() {
   if (!ready) {
     state.touring = false;
     if (!state.recorded && !state.connected) {
-      el("notice").textContent = "Open a sample, drop an .ssr recording here, or start a tracker";
+      el("notice").textContent = "Pick a recording from Samples, drop an .ssr file here, or start a tracker";
       el("notice").hidden = false;
     }
     return;

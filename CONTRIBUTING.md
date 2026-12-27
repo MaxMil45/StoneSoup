@@ -51,7 +51,7 @@ Run all four before you open a pull request. CI runs the same ones.
 
 - Branch from up-to-date `main`, one branch and one pull request per change, with a short kebab-case branch name.
 - Write commit messages as plain imperative sentences, such as `Fix the NIS bound for mixed DOF`.
-- Stay inside the change. If you find something else, open an issue or add it to "Found along the way" in [docs/roadmap.md](docs/roadmap.md).
+- Stay inside the change. If you find something else, open an issue. [docs/roadmap.md](docs/roadmap.md) lists what is not planned, and why.
 - Keep the README short, and it and `docs/` accurate and precise. When behaviour changes, change the sentence that describes it, and add a line to `[Unreleased]` in `CHANGELOG.md`. Links in the README must be absolute GitHub URLs, because PyPI renders the README and relative links are dead there.
 - Fill in the pull request template with the checks you ran.
 
