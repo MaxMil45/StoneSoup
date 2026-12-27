@@ -4,6 +4,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
 ### Added
 
 - The report of `try_fix()` says how much position uncertainty each run claims, in metres, over the track-scans where both used the same detection, with the position error of those with truth or a note that there is no truth. `fix.matched` has the numbers.
@@ -181,7 +183,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 First release: the WebGPU viewer, the demo producer, the `monitor()` adapter for Stone Soup trackers with ground truth and NEES, Jupyter support (`block=False`) and the SS01 and SSR formats.
 
-[Unreleased]: https://github.com/MaxMil45/StoneSoup/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/MaxMil45/StoneSoup/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/MaxMil45/StoneSoup/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/MaxMil45/StoneSoup/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/MaxMil45/StoneSoup/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/MaxMil45/StoneSoup/releases/tag/v0.1.0

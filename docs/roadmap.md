@@ -1,6 +1,6 @@
 # Roadmap
 
-Three releases are out (0.1.0, 0.2.0 and 0.3.0). The [changelog](../CHANGELOG.md) says what each one added, and its `[Unreleased]` section what is on `main` and not released yet.
+Four releases are out (0.1.0, 0.2.0, 0.3.0 and 0.4.0). The [changelog](../CHANGELOG.md) says what each one added, and its `[Unreleased]` section what is on `main` and not released yet.
 
 ## Known gaps
 
