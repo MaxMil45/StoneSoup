@@ -14,6 +14,7 @@ from stonesoup_webgpu.fixing import (
     Seen,
     _claims,
     _clock_step,
+    _edit,
     _fit_offset,
     _matched,
     _Study,
@@ -103,6 +104,41 @@ def test_a_clock_offset_beside_another_sensor_is_relative_and_needs_scans_of_its
         scan[0].metadata["sensor_id"] = "two"
     fix = try_fix(tracker, truths, cause="clock", truth_gate=1e6)
     assert fix.verdict == UNSURE and "detections from one sensor" in fix.reason, fix
+
+
+def test_only_the_detections_without_a_sensor_id_change_beside_a_named_sensor():
+    tracker, truths = make("late, 2 sensors", LINEAR, 10022)
+    named = _Study(tracker, truths, {"truth_gate": 1e6})
+    tracker, truths = make("late, 2 sensors", LINEAR, 10022)
+    late = try_fix(make("late, 2 sensors", LINEAR, 10022)[0], truths, cause="clock", truth_gate=1e6)
+    for _, scan in tracker.detector:
+        for detection in scan:
+            if detection.metadata["sensor_id"] == late.sensor:
+                del detection.metadata["sensor_id"]
+    study = _Study(tracker, truths, {"truth_gate": 1e6})
+    assert None in study.sensors and len(study.sensors) == len(named.sensors) == 2
+    for kind, size in (("clock", (1.0,)), ("shift", (50.0, 50.0)), ("measurement", (4.0,))):
+        moved = 0
+        for (time, scan), (now, edited) in zip(study.bench.scans, _edit(study.bench.scans, Change(kind, size))):
+            for old, new in zip(scan, edited):
+                assert (new is not old) == (old.metadata.get("sensor_id") is None), kind
+                moved += new is not old
+            assert (now != time) == (kind == "clock" and any(d.metadata.get("sensor_id") is None for d in scan))
+        assert moved, kind
+    fix = try_fix(tracker, truths, cause="clock", truth_gate=1e6)
+    assert fix.sensor is None and fix.verdict == late.verdict == EXPLAINS, fix
+    assert fix.change.size == pytest.approx(late.change.size)
+
+
+def test_perfect_detections_have_no_size_for_the_noise():
+    tracker, truths = make("healthy 4", LINEAR, 10001)
+    study = _Study(tracker, truths, {"truth_gate": 1e6})
+    places = tuple(sorted(study.base))[:20]
+    for place in places:
+        seen = study.base[place]
+        study.base[place] = seen._replace(white=seen.white * 0, nis=0.0, miss=seen.miss * 0)
+    found, share, _ = study.candidate("everything", "one", (0,), None, places, places)
+    assert found.size == () and "miss their predictions" in found.problem and share == 0
 
 
 def test_a_healthy_tracker_needs_nothing():
@@ -205,7 +241,7 @@ def test_offset_range_widens_for_overdispersed_residuals():
     assert (hi3 - lo3) > 2.0 * (hi1 - lo1)
 
 
-def test_offset_fit_refreshes_slopes_when_relinearizing():
+def test_an_offset_fit_measures_its_slopes_again():
     places = [(i, 0) for i in range(6)]
     eye = np.eye(2)
 
@@ -216,10 +252,8 @@ def test_offset_fit_refreshes_slopes_when_relinearizing():
         nis = float(miss @ miss)
         return {p: Seen(miss, eye, miss, nis, -nis / 2, 0, np.zeros(4)) for p in places}
 
-    (frozen, _, _), _ = _fit_offset(attempt, attempt((0.0,)), places, [0.1], relinearize=False)
-    (fresh, _, _), _ = _fit_offset(attempt, attempt((0.0,)), places, [0.1], relinearize=True)
-    assert abs(fresh[0] - 2.0) < 0.02
-    assert abs(fresh[0] - 2.0) < abs(frozen[0] - 2.0)
+    (size, _, _), _ = _fit_offset(attempt, attempt((0.0,)), places, [0.1])
+    assert abs(size[0] - 2.0) < 0.02
 
 
 @pytest.mark.parametrize("curve, settles", [(2.0, True), (0.5, False)])
@@ -238,10 +272,26 @@ def test_a_clock_fit_that_is_still_on_its_way_has_no_size(curve, settles):
         assert found is None and "do not settle" in problem
 
 
+def test_an_offset_fit_that_goes_round_in_circles_has_no_size():
+    # On each side of 5 m the detections belong to other tracks, and either side points across to the other.
+    places = [(i, 0) for i in range(6)]
+    asked = []
+
+    def attempt(size):
+        asked.append(size[0])
+        miss = np.array([size[0] - (8 if size[0] < 5 else 2)])
+        return {p: Seen(miss, np.eye(1), miss, float(miss @ miss), 0.0, 0, np.zeros(4)) for p in places}
+
+    found, problem = _fit_offset(attempt, attempt((0.0,)), places, [0.1])
+    assert found is None and "do not settle" in problem
+    assert {round(size) for size in asked} == {0, 2, 8}
+
+
 def _run(sd, east, scans=range(4), truth=True):
     """A run of one track: its frames, scored updates and the place of each detection, as _matched() takes them."""
     detections = {i: object() for i in scans}
-    row = SimpleNamespace(id=1, cov=(sd**2, 0, 0, 0, 0, 0), mean=(east, 0, 0, 0, 0, 0))
+    # In two dimensions the viewer gets a made-up height variance of 1 m2, which is no part of the claim.
+    row = SimpleNamespace(id=1, cov=(sd**2, 0, 0, 0, 0, 1), mean=(east, 0, 0, 0, 0, 0), state_dim=4)
     frames = [SimpleNamespace(tracks=[row], truth=[(0,) * 6] if truth else None) for _ in range(max(scans) + 1)]
     updates = [(float(i), 1, 0.0, 2, None, detections[i]) for i in scans]
     return frames, updates, {id(d): (i, 0) for i, d in detections.items()}
@@ -252,6 +302,22 @@ def test_the_report_shows_an_estimate_that_only_claims_more_uncertainty():
     assert found == (4, 5, 20, 3, 3)
     text = "\n".join(_claims(*found))
     assert "5 m before, 20 m after" in text and "3 m before, 3 m after" in text
+
+
+def test_the_claimed_uncertainty_counts_height_only_for_a_tracker_that_has_it():
+    run = _run(0.1, 0)
+    assert _matched(run, run)[1] == pytest.approx(0.1)
+    run[0][0].tracks[0].state_dim = 6
+    assert _matched(run, run)[1] == pytest.approx(np.sqrt(1.01))
+
+
+def test_a_clock_offset_of_one_whole_scan_keeps_every_detection():
+    # The corrected scans of one sensor then have the times of the other sensor's scans.
+    work = _Study(*make("late, 2 sensors", LINEAR, 10022), dict(truth_gate=1e6))
+    after, frames, updates, _, index = work._rescore(Change("clock", (1.0,), "one"))
+    assert all(frame.tracks for frame in frames)
+    assert _matched((work.frames, work.updates, work.index), (frames, updates, index))[0] == 168
+    assert after.rmse < work.before.rmse
 
 
 def test_the_report_without_truth_says_there_is_nothing_to_compare_with():
