@@ -4,6 +4,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
 ### Added
 
 - `stonesoup-webgpu score FILE.ssr` and `score("run.ssr")` judge a saved recording. `--check` exits with 1 when a run is overconfident or has nothing to score. A file that can't be read exits with 2 and says why.
