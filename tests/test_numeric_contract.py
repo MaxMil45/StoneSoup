@@ -171,7 +171,7 @@ def test_gospa_order_10_matches_the_closed_form():
 def test_gospa_order_outside_1_to_10_is_refused(order):
     with pytest.raises(ValueError, match="gospa_order"):
         monitor(endless(), gospa_order=order, block=False)
-    # Includes Astra's R2 counterexample (order 82 > 10).
+    # Order 82 also breaks the triangle inequality with these points.
     cutoff = (2. - 0.75 ** 82 / 2.) ** (1. / 82.) if order == 82. else 50.
     with pytest.raises(ValueError, match="gospa_order"):
         _gospa([(1.75, 0., 0.), (0., 0., 0.)], [(-1., 0., 0.), (0.75, 0., 0.)], cutoff, order)

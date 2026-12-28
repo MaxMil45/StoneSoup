@@ -8,16 +8,15 @@
     <title>StoneSoup WebGPU · live tracker monitor</title>
     <link rel="stylesheet" href="/style.css" />
   </head>
-  <body>
+  <body class="empty">
     <header>
       <svg width="28" height="28" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
         <path d="M2 13 18 4 34 13 18 22Z M2 19 18 28 34 19 M2 25 18 34 34 25" />
         <circle cx="18" cy="13" r="2" fill="currentColor" />
       </svg>
       <h1>StoneSoup WebGPU</h1>
-      <small id="scenario">UNKNOWN SOURCE</small><small id="ended" role="status"></small>
+      <small id="scenario"></small><small id="ended" role="status"></small>
       <span class="spacer"></span>
-      <button id="connect" type="button" title="Connect to a tracker running on this computer at 127.0.0.1:8765" hidden>Connect tracker</button>
       <button id="intro" type="button" title="Play the guided introduction" hidden>Intro</button>
       <select id="samples" aria-label="Open a sample recording">
         <option value="">Samples</option>
@@ -31,12 +30,12 @@
         <option value="compare.ssr">Two trackers · process noise</option>
         <option value="crossing.ssr">Crossing · two trackers, detections</option>
       </select>
-      <span id="files"><button id="open" title="Open an .ssr recording">Open session</button
+      <span id="files"><button id="connect" type="button" title="Connect to a tracker running on this computer at 127.0.0.1:8765" hidden>Connect tracker</button
+      ><button id="open" title="Open an .ssr recording">Open session</button
       ><button id="save" title="Save the review window as an .ssr recording" disabled>Save session</button></span
       ><button id="drawerBtn" type="button" aria-expanded="false" aria-controls="inspector">Details</button>
       <input type="file" hidden id="file" accept=".ssr" />
       <span class="stat"><b id="count">—</b> tracks</span>
-      <span class="stat" title="95th percentile of the last 120 frame intervals"><b id="perf">—</b> ms P95</span>
       <span id="engine"><span id="status">Connecting</span><small id="rendererBadge">WEBGPU</small></span>
     </header>
     <main class="dark">
@@ -50,9 +49,13 @@
         <div id="credit"></div>
         <div><span id="extent">Grid 100 m</span> · <span title="East, north and up in metres from the scene origin">local ENU</span></div>
         <span id="scale" role="img" aria-label="Distance scale"><b id="scaleBar"></b> <span id="scaleText"></span></span>
+        <details id="fallbackInfo" hidden></details>
       </div>
-      <div id="fallbackInfo" role="status" hidden></div>
-      <div id="notice">Waiting for telemetry…</div>
+      <div id="notice" role="status">Waiting for the first scan…</div>
+      <div id="start">
+        <button id="startSample" type="button">Try a sample</button>
+        <button id="startOpen" type="button">Open session</button>
+      </div>
       <div class="tools">
         <button id="labels" aria-pressed="false">Labels</button>
         <button id="truth" aria-pressed="true">Truth</button>
@@ -91,7 +94,7 @@ monitor(tracker)  <span># your Stone Soup tracker</span></pre>
         </div>
         <div id="motion"></div>
       </div>
-      <div id="shortcuts" role="dialog" aria-modal="true" aria-labelledby="shortcutsTitle" hidden>
+      <dialog id="shortcuts" aria-labelledby="shortcutsTitle">
         <div class="shortcuts-card">
           <div class="shortcuts-head">
             <h2 id="shortcutsTitle">Keyboard shortcuts</h2>
@@ -99,13 +102,14 @@ monitor(tracker)  <span># your Stone Soup tracker</span></pre>
           </div>
           <dl id="shortcutsList"></dl>
         </div>
-      </div>
+      </dialog>
     </main>
     <aside id="inspector" aria-label="Track inspector">
       <div class="drawer-head">
         <h2>Details</h2>
         <button id="closeDrawer" type="button" aria-label="Close inspector">×</button>
       </div>
+      <p id="emptyHint">Nothing is open yet. Pick a recording from <b>Samples</b>, or start your tracker with <code>monitor(tracker)</code>. Whether to trust each track then shows here.</p>
       <section>
         <select aria-label="Track" id="pick"></select>
         <div id="verdict">
@@ -136,9 +140,10 @@ monitor(tracker)  <span># your Stone Soup tracker</span></pre>
           <button aria-pressed="false" title="One score for the whole scene" disabled>GOSPA</button>
         </div>
         <svg id="plot" viewBox="0 0 220 68" role="img" aria-labelledby="plotKey" aria-describedby="plotSummary"></svg>
+        <div class="key" id="plotEnds"><span id="plotSpan"></span><span id="plotEnd"></span></div>
         <div class="key" id="plotKey">ANIS</div>
         <div class="key" id="plotHelp"></div>
-        <div class="key" id="plotSummary"></div>
+        <div id="plotSummary" class="unseen"></div>
       </section>
       <details id="numbers" open>
         <summary>All numbers</summary>
@@ -199,7 +204,7 @@ monitor(tracker)  <span># your Stone Soup tracker</span></pre>
         </div>
       </section>
       <div class="help">
-        Drag to orbit · Shift-drag to pan<br />Scroll to zoom · Click to inspect · Press ? for shortcuts
+        Drag to orbit · Shift-drag to pan<br />Scroll to zoom · Click to inspect · Press ? for shortcuts<br /><span title="95th percentile of the last 120 frame intervals">Drawing time <b id="perf">—</b> ms (P95)</span>
       </div>
       <div id="fileActions"></div>
       <button id="report" disabled>Save HTML report</button>
@@ -215,7 +220,7 @@ monitor(tracker)  <span># your Stone Soup tracker</span></pre>
         <option value="5">5×</option>
         <option value="10">10×</option>
       </select
-      ><b id="time">00.00 s</b
+      ><span id="clock"><b id="time">00.00 s</b> <span id="total"></span></span
       ><button
         id="previous"
         aria-label="Previous alert peak"
@@ -224,7 +229,6 @@ monitor(tracker)  <span># your Stone Soup tracker</span></pre>
         ‹
       </button>
       <div class="timeline">
-        <div id="events"></div>
         <input
           aria-label="Replay history"
           type="range"

@@ -1,4 +1,4 @@
-import { button, el } from "./dom.ts";
+import { button, el, keyTaken } from "./dom.ts";
 import { seek } from "./playback.ts";
 import { type Story, captionFrames, currentCaption, parseStory, stepCaption } from "./story.ts";
 import { history, state } from "./state.ts";
@@ -82,8 +82,7 @@ export function initStory() {
   button("captionPrev").onclick = () => step(-1);
   button("captionNext").onclick = () => step(1);
   document.addEventListener("keydown", (e) => {
-    if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement) return;
-    if (e.ctrlKey || e.metaKey || e.altKey || (e.key !== "[" && e.key !== "]")) return;
+    if (keyTaken(e) || state.touring || (e.key !== "[" && e.key !== "]")) return;
     e.preventDefault();
     step(e.key === "[" ? -1 : 1);
   });

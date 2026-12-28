@@ -79,7 +79,7 @@ try {
   assert.ok(!(await old.title()).startsWith("Updated"));
   await old.setInputFiles("#file", "../examples/compare.ssr");
   await old.waitForFunction(() =>
-    document.querySelector("#status").textContent.includes("FILE"),
+    document.querySelector("#status").textContent.includes("RECORDING"),
   );
   await old.close();
   const next = await context.newPage();

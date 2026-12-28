@@ -20,6 +20,7 @@ for script in ("seeded.py", "stonesoup_tracker.py", "compare_trackers.py", "adsb
     (out / script).write_bytes((Path("examples") / script).read_bytes())
 nav = '<a href="../">Viewer</a> | <a href="./">Guides</a>'
 nav += ' | <a href="gallery.html">Examples</a> | <a href="api.html">Python API</a>'
+titles = {"index": "Guides", "gallery": "Guided examples", "api": "Python API"}
 entries = ["# Python API", "Import these names from `stonesoup_webgpu`."]
 for name in package.__all__:
     obj = getattr(package, name)
@@ -35,7 +36,9 @@ pages["api"] = "\n\n".join(entries)
 for name, source in pages.items():
     body = markdown.markdown(source, extensions=["fenced_code", "tables", "toc"])
     html = f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Stone Soup - {name}</title><style>body{{max-width:48rem;margin:auto;padding:2rem;font:18px/1.6 system-ui;color:#183547}}nav{{border-bottom:3px solid #007973;padding-bottom:1rem}}a{{color:#006459}}pre{{background:#eef5f6;padding:1rem;overflow:auto}}code{{overflow-wrap:anywhere}}</style>
+<title>{titles[name]} - StoneSoup WebGPU</title><style>:root{{color-scheme:light dark;--bg:#fff;--fg:#183547;--a:#006459;--panel:#eef5f6;--line:#cbdce0}}@media(prefers-color-scheme:dark){{:root{{--bg:#07111c;--fg:#d9e6ec;--a:#64e8dc;--panel:#0e1b28;--line:#25394a}}}}
+body{{max-width:46rem;margin:auto;padding:1.5rem 1.25rem 4rem;font:17px/1.65 system-ui;color:var(--fg);background:var(--bg)}}nav{{border-bottom:1px solid var(--line);padding-bottom:1rem;font-size:15px;line-height:2}}h1,h2,h3{{line-height:1.25;text-wrap:balance}}h2{{margin-top:2.75rem;padding-top:1.25rem;border-top:1px solid var(--line)}}h3{{margin-top:2rem}}
+a{{color:var(--a);text-underline-offset:3px}}li{{margin:.35rem 0}}pre,code{{background:var(--panel);border-radius:6px}}code{{font-size:.88em;padding:.1em .3em;overflow-wrap:anywhere}}pre{{padding:1rem;overflow:auto}}pre code{{padding:0;overflow-wrap:normal}}img{{max-width:100%;height:auto}}table{{display:block;overflow-x:auto;border-collapse:collapse}}th,td{{border:1px solid var(--line);padding:.45rem .7rem;text-align:left}}th{{background:var(--panel)}}</style>
 <nav>{nav}</nav><main>{body}</main></html>"""
     (out / f"{name}.html").write_text(html, encoding="utf8")
 for page in [root / "index.html", *out.glob("*.html")]:

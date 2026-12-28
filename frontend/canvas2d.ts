@@ -1,6 +1,6 @@
 import { cam, follow, picks, pos } from "./camera.ts";
 import { type ViewerRenderer } from "./controller.ts";
-import { button, canvas, el, showScale } from "./dom.ts";
+import { button, canvas, el, height, showScale } from "./dom.ts";
 import { ellipse2d, type Ellipse2D } from "./ellipse.ts";
 import { detectionMarks, noteDrawn } from "./detectionOverlay.ts";
 import { parseSensors } from "./sensors.ts";
@@ -169,7 +169,7 @@ export function createCanvas2DRenderer(): ViewerRenderer {
         ctx.lineTo(sx + 7, sy + 6);
         ctx.closePath();
         ctx.stroke();
-        addLabel("s:" + si, "\u25b2 " + (clean(sensor.name ?? "") || "SENSOR"), sx, sy, 10, -8, "track", 2);
+        addLabel("s:" + si, clean(sensor.name ?? "") || "SENSOR", sx, sy, 10, -8, "track", 2);
       });
 
       picks.size = 0;
@@ -259,10 +259,16 @@ export function createCanvas2DRenderer(): ViewerRenderer {
         ctx.stroke();
         ctx.restore();
 
-        // Centre dot.
+        // Centre dot, or the alert's diamond, so an alert does not rest on colour alone.
         ctx.fillStyle = stroke;
         ctx.beginPath();
-        ctx.arc(x, y, isSelected ? 3.5 : 2.2, 0, Math.PI * 2);
+        if (isAlert) {
+          const r = isSelected ? 7 : 5;
+          ctx.moveTo(x, y - r);
+          ctx.lineTo(x + r, y);
+          ctx.lineTo(x, y + r);
+          ctx.lineTo(x - r, y);
+        } else ctx.arc(x, y, isSelected ? 3.5 : 2.2, 0, Math.PI * 2);
         ctx.fill();
 
         // Ground truth overlay for selected track (or all matched tracks when truth enabled).
@@ -286,7 +292,7 @@ export function createCanvas2DRenderer(): ViewerRenderer {
         }
 
         if (isSelected) {
-          addLabel("focus", state.touring ? "Tracker's estimate" : `${clean(nameOf(t.id))} · ${Math.round(t.mean[4])} m`,
+          addLabel("focus", state.touring ? "Tracker's estimate" : `${clean(nameOf(t.id))}${height(t.mean[4])}`,
             x, y, 9, state.touring ? -45 : -11, "selected", 4);
         } else if (showLabels) {
           addLabel("t:" + t.id, clean(nameOf(t.id)), x, y, 6, -6);

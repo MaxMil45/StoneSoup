@@ -34,7 +34,11 @@ monitor(tracker)
 # or two trackers, same detections:  monitor(tracker_a, compare=tracker_b)
 ```
 
-States are `[x, vx, y, vy, z, vz]` or `[x, vx, y, vy]` in metres and m/s, Gaussian or particle. Everything stays on your computer. **Save session** or `record(tracker, "run.ssr")` writes a recording that anyone can open in a browser, and `print(score(tracker))` says in one line whether the filter is overconfident. `print(try_fix(tracker))` reruns it with the change that an alert suggests and says whether that explains the alert. [All the options](https://github.com/MaxMil45/StoneSoup/blob/main/docs/monitor.md), including Jupyter, remote machines and how the scores are computed.
+States are `[x, vx, y, vy, z, vz]` or `[x, vx, y, vy]` in metres and m/s, Gaussian or particle. Everything stays on your computer. **Save session** or `record(tracker, "run.ssr")` writes a recording that anyone can open in a browser, and `print(score(tracker))` says in one line whether the filter is overconfident. When there is an alert, `print(try_fix(tracker))` reruns the tracker on the same detections with the change that the alert suggests, and says whether that explains it. It needs a tracker with a `detector`, as Stone Soup's own have, and not a generator like the example below. [All the options](https://github.com/MaxMil45/StoneSoup/blob/main/docs/monitor.md), including Jupyter, remote machines and how the scores are computed.
+
+![A simulated radar whose bearing is off by 10 degrees from the 14th scan. The inspector says not to trust the track, and the fix check below it says that taking off a bearing offset of -10.1 degrees explains the alert: alerts fall from 63.1% to 4.2%.](https://raw.githubusercontent.com/MaxMil45/StoneSoup/main/docs/fix.png)
+
+*`try_fix` on a simulated radar that points 10 degrees off from its 14th scan. It finds the offset from the detections alone.*
 
 ### A complete example
 
@@ -128,6 +132,6 @@ Phone and tablet layouts were checked at 360 × 640, 390 × 844, 844 × 390 and 
 - [Viewer guides](https://maxmil45.github.io/StoneSoup/docs/) and the [Python API](https://maxmil45.github.io/StoneSoup/docs/api.html).
 - [Wire and recording formats](https://github.com/MaxMil45/StoneSoup/blob/main/docs/formats.md), [writing a producer](https://github.com/MaxMil45/StoneSoup/blob/main/docs/producers.md) without Stone Soup, and [performance and results](https://github.com/MaxMil45/StoneSoup/blob/main/docs/performance.md).
 - [Contributing](https://github.com/MaxMil45/StoneSoup/blob/main/CONTRIBUTING.md), [how the project is checked and released](https://github.com/MaxMil45/StoneSoup/blob/main/docs/development.md) and [security](https://github.com/MaxMil45/StoneSoup/blob/main/SECURITY.md).
-- [Citation](https://github.com/MaxMil45/StoneSoup/blob/main/CITATION.cff) and [archival checklist](https://github.com/MaxMil45/StoneSoup/blob/main/docs/archival.md).
+- [Citation](https://github.com/MaxMil45/StoneSoup/blob/main/CITATION.cff). [Roadmap](https://github.com/MaxMil45/StoneSoup/blob/main/docs/roadmap.md): what is and isn't planned.
 
 Released under the MIT license. It is an independent project, not part of Stone Soup.

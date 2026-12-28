@@ -14,6 +14,16 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Changed
 
+- The trend plot uses its full width, shows its start and end times and its limit, and gives the value now and the peak in words.
+- A finished fix check shows the change in alerts in large figures.
+- Labels are in plain words: "ANIS over limit" for "HIGH ANIS", "Within limit" for "NOMINAL", "RECORDING" for "FILE". In the 2D view an alerting track also has a diamond, so colour is not the only sign.
+- The introduction holds the picture still while you read, always shows the true position, and hides the controls that it doesn't need.
+- A viewer with nothing open has **Try a sample** and **Open session** buttons in the middle.
+- The examples page starts with three to try and a list of all of them, and the published documents follow a dark colour scheme.
+- A viewer with nothing open says what to do next. It used to show an empty verdict, empty tables and buttons that did nothing.
+- The note about the 2D view is one short line in the legend. It used to cover the legend and the tool buttons on windows up to about 1,050 pixels wide.
+- When no tracker is running, or a tracker or recording has no name, the viewer says so in plain words.
+- The README shows a fix check and says which trackers `try_fix()` accepts, and the roadmap is one page.
 - `try_fix()` without a `cause` finds the right change more often. In 340 new simulated runs with one right change, run once after the rules were fixed, it confirmed it in 261 instead of 238 (243 instead of 224 without truth), and in 440 runs never a wrong one. Three things are new. A lead of 5 to 20 is enough when the change also passes with the two halves of the scans swapped and leads by 30 on both together. When the cause that the viewer names is not confirmed, every change is tried. With truth, a clock offset is also tried on the other sensors. Such calls take somewhat longer: 7.6 s on average instead of 7.0 s, and at most 109 s instead of 82 s, on a busy laptop.
 - Asked about a clock or shared offset, `try_fix()` now says "can't tell" when the targets' courses are too much alike to tell the two apart. It used to confirm the one that was asked about. In the same 440 runs a wrong change was confirmed 0 times instead of 5. In 880 older runs it was 4 times instead of 11, and four right answers became "can't tell".
 - The reasons of `try_fix()` say that the misses match what the tracker claims, not that the alert is gone, and on how many scans an alert is left.
@@ -22,6 +32,14 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Fixed
 
+- On a phone, a session file can be opened before anything else is open.
+- Play at the end of a recording starts it again. It used to do nothing.
+- A click on an alert's diamond goes to its peak. It could land on the scan beside it.
+- The plot's text for screen readers uses the NEES band of the track on show. It always used the one for six dimensions, which is wrong for a track with four.
+- Keys no longer act on the viewer behind the shortcuts list or the details sheet, the focus stays inside them, Esc closes one thing at a time, and Space on **All numbers** opens it without starting playback.
+- The crossing example named buttons that the viewer doesn't have.
+- A link to a recording that can't be opened now leaves the reason on the page. It used to be a pop-up, with a blank page behind it.
+- In the 2D view a sensor no longer has two triangles.
 - The fits of a bearing, range and shared offset in `try_fix()` no longer stop after 3 or 6 steps wherever they have got to. They could give a size that the scans had not settled: in one checked run east +0.12 m and north +4.27 m, where the settled fit gives east +26.4 m and north -8.97 m. They now take up to 20 steps, measure their slopes again before they stop, and give no size unless they have settled. In 880 simulated runs with the same seeds before and after, asking about the right change confirmed it in 587 of 669 instead of 585, and asking about a wrong one still confirmed it in 11 of 3,811. Without a `cause` it confirmed the right change in 508 of 680 instead of 509, and still never a wrong one. Runs where a fit does not settle early take longer.
 - The clock fit of `try_fix()` no longer stops after six steps wherever it has got to. Rounding moves each step, so the same scans gave a clock offset of about 24 s on one computer and 23 s on another, and the shared offset led it by 3 or by 23, on either side of the 20 that decides. It now takes up to 20 steps and gives no size unless it has settled. It also measures its slopes over a third of the time between scans instead of a hundredth, where rounding noise was larger than the slope and could stop it near no offset. Of 1,072 verdicts in simulated trials the longer distance changed two, both from no size to the right clock offset.
 - When several tracks first alert together, `try_fix()` chooses the window and offset start by scan time. The order of tracks in a set could previously change the scores for a shared offset and a clock offset, and in one of the checked runs the verdict: a clock offset confirmed in 7 of 12 random orders is now "can't tell" in all of them. The saved example in `tests/test_detection_order.py` now passes.
@@ -168,7 +186,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 First release: the WebGPU viewer, the demo producer, the `monitor()` adapter for Stone Soup trackers with ground truth and NEES, Jupyter support (`block=False`) and the SS01 and SSR formats.
 
-[Unreleased]: https://github.com/MaxMil45/StoneSoup/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/MaxMil45/StoneSoup/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/MaxMil45/StoneSoup/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/MaxMil45/StoneSoup/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/MaxMil45/StoneSoup/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/MaxMil45/StoneSoup/releases/tag/v0.1.0

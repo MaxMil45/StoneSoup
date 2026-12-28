@@ -5,6 +5,7 @@ from the data. tests/test_gallery.py regenerates it and fails when the committed
 Run `python scripts/make_gallery.py` after changing a recording.
 """
 
+import re
 import sys
 from functools import cache
 from pathlib import Path
@@ -58,9 +59,10 @@ def clock(frame):
     return f"{frame.time:.2f} s"
 
 
-def link(name, index, frames, tracker, label=None):
+def link(name, index, frames, tracker, label=None, named=True):
     text = label or f"{clock(frames[index])} (frame {index})"
-    return f"[{text}, tracker {tracker.upper()}](../?recording=samples/{name}&frame={index}&tracker={tracker})"
+    text += f", tracker {tracker.upper()}" if named else ""
+    return f"[{text}](../?recording=samples/{name}&frame={index}&tracker={tracker})"
 
 
 def turn():
@@ -170,7 +172,7 @@ def crossing_section():
 
 `crossing.ssr` ({len(frames)} scans at 0.5 s, from `examples/crossing.py`, seed {crossing.SEED}) has two targets that pass {gap:.0f} m apart at {seconds:g} s, two clutter points per scan, and truth 1 undetected for four scans. Tracker A uses a wide gate and tracker B a tight gate with more process noise, so they use different detections. GOSPA uses a {crossing.GATE:g} m cut-off.
 
-Open a link, press the **Detections** button, and use the left and right arrow keys to step: a green diamond with a line to a track marks a detection that tracker used, and an orange X a detection it did not use (an unused detection is not necessarily clutter). **A** and **B** switch the tracker. GOSPA looks at positions against truth and the alert flag at innovation statistics, so they can disagree, and the list below picks frames where they do.
+Open a link and use the left and right arrow keys to step. The detections are shown from the start, and the **Detections** button hides them: a green diamond with a line to a track marks a detection that tracker used, and an orange X a detection it did not use (an unused detection is not necessarily clutter). **Wide gate** and **Tight gate** in the inspector switch the tracker. GOSPA looks at positions against truth and the alert flag at innovation statistics, so they can disagree, and the list below picks frames where they do.
 
 """
         + "\n".join(items)
@@ -298,20 +300,56 @@ To cut the extract again, download the day's file from `https://coast.noaa.gov/h
 """
 
 
+def start_here():
+    turning, late, real = recording("manoeuvre.ssr"), recording("latency.ssr"), recording("approach.ssr")
+    surprised = manoeuvre.analysis(turning)["first"]
+    stamped = latency.analysis(late)["first"]
+    peak = approach.analysis(real, open_session((ROOT / "examples" / "approach.ssr").read_bytes())[1])["peak"]
+    return f"""- {link("manoeuvre.ssr", surprised, turning, "a", "A target turns and the tracker expects it to go straight", named=False)}: the moment of its first alert.
+- {link("latency.ssr", stamped, late, "a", "A bug in the timestamps", named=False)}: every scan is stamped a little late, and the alert finds it.
+- {link("approach.ssr", peak["frame"], real, "a", "A real aircraft turning towards Heathrow", named=False)}: the largest surprise in the recording's turns."""
+
+
+def contents(sections):
+    """One line per section, with the address that GitHub and the published page both give its heading."""
+    lines = []
+    for text in sections:
+        number, title = re.match(r"## (\d+)\. (.+)", text).groups()
+        slug = re.sub(r"[^\w\s-]", "", title.lower()).replace(" ", "-")
+        lines.append(f"{number}. [{title}](#{number}-{slug})")
+    return "\n".join(lines)
+
+
 def page():
+    sections = [
+        turn(),
+        radar(),
+        compare(),
+        crossing_section(),
+        manoeuvre_section(),
+        latency_section(),
+        dropout_section(),
+        approach_section(),
+        harbour_section(),
+    ]
+    body = "\n".join(sections)
     return f"""# Guided examples
 
-Each link opens the viewer at a fixed frame of a sample recording on the chosen tracker. Add `&renderer=2d` for the Canvas view. The numbers below are computed from the recordings by `scripts/make_gallery.py`, and CI regenerates this page and fails if it differs. An alert is the ANIS flag on a track, and NEES is measured against ground truth.
+Each link opens the viewer at one moment of a sample recording. An alert means that a track's measurements keep landing further out than its tracker says they should (ANIS above its limit). NEES compares the claimed uncertainty with the true error, where the truth is known.
 
-{turn()}
-{radar()}
-{compare()}
-{crossing_section()}
-{manoeuvre_section()}
-{latency_section()}
-{dropout_section()}
-{approach_section()}
-{harbour_section()}"""
+Three to start with:
+
+{start_here()}
+
+## All the examples
+
+{contents(sections)}
+
+{body}
+## About this page
+
+The numbers are computed from the recordings by `scripts/make_gallery.py`. CI writes the page again and fails if it differs. Add `&renderer=2d` to a link for the 2D view from above.
+"""
 
 
 if __name__ == "__main__":

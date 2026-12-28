@@ -11,7 +11,7 @@ export async function createWebGPURenderer(
 ): Promise<ViewerRenderer> {
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter)
-    throw Error("WebGPU unavailable · Use Chrome or Edge for 3D WebGPU");
+    throw Error("this browser has no WebGPU. Use Chrome or Edge for 3D");
   const device = await adapter.requestDevice();
   let lost = false;
   device.lost.then((info) => {

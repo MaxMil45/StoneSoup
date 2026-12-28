@@ -1,6 +1,24 @@
 # Guided examples
 
-Each link opens the viewer at a fixed frame of a sample recording on the chosen tracker. Add `&renderer=2d` for the Canvas view. The numbers below are computed from the recordings by `scripts/make_gallery.py`, and CI regenerates this page and fails if it differs. An alert is the ANIS flag on a track, and NEES is measured against ground truth.
+Each link opens the viewer at one moment of a sample recording. An alert means that a track's measurements keep landing further out than its tracker says they should (ANIS above its limit). NEES compares the claimed uncertainty with the true error, where the truth is known.
+
+Three to start with:
+
+- [A target turns and the tracker expects it to go straight](../?recording=samples/manoeuvre.ssr&frame=67&tracker=a): the moment of its first alert.
+- [A bug in the timestamps](../?recording=samples/latency.ssr&frame=92&tracker=a): every scan is stamped a little late, and the alert finds it.
+- [A real aircraft turning towards Heathrow](../?recording=samples/approach.ssr&frame=25&tracker=a): the largest surprise in the recording's turns.
+
+## All the examples
+
+1. [A linear model and an unmodelled turn](#1-a-linear-model-and-an-unmodelled-turn)
+2. [Radar convergence: EKF against UKF](#2-radar-convergence-ekf-against-ukf)
+3. [Two trackers on one detector](#3-two-trackers-on-one-detector)
+4. [A seeded crossing: step through the associations](#4-a-seeded-crossing-step-through-the-associations)
+5. [A turn the model does not expect](#5-a-turn-the-model-does-not-expect)
+6. [Find the bug: late timestamps](#6-find-the-bug-late-timestamps)
+7. [GPS dropout: predicting blind](#7-gps-dropout-predicting-blind)
+8. [Real aircraft near Heathrow](#8-real-aircraft-near-heathrow)
+9. [Real ships in New York harbour](#9-real-ships-in-new-york-harbour)
 
 ## 1. A linear model and an unmodelled turn
 
@@ -27,7 +45,7 @@ Each link opens the viewer at a fixed frame of a sample recording on the chosen 
 
 `crossing.ssr` (40 scans at 0.5 s, from `examples/crossing.py`, seed 7) has two targets that pass 10 m apart at 5 s, two clutter points per scan, and truth 1 undetected for four scans. Tracker A uses a wide gate and tracker B a tight gate with more process noise, so they use different detections. GOSPA uses a 30 m cut-off.
 
-Open a link, press the **Detections** button, and use the left and right arrow keys to step: a green diamond with a line to a track marks a detection that tracker used, and an orange X a detection it did not use (an unused detection is not necessarily clutter). **A** and **B** switch the tracker. GOSPA looks at positions against truth and the alert flag at innovation statistics, so they can disagree, and the list below picks frames where they do.
+Open a link and use the left and right arrow keys to step. The detections are shown from the start, and the **Detections** button hides them: a green diamond with a line to a track marks a detection that tracker used, and an orange X a detection it did not use (an unused detection is not necessarily clutter). **Wide gate** and **Tight gate** in the inspector switch the tracker. GOSPA looks at positions against truth and the alert flag at innovation statistics, so they can disagree, and the list below picks frames where they do.
 
 - [2.50 s (frame 5), tracker B](../?recording=samples/crossing.ssr&frame=5&tracker=b): GOSPA at least 40 m and no alert. GOSPA 44.2 m, 0 missed, 2 false, 0 ID switches, 0 alerting, 4 of 4 detections used.
 - [3.50 s (frame 7), tracker A](../?recording=samples/crossing.ssr&frame=7&tracker=a): GOSPA at least 40 m and no alert. GOSPA 44.3 m, 0 missed, 2 false, 0 ID switches, 0 alerting, 4 of 4 detections used.
@@ -107,3 +125,7 @@ B is not specific to stops and turns. On ships that kept a steady speed (151 tra
 - [Most tracks coasting, 270.00 s (frame 9, 130 of 157), tracker A](../?recording=samples/harbour.ssr&frame=9&tracker=a)
 
 To cut the extract again, download the day's file from `https://coast.noaa.gov/htdata/CMSP/AISDataHandler/2024/AIS_2024_09_11.zip` (363 MB, not committed) and run `python scripts/make_ais.py AIS_2024_09_11.zip`, adding `--shoreline` and the eight county zips named in the script to redraw the coast. Then run `python examples/harbour.py --record` and `python scripts/make_gallery.py`, and rewrite the tests' numbers and the Samples text. To use another harbour or time, change `BOX` and `START` in the script, and `ORIGIN` in `examples/harbour.py`. The numbers on this page come from the committed extract, not from the download.
+
+## About this page
+
+The numbers are computed from the recordings by `scripts/make_gallery.py`. CI writes the page again and fails if it differs. Add `&renderer=2d` to a link for the 2D view from above.
