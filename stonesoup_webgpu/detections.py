@@ -44,7 +44,7 @@ def model_of(detection, default=None):
     model = getattr(detection, "measurement_model", None)
     if model is not None or default is None:
         return model
-    size = np.size(getattr(detection, "state_vector", None))
+    size = np.size(np.asarray(getattr(detection, "state_vector", None)))
     return default if getattr(default, "ndim_meas", size) == size else None
 
 
