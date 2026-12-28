@@ -48,7 +48,7 @@ def test_capture_is_deterministic_and_the_legacy_bytes_are_unchanged():
 def test_detections_need_the_envelope():
     a, truth, b = crossing.crossing()
     with pytest.raises(ValueError, match="extensions=True"):
-        monitor(a, compare=b, truths=truth, detections=True, block=False)
+        monitor(a, compare=b, truths=truth, detections=True, extensions=False, block=False)
 
 
 def test_crossing_links_differ_between_trackers_and_points_match_the_truth():

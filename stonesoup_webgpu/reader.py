@@ -21,6 +21,7 @@ MAX_METADATA = 64 * 1024
 MAX_RECORDING = 32 * 1024 * 1024
 MAX_FRAMES = 1600
 MAX_COUNT = 2**24
+TOO_MANY = "Too many frames"
 
 SCENE = struct.Struct("<4s5f")
 TRUTH_ROW = struct.Struct("<6f")
@@ -285,7 +286,9 @@ def open_session(buf: bytes) -> tuple[list[Frame], dict[str, Any]]:
             raise ValueError("Missing frame length")
         size = U32.unpack_from(buf, offset)[0]
         offset += 4
-        if size == 0 or offset + size > len(buf) or len(frames) >= MAX_FRAMES:
+        if len(frames) >= MAX_FRAMES:
+            raise ValueError(TOO_MANY)
+        if size == 0 or offset + size > len(buf):
             raise ValueError("Invalid recording length")
         frames.append(decode_message(buf[offset : offset + size]))
         offset += size

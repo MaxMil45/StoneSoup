@@ -14,7 +14,7 @@ def test_manual_fallback_does_not_embed_private_data(tmp_path, monkeypatch):
     assert "https://maxmil45.github.io/StoneSoup/" in html
     assert "secret" not in html and "private.ssr" not in html
     path.write_bytes(b"invalid")
-    with pytest.raises(ValueError, match="SSR1"):
+    with pytest.raises(ValueError, match="not a recording"):
         show(path)
 
 

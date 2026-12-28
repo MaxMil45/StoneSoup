@@ -1,8 +1,10 @@
 """Judge a run, or many runs, without a viewer: is the filter as good as it says?"""
 
+import struct
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import isfinite, nan, sqrt
+from pathlib import Path
 
 import numpy as np
 from scipy.stats import chi2
@@ -127,6 +129,64 @@ def _side(name, frames, updates, labels):
     return result
 
 
+def _plain(value):
+    """Text from a file, without the characters that move a terminal's cursor or change its colours."""
+    return "".join(c for c in str(value) if c.isprintable())
+
+
+def _open(path):
+    """The frames and the metadata of a recording. An error says in plain words what is wrong with the file."""
+    from .envelope import NEWER
+    from .reader import MAX_FRAMES, TOO_MANY, open_session
+    from .viewer import read_recording
+
+    data = read_recording(path)
+    try:
+        frames, info = open_session(data)
+    except (ArithmeticError, AttributeError, LookupError, RecursionError, TypeError, ValueError, struct.error) as exc:
+        if str(exc) == NEWER:
+            raise ValueError("A newer version made this recording. Update stonesoup-webgpu to read it") from exc
+        if str(exc) == TOO_MANY:
+            raise ValueError(f"The recording has more than {MAX_FRAMES:,} scans, the most that can be read") from exc
+        raise ValueError("The recording is damaged or incomplete") from exc
+    wanted = info.get("frame_count")
+    if type(wanted) is int and wanted > len(frames):
+        raise ValueError(f"The recording is incomplete: it has {len(frames):,} of its {wanted:,} scans")
+    return frames, info
+
+
+def _recorded(path):
+    """The Score of a recording, or a pair of them for a comparison."""
+    frames, info = _open(path)
+    filters = info.get("filters")
+    names = [_plain(name) for name in filters] if isinstance(filters, list) else []
+
+    def side(name, frames, key):
+        labels = info.get(key)
+        labels = {k: _plain(v) for k, v in labels.items()} if isinstance(labels, dict) else None
+        updates = [
+            (frame.time, row.id, row.nis, row.dof, None, None)
+            for frame in frames
+            for row in frame.tracks
+            if not row.flags & 6 and isfinite(row.nis)
+        ]
+        try:
+            return _side(name, frames, updates, labels)
+        except OverflowError as exc:
+            raise ValueError("The recording is damaged: its numbers are too large") from exc
+
+    one = names[0] if names else _plain(info.get("scenario") or Path(path).stem)
+    if frames[0].pair:
+        first, second = names[:2] if len(names) > 1 else (f"{one} A", f"{one} B")
+        sides = [[f.pair[i] for f in frames if f.pair] for i in (0, 1)]
+        return side(first, sides[0], "labels"), side(second, sides[1], "compare_labels")
+    if frames[0].sigma is not None:  # One run of two filters over the same tracks, such as the radar sample.
+        other = [replace(f, tracks=f.sigma) for f in frames if f.sigma is not None]
+        first, second = names[:2] if len(names) > 1 else (f"{one} EKF", f"{one} UKF")
+        return side(first, frames, "labels"), side(second, other, "labels")
+    return side(one, frames, "labels")
+
+
 def score(tracker, truths=None, **options):
     """Run a tracker to its end and return a Score, or a pair of them with ``compare=``.
 
@@ -134,7 +194,14 @@ def score(tracker, truths=None, **options):
     the position error, NEES, GOSPA, missed and false tracks and ID switches. For example, in a test:
 
         assert score(tracker).nis.verdict == "consistent"
+
+    ``tracker`` may also be the path of a saved ``.ssr`` recording. A recording keeps the newest update of each
+    track in a scan, as 32-bit numbers, and no ``sensor_id``, so there are no rows by sensor.
     """
+    if isinstance(tracker, (str, Path)):
+        if truths is not None or options:
+            raise TypeError("A recording is scored as it was saved: pass only its path")
+        return _recorded(tracker)
     from .monitor import _settings, _source
     from .reader import decode_message
 
