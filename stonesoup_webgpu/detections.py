@@ -20,14 +20,32 @@ _AXIS = {0: 0, 2: 1, 4: 2}
 
 
 def default_model(tracker):
-    """The measurement model of the tracker's updater, or None. Stone Soup uses it for a detection without one."""
-    return getattr(getattr(tracker, "updater", None), "measurement_model", None)
+    """The model with which the tracker reads a detection that has none, or None.
+
+    It is the updater's. A hypothesiser has an updater of its own, and what that one predicts is what gets scored.
+    """
+    updaters = [getattr(tracker, "updater", None)]
+    step = getattr(getattr(tracker, "data_associator", None), "hypothesiser", None)
+    while step is not None and len(updaters) < 10:  # A gate wraps another hypothesiser.
+        updaters.append(getattr(step, "updater", None))
+        step = getattr(step, "hypothesiser", None)
+    for updater in reversed(updaters):
+        try:
+            model = getattr(updater, "measurement_model", None)
+        except NotImplementedError:  # A composite updater has one for each part and none of its own.
+            continue
+        if model is not None:
+            return model
+    return None
 
 
 def model_of(detection, default=None):
-    """The model the tracker read this detection with: its own, or else ``default``."""
+    """The model the tracker read this detection with: its own, or else ``default`` if that measures as many values."""
     model = getattr(detection, "measurement_model", None)
-    return default if model is None else model
+    if model is not None or default is None:
+        return model
+    size = np.size(getattr(detection, "state_vector", None))
+    return default if getattr(default, "ndim_meas", size) == size else None
 
 
 def project(detection, mapping=None, default=None):

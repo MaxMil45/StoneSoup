@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import sys
 from pathlib import Path
 
 VIEWER_DIR = Path(__file__).resolve().parent / "_viewer"
@@ -86,10 +88,14 @@ async def _view(data, port, launch):
 
 def read_recording(path):
     limit = 32 * 1024 * 1024
+    if Path(path).is_dir():
+        raise IsADirectoryError(errno.EISDIR, "This is a folder, not a recording", str(path))
     with Path(path).open("rb") as source:
         data = source.read(limit + 1)
-    if len(data) > limit or data[:4] not in (b"SSR1", b"SSR2"):
-        raise ValueError("Expected an SSR1 or SSR2 recording up to 32 MiB")
+    if data[:4] not in (b"SSR1", b"SSR2"):
+        raise ValueError("This is not a recording" if data else "The file is empty")
+    if len(data) > limit:
+        raise ValueError("The recording is larger than 32 MiB, the most that can be opened")
     return data
 
 
@@ -97,11 +103,15 @@ def _score_files(parser, files, check):
     """Print the score of each recording. With ``check``, 1 when one is overconfident or can't be judged."""
     from .scoring import score
 
+    if hasattr(sys.stdout, "reconfigure"):  # A name may have letters that a Windows code page lacks.
+        sys.stdout.reconfigure(errors="backslashreplace")
     failed = False
     for path in files:
         try:
             found = score(path)
-        except (OSError, ValueError, OverflowError) as exc:
+        except OSError as exc:
+            parser.error(f"{path}: {exc.strerror or exc}")
+        except ValueError as exc:
             parser.error(f"{path}: {exc}")
         print(path)
         for result in found if isinstance(found, tuple) else (found,):

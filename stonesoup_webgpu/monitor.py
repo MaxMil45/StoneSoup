@@ -1443,7 +1443,7 @@ def monitor(
     By default a message is wrapped in SSX1 when it carries a likely cause of a high ANIS alert
     or when truths is given and the scan has a 2D state or truth (for 4D NEES bounds). Set extensions=True to
     wrap each message, or False to disable wrapping and diagnosis (then all NEES bounds are 6D).
-    With detections=True (which needs extensions=True) each message also carries the optional dets block: the
+    With detections=True (which wraps each message too) each message also carries the optional dets block: the
     scan's detections as ENU points (NaN for coordinates they do not determine, at most 4,096 per scan) and which track of each tracker used
     each one. The tracker's detector is read once per scan: a single tracker's detector is wrapped while
     the monitor runs, and with compare the detector is read once and both trackers receive the same scan.
