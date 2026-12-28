@@ -352,7 +352,7 @@ def story(frames, meta, reports=None):
     info = analysis(frames, meta, reports)
     t = info["times"]
     change, steady, stopped = info["change"], info["steady"], info["stopped"]
-    ships, stops, silent = info["ships"], info["stops"], info["silent"]
+    ships, silent = info["ships"], info["silent"]
     peak, gap, most = info["peak"], info["after_gap"], info["coasting"]["most"]
     limit = chi2.ppf(0.95, peak["rows"][0].dof)
 

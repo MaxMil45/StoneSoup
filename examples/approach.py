@@ -277,7 +277,6 @@ def story(frames, meta):
     ra, rb = peak["rows"]
     gap = info["after_gap"][0]
     most = info["coasting"]["most"]
-    updated = len(frames[gap["frame"]].pair[0].tracks)
     limit = chi2.ppf(0.95, ra.dof)
     sure, blind = info["uncertainty"]["updated"], info["uncertainty"]["coasting"]
     captions = [

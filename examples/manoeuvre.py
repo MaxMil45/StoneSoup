@@ -28,7 +28,6 @@ and `analysis()` the numbers its story quotes.
 """
 
 import argparse
-import struct
 import sys
 from datetime import timedelta
 from pathlib import Path
