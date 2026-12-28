@@ -14,6 +14,7 @@ from stonesoup_webgpu.fixing import (
     Seen,
     _claims,
     _clock_step,
+    _edit,
     _fit_offset,
     _matched,
     _Study,
@@ -103,6 +104,41 @@ def test_a_clock_offset_beside_another_sensor_is_relative_and_needs_scans_of_its
         scan[0].metadata["sensor_id"] = "two"
     fix = try_fix(tracker, truths, cause="clock", truth_gate=1e6)
     assert fix.verdict == UNSURE and "detections from one sensor" in fix.reason, fix
+
+
+def test_only_the_detections_without_a_sensor_id_change_beside_a_named_sensor():
+    tracker, truths = make("late, 2 sensors", LINEAR, 10022)
+    named = _Study(tracker, truths, {"truth_gate": 1e6})
+    tracker, truths = make("late, 2 sensors", LINEAR, 10022)
+    late = try_fix(make("late, 2 sensors", LINEAR, 10022)[0], truths, cause="clock", truth_gate=1e6)
+    for _, scan in tracker.detector:
+        for detection in scan:
+            if detection.metadata["sensor_id"] == late.sensor:
+                del detection.metadata["sensor_id"]
+    study = _Study(tracker, truths, {"truth_gate": 1e6})
+    assert None in study.sensors and len(study.sensors) == len(named.sensors) == 2
+    for kind, size in (("clock", (1.0,)), ("shift", (50.0, 50.0)), ("measurement", (4.0,))):
+        moved = 0
+        for (time, scan), (now, edited) in zip(study.bench.scans, _edit(study.bench.scans, Change(kind, size))):
+            for old, new in zip(scan, edited):
+                assert (new is not old) == (old.metadata.get("sensor_id") is None), kind
+                moved += new is not old
+            assert (now != time) == (kind == "clock" and any(d.metadata.get("sensor_id") is None for d in scan))
+        assert moved, kind
+    fix = try_fix(tracker, truths, cause="clock", truth_gate=1e6)
+    assert fix.sensor is None and fix.verdict == late.verdict == EXPLAINS, fix
+    assert fix.change.size == pytest.approx(late.change.size)
+
+
+def test_perfect_detections_have_no_size_for_the_noise():
+    tracker, truths = make("healthy 4", LINEAR, 10001)
+    study = _Study(tracker, truths, {"truth_gate": 1e6})
+    places = tuple(sorted(study.base))[:20]
+    for place in places:
+        seen = study.base[place]
+        study.base[place] = seen._replace(white=seen.white * 0, nis=0.0, miss=seen.miss * 0)
+    found, share, _ = study.candidate("everything", "one", (0,), None, places, places)
+    assert found.size == () and "miss their predictions" in found.problem and share == 0
 
 
 def test_a_healthy_tracker_needs_nothing():

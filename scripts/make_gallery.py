@@ -227,7 +227,7 @@ def dropout_section():
     one, two = info["vehicles"]
     a, b = one["a"], one["b"]
     early, mid, end = b["gap"][3], b["mid"], b["end"]
-    enter, leave = dropout.index(one["enter"]), dropout.index(one["leave"])
+    enter = dropout.index(one["enter"])
     gone, new = dropout.index(a["gone"]), a["new"]
     return f"""## 7. GPS dropout: predicting blind
 

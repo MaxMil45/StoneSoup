@@ -27,8 +27,7 @@ def stage_dist(src: Path, dst: Path) -> list[Path]:
     if dst.exists():
         shutil.rmtree(dst)
     shutil.copytree(src, dst)
-    files = sorted(p for p in dst.rglob("*") if p.is_file())
-    return files
+    return sorted(p for p in dst.rglob("*") if p.is_file())
 
 
 def build_frontend(samples: str, install: bool) -> None:

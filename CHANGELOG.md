@@ -34,6 +34,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Fixed
 
+- `try_fix()` beside a sensor with an id no longer changes that sensor when the detections without an id are the ones being changed, and says so when perfect detections leave it nothing to measure.
 - On a phone, a session file can be opened before anything else is open.
 - Play at the end of a recording starts it again. It used to do nothing.
 - A click on an alert's diamond goes to its peak. It could land on the scan beside it.

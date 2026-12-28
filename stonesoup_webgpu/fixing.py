@@ -243,7 +243,7 @@ def _sensors(scans):
 def _restamped(scans, change):
     """The scans of one sensor with its clock offset taken off the scan times and copies of the detections."""
     late = timedelta(seconds=change.size[0])
-    alone = change.sensor is None or _sensors(scans) == {change.sensor}
+    alone = _sensors(scans) == {change.sensor}
 
     def edited(detection):
         out = copy(detection)
@@ -313,7 +313,7 @@ def _edit(scans, change):
 
     def edited(detection):
         model = getattr(detection, "measurement_model", None)
-        if (sensor is not None and _sensor(detection) != sensor) or model is None:
+        if _sensor(detection) != sensor or model is None:
             return detection
         out = copy(detection)
         if kind == "measurement" or (kind == "shift" and type(model) in RADARS):
@@ -753,9 +753,8 @@ def _alert(frames, updates, index, cause, wanted=()):
     for i, frame in enumerate(frames):
         found = (frame.blocks or {}).get("diag", bytes(len(frame.tracks)))
         for row, code in zip(frame.tracks, found):
-            if row.flags & 1 and not row.flags & 2:
-                if code in codes and cause in (None, codes[code]):
-                    named.append((i, row.id, codes[code]))
+            if row.flags & 1 and not row.flags & 2 and code in codes and cause in (None, codes[code]):
+                named.append((i, row.id, codes[code]))
     if not named and (cause is None or not alerts):
         return None
     if named:
@@ -887,7 +886,9 @@ class _Study:
         ]
         mapping = self.settings["mapping"]
         axes = tuple(mapping[::2]) if mapping else (0, 2, 4)
-        if kind == "everything":
+        if kind == "everything" and not 0 < _nis(base, fitted).ratio < inf:
+            size, problem = None, "needs detections that miss their predictions"
+        elif kind == "everything":
             factor = _nis(base, fitted).ratio
             root = sqrt(factor)
             run = {
@@ -907,13 +908,13 @@ class _Study:
                 len({_sensor(d) for d in scan}) > 1 and any(_sensor(d) == sensor for d in scan)
                 for _, scan in self.bench.scans
             )
-            if sensor is not None and mixed:
+            if mixed:
                 size, problem = None, "needs scans with detections from one sensor"
             else:
                 times = self.times[:end]
                 gap = float(np.median([(b - a).total_seconds() for a, b in zip(times, times[1:])]))
                 longest = (times[-1] - times[0]).total_seconds()
-                alone = sensor is None or self.sensors == {sensor}
+                alone = self.sensors == {sensor}
                 shifted = [
                     t
                     for i, (t, scan) in enumerate(self.bench.scans[:end])
