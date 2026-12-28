@@ -42,7 +42,6 @@ export interface ControllerHooks {
   baseScale(): number;
   nameOf(id: number): string;
   setText(id: string, value: string): void;
-  setHtml(id: string, value: string): void;
   setDisabled(id: string, disabled: boolean): void;
   showFailure(reason: string): void;
   schedule(callback: (now: number) => void): void;
@@ -64,7 +63,6 @@ export class ViewerController {
   private readonly state: typeof defaultState;
   private readonly samples: number[] = [];
   private readonly sorted: number[] = [];
-  private lastEvents = "";
   private lastStatus = "";
   private lastPerf = "";
   private endTimer: number | undefined;
@@ -159,9 +157,7 @@ export class ViewerController {
       this.hooks.playback(false);
 
     const status = this.state.recorded
-      ? this.history.playing
-        ? "FILE ▶"
-        : "FILE Ⅱ"
+      ? "RECORDING"
       : !this.state.connected
         ? "OFFLINE"
         : !playing
@@ -224,18 +220,6 @@ export class ViewerController {
     ) {
       this.latest = frames.at(-1);
       this.state.peaks = frame.tracks.length ? review(frames, this.state.selected).peaks : [];
-      const events = this.state.peaks
-        .map(
-          (p) =>
-            '<span style="left:' +
-            (100 * p) / Math.max(1, frames.length - 1) +
-            '%"></span>',
-        )
-        .join("");
-      if (events !== this.lastEvents) {
-        this.lastEvents = events;
-        this.hooks.setHtml("events", events);
-      }
     }
 
     this.hooks.setDisabled("previous", !this.state.peaks.some((i) => i < cursor));

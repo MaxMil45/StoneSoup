@@ -87,8 +87,8 @@ export function connect() {
     else if (reason === "stopped") ended = "The monitor was stopped. Scrub back through the run, or save the session";
     else if (reason.startsWith("failed: ")) ended = "The tracker stopped with an error: " + reason.slice(8);
     if (!state.renderFailed && !state.recorded && !state.touring) {
-      el("notice").textContent = ended || "No producer at " + new URL(ws.url).host +
-        " - retrying. Open a sample, drop an .ssr recording, or start a producer";
+      el("notice").textContent = ended || "No tracker is running at " + new URL(ws.url).host +
+        " yet, and this page keeps looking. Pick a recording from Samples, or drop an .ssr file here";
       el("notice").hidden = false;
     }
     setTimeout(connect, 1500);

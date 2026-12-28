@@ -29,10 +29,10 @@ describe("tracksTable helpers", () => {
     const rows = buildTrackRows(tracks, truth, (id) => `T-0${id}`);
 
     expect(rows.map((r) => r.alertText)).toEqual([
-      "\u26a0 HIGH ANIS",
-      "\u25cc COASTING",
-      "\u25cb NO SCORE",
-      "\u25cf NOMINAL",
+      "\u26a0 Over limit",
+      "\u25cc Coasting",
+      "\u25cb No score",
+      "\u25cf Within limit",
     ]);
     expect(rows[0].isAlert).toBe(true);
     expect(rows[1].nees).toBeNaN();

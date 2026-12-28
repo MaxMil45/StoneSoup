@@ -1,5 +1,5 @@
 import { cam, dot, picks, pos } from "./camera.ts";
-import { button, el } from "./dom.ts";
+import { button, el, height } from "./dom.ts";
 import { ellipse2d } from "./ellipse.ts";
 import { eigen } from "./frame.ts";
 import type { Frame } from "./history.ts";
@@ -291,7 +291,7 @@ export function buildScene(frame: Frame | undefined, focus: Frame["tracks"][numb
   }
   if (focus) {
     const center = pos(focus.mean);
-    label(center, state.touring ? "Tracker's estimate" : nameOf(focus.id) + " · " + Math.round(center[2]) + " m",
+    label(center, state.touring ? "Tracker's estimate" : nameOf(focus.id) + height(center[2]),
       "focus", focus.id, (state.touring && focus.flags & 1 ? 4.5 : 3) * Math.sqrt(eigen(focus.cov)[0]), false, false, "selected", 4);
   }
   for (const t of tracks) {

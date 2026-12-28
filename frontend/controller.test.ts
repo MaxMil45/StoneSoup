@@ -24,7 +24,6 @@ function makeHarness(overrides: Partial<ViewerRenderer> = {}) {
     fileMetadata: {},
   };
   const text: Record<string, string> = {};
-  const html: Record<string, string> = {};
   const disabled: Record<string, boolean> = {};
   const inspected: Frame[] = [];
   const rendered: { frame: Frame | undefined; now: number; forceScene: boolean }[] = [];
@@ -65,9 +64,6 @@ function makeHarness(overrides: Partial<ViewerRenderer> = {}) {
     setText: (id, value) => {
       text[id] = value;
     },
-    setHtml: (id, value) => {
-      html[id] = value;
-    },
     setDisabled: (id, value) => {
       disabled[id] = value;
     },
@@ -92,7 +88,6 @@ function makeHarness(overrides: Partial<ViewerRenderer> = {}) {
     history,
     state,
     text,
-    html,
     disabled,
     inspected,
     rendered,
@@ -134,10 +129,10 @@ describe("ViewerController with a stub renderer", () => {
     h.step(16);
     expect(h.history.cursor).toBe(0);
     expect(h.fitted).toBe(1);
-    expect(h.text.status).toBe("FILE ▶");
+    expect(h.text.status).toBe("RECORDING");
     expect(h.inspected.map((f) => f.seq)).toEqual([0]);
     expect(h.rendered[0].forceScene).toBe(true);
-    expect(h.html.events).toContain("left:50%");
+    expect(h.state.peaks).toEqual([1]);
     expect(h.disabled.previous).toBe(true);
     expect(h.disabled.next).toBe(false);
 
@@ -158,7 +153,7 @@ describe("ViewerController with a stub renderer", () => {
     expect(h.history.cursor).toBe(2);
     expect(h.history.playing).toBe(false);
     expect(h.playingCalls).toBe(1);
-    expect(h.text.status).toBe("FILE Ⅱ");
+    expect(h.text.status).toBe("RECORDING");
     expect(h.disabled.previous).toBe(false);
     expect(h.disabled.next).toBe(true);
   });

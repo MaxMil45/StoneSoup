@@ -22,8 +22,8 @@ const track = (frame: Frame | undefined) => {
 };
 
 type Action = { label: string; run: () => void };
-let step = 0, running = false, metadata: unknown, detections = true;
-let shown = "", turned = "", opened = 0;
+let step = 0, running = false, metadata: unknown, detections = true, truthShown = true;
+let shown = "", turned = "", drift = 0;
 // Eased camera: the point between the estimate and the truth relative to the estimate, and the distance.
 let offset = [0, 0, 0], range = 70, written = "";
 
@@ -67,7 +67,8 @@ function wrong() {
   step = 2;
   side(false);
   const at = history.frames.findIndex((f, i) => i >= frameFrom(START) && f.tracks.some((t) => t.id === TARGET && t.flags & 1));
-  card("Confidently wrong",
+  const held = track(history.frames[frameFrom(HOLD)]), off = held && claim(held.row, held.truth);
+  card(off ? `Sure to ${metres(off.claimed)}, wrong by ${metres(off.error)}` : "Confidently wrong",
     `${turned ? `The target started to turn at ${turned}. ` : ""}This tracker assumes straight lines, so it flies on, and its volume stays small: it has no idea it is wrong. ` +
     `The orange alert fired at ${history.frames[at]?.time.toFixed(1)} s from the measurements alone. It never saw the true position.`,
     [{ label: "Show me a tracker that copes", run: honest }, { label: "Replay", run: watch }]);
@@ -83,7 +84,7 @@ function honest() {
   card("Same measurements, honest answer",
     "This tracker allows for turns, so it keeps a wider margin." +
     (off && off.error < off.claimed ? ` At the same moment the target is ${metres(off.error)} from its estimate, inside the ${metres(off.claimed)} it claims.` : "") +
-    " A bigger volume is not a worse one. It is one you can trust.",
+    " A bigger volume is not a worse one if the target is really inside it.",
     [{ label: "Next", run: finish }, { label: "Back", run: () => { seek(frameFrom(HOLD)); wrong(); } }]);
 }
 
@@ -103,6 +104,8 @@ function end(refit = true) {
   state.touring = false;
   running = false;
   state.showDetections = detections;
+  state.showTruth = truthShown;
+  button("truth").ariaPressed = String(truthShown);
   cam.shift = [0, 0];
   state.revision++;
   document.body.classList.remove("touring");
@@ -114,8 +117,9 @@ function end(refit = true) {
   }
 }
 
-function follow(now: ReturnType<typeof track>, dt: number, time: number) {
+function follow(now: ReturnType<typeof track>, dt: number) {
   if (!now) return;
+  if (running) drift += dt; // The view turns while the target moves, and holds still to be read.
   const key = [cam.yaw, cam.pitch, cam.range].join();
   if (written && key !== written) return; // The visitor took the camera. The next step takes it back.
   const estimate = pos(now.row.mean), truth = pos(now.truth), { error, claimed } = claim(now.row, now.truth);
@@ -126,7 +130,7 @@ function follow(now: ReturnType<typeof track>, dt: number, time: number) {
   // Keep the action clear of the card: up and to the right on a wide or short screen, up on a phone.
   const box = el("tour").getBoundingClientRect(), aside = w > h;
   cam.shift = aside ? [Math.min(box.width / 2, 0.24 * w), 0.05 * h] : [0, Math.min(0.5 * box.height, 0.28 * h)];
-  cam.yaw = 0.2 + (still() ? 0 : 0.16 * Math.sin((time - opened) / 9000));
+  cam.yaw = 0.2 + (still() ? 0 : 0.16 * Math.sin(drift / 9000));
   cam.pitch = 0.46;
   cam.range = range;
   cam.baseScale = range / 1550;
@@ -148,7 +152,7 @@ export async function startTour() {
   if (!ready) {
     state.touring = false;
     if (!state.recorded && !state.connected) {
-      el("notice").textContent = "Open a sample, drop an .ssr recording here, or start a tracker";
+      el("notice").textContent = "Pick a recording from Samples, drop an .ssr file here, or start a tracker";
       el("notice").hidden = false;
     }
     return;
@@ -158,6 +162,7 @@ export async function startTour() {
   turned = story?.captions.length ? story.captions[0].time.toFixed(0) + " s" : "";
   detections = state.showDetections;
   state.showDetections = false;
+  truthShown = state.showTruth;
   state.autoFit = false;
   state.following = false;
   if (recall("numbers") !== "open") (el("numbers") as HTMLDetailsElement).open = false;
@@ -167,14 +172,15 @@ export async function startTour() {
   range = 52;
   offset = [0, 0, 0];
   shown = "";
-  opened = performance.now();
+  drift = 0;
   watch();
-  let last = opened;
+  let last = performance.now();
   const loop = (time: number) => {
     if (!state.touring) return;
     if (!state.recorded || state.fileMetadata !== metadata) return end(false);
     const frame = history.frames[history.cursor], now = track(frame);
     state.autoFit = false;
+    state.showTruth = true; // The words point at it.
     if (step < 4) state.selected = TARGET;
     const markup = now ? claimBars(now.row, now.truth) : "";
     if (markup !== shown) el("tourBars").innerHTML = shown = markup;
@@ -185,7 +191,7 @@ export async function startTour() {
         seek(frameFrom(HOLD));
       } else if (!history.playing) running = false; // Paused or scrubbed by the visitor.
     }
-    follow(now, time - last, time);
+    follow(now, time - last);
     last = time;
     requestAnimationFrame(loop);
   };
@@ -206,7 +212,7 @@ export function initTour() {
   button("intro").onclick = () => void startTour();
   button("tourSkip").onclick = () => end();
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && state.touring && !el("tour").hidden && el("shortcuts").hidden &&
-        !document.querySelector(".def:popover-open") && !el("inspector").classList.contains("open")) end();
+    if (e.key === "Escape" && state.touring && !e.defaultPrevented && !el("tour").hidden && !document.querySelector("dialog[open]") &&
+        !document.querySelector(".def:popover-open")) end();
   });
 }

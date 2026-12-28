@@ -8,6 +8,10 @@ export let canvas = document.querySelector("canvas")!;
 export const pick = el("pick") as HTMLSelectElement;
 export const slider = document.querySelector<HTMLInputElement>("input[type=range]")!;
 
+// Keys that belong to a form field, a browser shortcut or an open dialog are not viewer shortcuts.
+export const keyTaken = (e: KeyboardEvent) => e.ctrlKey || e.metaKey || e.altKey ||
+  !!document.querySelector("dialog[open]") || !!(e.target as Element | null)?.closest?.("select, input, textarea");
+
 // Per-browser conveniences. Storage can be blocked, and the viewer works the same without it.
 export function remember(key: string, value: string) {
   try { localStorage.setItem("stonesoup-" + key, value); } catch { /* blocked */ }
@@ -46,3 +50,6 @@ export function showScale(pxPerMetre: number) {
   el("scaleBar").style.width = (bar?.px ?? 0) + "px";
   el("scaleText").textContent = bar?.label ?? "";
 }
+
+// A tracker in the plane has no height to show.
+export const height = (up: number) => Math.round(up) ? ` · ${Math.round(up)} m up` : "";

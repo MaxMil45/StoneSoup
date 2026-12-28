@@ -91,7 +91,6 @@ describe("renderer fallback preserves selection, scores and CSV", () => {
       baseScale: () => 1,
       nameOf: (id) => `T-0${id}`,
       setText: () => {},
-      setHtml: () => {},
       setDisabled: () => {},
       showFailure: () => {},
       schedule: (cb) => {

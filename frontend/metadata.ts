@@ -10,7 +10,7 @@ export function showSource() {
     ? (mode === "live" ? "LIVE \u00b7 " : "") + scenario.toUpperCase() + (Number.isInteger(seed) ? " · seed " + seed : "")
     : (typeof scenario === "string"
         ? scenario.replace(/[^a-z0-9 _.-]/gi, "").trim().slice(0, 32)
-        : "") || "UNKNOWN SOURCE";
+        : "") || (state.recorded ? "Unnamed recording" : "Unnamed tracker");
   if (status === "finished" && !state.recorded) el("scenario").textContent += " \u00b7 finished";
   if (typeof skipped === "number" && Number.isInteger(skipped) && skipped > 0)
     el("scenario").textContent += " \u00b7 " + skipped + (skipped === 1 ? " track" : " tracks") + " can't be drawn";
