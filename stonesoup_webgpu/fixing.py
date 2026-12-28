@@ -20,6 +20,7 @@ from stonesoup.types.state import GaussianState
 from stonesoup.types.track import Track
 from stonesoup.types.update import Update
 
+from .detections import default_model
 from .diagnosis import BEARING, BIAS, CLOCK, LEFT, NOISE, RADARS, RANGE, RIGHT
 from .monitor import _cholesky, _settings, _source, _whiten
 from .recording import Replay
@@ -585,14 +586,23 @@ def _fit_offset(attempt, base, places, steps, longest=None, crossings=None):
     return tuple(tuple(float(x) for x in part) for part in (size, size - spread, size + spread)), ""
 
 
-def _record(detector, truths):
+def _with_model(detection, model):
+    """The detection, or a copy that names the updater's model when it has none, so a change can reach that model."""
+    if model is None or getattr(detection, "measurement_model", None) is not None:
+        return detection
+    out = copy(detection)
+    out.measurement_model = model
+    return out
+
+
+def _record(detector, truths, model=None):
     """Read the detector once. A simulator only knows its present targets, so keep every path it had."""
     paths: dict = {}
     scans = []
     for stamp, scan in detector:
         # Stable places also fix the order of sums and the first covariance used for offset steps.
         ordered = sorted(scan, key=lambda d: (repr(_sensor(d)), tuple(np.asarray(d.state_vector, dtype=float).ravel())))
-        scans.append((stamp, ordered))
+        scans.append((stamp, [_with_model(d, model) for d in ordered]))
         if isinstance(truths, GroundTruthReader):
             paths.update((id(p), p) for p in truths.groundtruth_paths)
     if isinstance(truths, GroundTruthReader):
@@ -828,7 +838,7 @@ class _Study:
             pristine = deepcopy(tracker, {id(tracker.detector): tracker.detector})
         except TypeError as error:
             raise TypeError(f"try_fix() reruns copies of the tracker, and this one can't be copied: {error}") from error
-        scans, self.settings["truths"] = _record(tracker.detector, truths)
+        scans, self.settings["truths"] = _record(tracker.detector, truths, default_model(tracker))
         if not scans:
             raise ValueError("The detector has no scans. If it was read before, make a new one or pass a recorded list")
         self.bench = Bench(pristine, scans)

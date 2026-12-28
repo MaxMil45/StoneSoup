@@ -6,6 +6,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
+- `stonesoup-webgpu score FILE.ssr` and `score("run.ssr")` judge a saved recording. `--check` exits with 1 when a run is overconfident or has nothing to score.
 - The report of `try_fix()` says how much position uncertainty each run claims, in metres, over the track-scans where both used the same detection, with the position error of those with truth or a note that there is no truth. `fix.matched` has the numbers.
 - `try_fix()` without a `cause` tries every change when there is an alert and the viewer names no cause for it. It confirms one only when that one passes alone and leads all the others by 20, and says that it was found that way (`fix.searched`). In 1,360 simulated runs with one right change it confirmed it in 1,003, against 381 before, and never a wrong one. In 400 healthy runs and runs that no change is right for it confirmed nothing. Such a call now takes about as long as one with a named cause: 4.3 s on average in these runs, against 1.0 s before.
 - `scripts/check_fixes.py` has a third, fourth and fifth batch of seeds, a line that counts a wrong sensor as missed, and `--batch all`, and the **Fix tables** workflow can also run development seeds or older code.
@@ -32,6 +33,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Fixed
 
+- A tracker that keeps its measurement model on the updater, with none on its detections, gets the live diagnosis, the **Detections** overlay and "Losing its target?" like any other. These were silently missing. With a `sensor_id`, `try_fix()` could also not change that sensor's noise and said "can't tell".
+- `monitor()` and `record()` accept `detections=True` without `extensions=True`.
 - `try_fix()` beside a sensor with an id no longer changes that sensor when the detections without an id are the ones being changed, and says so when perfect detections leave it nothing to measure.
 - On a phone, a session file can be opened before anything else is open.
 - Play at the end of a recording starts it again. It used to do nothing.

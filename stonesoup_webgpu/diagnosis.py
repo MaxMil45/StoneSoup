@@ -7,6 +7,8 @@ import numpy as np
 from stonesoup.models.measurement.linear import LinearGaussian
 from stonesoup.models.measurement.nonlinear import CartesianToBearingRange, CartesianToElevationBearingRange
 
+from .detections import model_of
+
 
 class Polar(NamedTuple):
     # What a radar measured minus what the track predicted, in predicted standard deviations.
@@ -63,8 +65,8 @@ def _radar(model, delta, covar, state):
     return raw, white, Polar(bearing / sd_b, distance / sd_r, sd_b, sd_r, line, slope / sd_r, 1 / (ground * sd_b))
 
 
-def sample(measurement, delta, solved, state, mapping=None, covar=None):
-    model = measurement.measurement_model
+def sample(measurement, delta, solved, state, mapping=None, covar=None, model=None):
+    model = model_of(measurement, model)
     axes = tuple(mapping[::2]) if mapping else (0, 2, 4)
     if type(model) not in (LinearGaussian, *RADARS) or tuple(model.mapping) not in (axes[:2], axes):
         return None

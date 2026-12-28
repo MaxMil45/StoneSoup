@@ -19,11 +19,22 @@ HEAD = struct.Struct("<IBBH")
 _AXIS = {0: 0, 2: 1, 4: 2}
 
 
-def project(detection, mapping=None):
+def default_model(tracker):
+    """The measurement model of the tracker's updater, or None. Stone Soup uses it for a detection without one."""
+    return getattr(getattr(tracker, "updater", None), "measurement_model", None)
+
+
+def model_of(detection, default=None):
+    """The model the tracker read this detection with: its own, or else ``default``."""
+    model = getattr(detection, "measurement_model", None)
+    return default if model is None else model
+
+
+def project(detection, mapping=None, default=None):
     """ENU position of a detection as three floats, NaN for a coordinate it does not determine."""
     out = [math.nan] * 3
     axis = {index: i for i, index in enumerate(mapping[::2])} if mapping else _AXIS
-    model = getattr(detection, "measurement_model", None)
+    model = model_of(detection, default)
     if model is None:
         return out
     try:
@@ -50,10 +61,10 @@ def ordered(detections):
     return sorted(detections, key=lambda d: tuple(np.asarray(d.state_vector, dtype=float).ravel()))
 
 
-def pack(detections, links, mapping=None):
+def pack(detections, links, mapping=None, default=None):
     """Pack an ordered scan and, per side, a mapping from a detection object to the track ID that used it."""
     sent = detections[:MAX_DETECTIONS]
-    points = np.array([project(d, mapping) for d in sent], dtype="<f4").reshape(-1, 3)
+    points = np.array([project(d, mapping, default) for d in sent], dtype="<f4").reshape(-1, 3)
     parts = [HEAD.pack(len(sent), len(links), int(len(detections) > len(sent)), 0), points.tobytes()]
     for side in links:
         parts.append(np.array([side.get(id(d), NONE) for d in sent], dtype="<u4").tobytes())

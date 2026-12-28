@@ -93,16 +93,41 @@ def read_recording(path):
     return data
 
 
+def _score_files(parser, files, check):
+    """Print the score of each recording. With ``check``, 1 when one is overconfident or can't be judged."""
+    from .scoring import score
+
+    failed = False
+    for path in files:
+        try:
+            found = score(path)
+        except (OSError, ValueError, OverflowError) as exc:
+            parser.error(f"{path}: {exc}")
+        print(path)
+        for result in found if isinstance(found, tuple) else (found,):
+            print(result)
+            failed |= result.nis.verdict in ("overconfident", "not scored")
+    return int(check and failed)
+
+
 def cli():
     import argparse
     import asyncio
 
-    parser = argparse.ArgumentParser()
-    view = parser.add_subparsers(required=True).add_parser("view")
+    parser = argparse.ArgumentParser(prog="stonesoup-webgpu")
+    commands = parser.add_subparsers(required=True, dest="command")
+    view = commands.add_parser("view", help="open a recording in the browser")
     view.add_argument("file", type=Path)
     view.add_argument("--port", type=int, default=0)
     view.add_argument("--no-browser", action="store_true")
+    judge = commands.add_parser("score", help="say whether the tracker in a recording is as good as it claims")
+    judge.add_argument("files", type=Path, nargs="+", metavar="file")
+    judge.add_argument(
+        "--check", action="store_true", help="exit with 1 if a run is overconfident or has nothing to score"
+    )
     args = parser.parse_args()
+    if args.command == "score":
+        raise SystemExit(_score_files(parser, args.files, args.check))
     try:
         viewer_dir()
         asyncio.run(_view(read_recording(args.file), args.port, not args.no_browser))

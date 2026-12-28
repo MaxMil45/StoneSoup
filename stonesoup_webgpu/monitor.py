@@ -402,7 +402,7 @@ def _check_layout(model, ndim):
         )
 
 
-def _gate_distance(state, here, scan, points, taken):
+def _gate_distance(state, here, scan, points, taken, default=None):
     """How many standard deviations a coasting track's prediction is from the closest free detection, or NaN.
 
     ``state`` is the tracker's own prediction and ``here`` its east and north. ``taken`` marks the detections used
@@ -413,7 +413,7 @@ def _gate_distance(state, here, scan, points, taken):
     if not np.isfinite(gaps).any():
         return np.nan
     detection = scan[int(np.nanargmin(gaps))]
-    model = detection.measurement_model
+    model = dets.model_of(detection, default)
     try:
         jacobian = np.asarray(model.jacobian(state), dtype=float)
         covar = jacobian @ np.asarray(state.covar, dtype=float) @ jacobian.T + np.asarray(model.covar(), dtype=float)
@@ -424,7 +424,8 @@ def _gate_distance(state, here, scan, points, taken):
 
 
 class _Encoder:
-    def __init__(self, truth_gate, coast, label, gospa=None, explain=False, mapping=None, strict=False):
+    def __init__(self, truth_gate, coast, label, gospa=None, explain=False, mapping=None, strict=False, model=None):
+        self.model = model  # The updater's, for detections without their own
         self.mapping = mapping
         self.strict = strict
         self.near = b""
@@ -558,7 +559,7 @@ class _Encoder:
                     unscored.add(key)
             else:
                 measurement = hypothesis.measurement
-                model = getattr(measurement, "measurement_model", None)
+                model = dets.model_of(measurement, self.model)
                 if self.mapping is None:
                     _check_layout(model, state.ndim)
                 if prediction is not None:
@@ -630,7 +631,9 @@ class _Encoder:
             if particle or self.mapping is not None:
                 state = GaussianState(mean, covar, timestamp=state.timestamp)
             if self.explain and score is not None and not (particle or held or repeat) and state.timestamp == stamp:
-                miss = sample(measurement, delta, solved, state, self.mapping, getattr(prediction, "covar", None))
+                miss = sample(
+                    measurement, delta, solved, state, self.mapping, getattr(prediction, "covar", None), model
+                )
                 if miss is not None:
                     misses[key] = ([] if earlier else self.misses.get(key, [])[-9:]) + [miss]
             dimensions[key] = state.ndim, jitter
@@ -733,19 +736,19 @@ class _Encoder:
 
     def _near(self, states, predictions, scan, used):
         """One float32 per row: the distance of a coasting track's closest free detection, or NaN."""
-        scan = [d for d in scan if getattr(d, "measurement_model", None) is not None]
+        scan = [d for d in scan if dets.model_of(d, self.model) is not None]
         if not scan:
             return b""
         if len(scan) > dets.MAX_DETECTIONS:  # Too many to look at in real time.
             return b""
-        points = np.array([dets.project(d, self.mapping) for d in scan])
+        points = np.array([dets.project(d, self.mapping, self.model) for d in scan])
         owners = np.array([used.get(id(d), len(self.ids) + 1) for d in scan])
         out = np.full(len(states), np.nan, dtype="<f4")
         for i, key in enumerate(states):
             if key in predictions:
                 here = np.asarray(states[key].state_vector, dtype=float).ravel()[[0, 2]]
                 taken = owners <= self.since.get(key, 0)
-                out[i] = _gate_distance(predictions[key], here, scan, points, taken)
+                out[i] = _gate_distance(predictions[key], here, scan, points, taken, self.model)
         return out.tobytes() if np.isfinite(out).any() else b""
 
     def scene(self, states, vectors):
@@ -829,7 +832,10 @@ def _frames(
         if iter(truths) is truths:
             truths = tuple(truths)
     explain = explain and extensions is not False
-    a, b = (_Encoder(truth_gate, coast, label, gospa, explain, mapping, strict) for _ in range(2))
+    a, b = (
+        _Encoder(truth_gate, coast, label, gospa, explain, mapping, strict, dets.default_model(t))
+        for t in (tracker, compare)
+    )
     if updates is not None:
         a.updates, b.updates = updates
     previous = None
@@ -850,12 +856,16 @@ def _frames(
             metadata["labels"] = a.labels.copy()
         ordered_scan = dets.ordered(scan) if detections else None
         if compare is None:
-            extra = {"dets": dets.pack(ordered_scan, [a.measured], mapping)} if detections else {}
+            extra = {"dets": dets.pack(ordered_scan, [a.measured], mapping, a.model)} if detections else {}
             if a.causes:
                 extra["diag"] = a.causes
             if a.near:
                 extra["near"] = a.near
-            wrap = (_needs_dims(a.dims, truths) or bool(a.causes or a.near)) if extensions is None else extensions
+            wrap = (
+                (detections or _needs_dims(a.dims, truths) or bool(a.causes or a.near))
+                if extensions is None
+                else extensions
+            )
             yield (envelope(first[0], DIMS=a.dims, **extra), first[1], first[2]) if wrap else first
             continue
         second = b.encode(tick, stamp, seconds, groups[1], paths, scan)
@@ -866,8 +876,12 @@ def _frames(
         left, right = first[0], second[0]
         packet = b"SSP1" + struct.pack("<I", len(left)) + left + struct.pack("<I", len(right)) + right
         causes, near = a.causes or b.causes, a.near or b.near
-        if (_needs_dims(a.dims + b.dims, truths) or causes or near) if extensions is None else extensions:
-            extra = {"dets": dets.pack(ordered_scan, [a.measured, b.measured], mapping)} if detections else {}
+        if (detections or _needs_dims(a.dims + b.dims, truths) or causes or near) if extensions is None else extensions:
+            extra = (
+                {"dets": dets.pack(ordered_scan, [a.measured, b.measured], mapping, a.model or b.model)}
+                if detections
+                else {}
+            )
             if causes:
                 extra["diag"] = (a.causes or bytes(first[1])) + (b.causes or bytes(second[1]))
             if near:
@@ -1355,7 +1369,7 @@ def _settings(
     if not isfinite(gospa_order) or not 1 <= gospa_order <= MAX_GOSPA_ORDER:
         raise ValueError(f"gospa_order must be finite and between 1 and {MAX_GOSPA_ORDER:g}")
     gospa = (float(cutoff), float(gospa_order)) if scene_metrics else None
-    if detections and not extensions:
+    if detections and extensions is False:
         raise ValueError("detections=True needs extensions=True: the dets block lives in the SSX1 envelope")
     mapping = _mapping(position_mapping, velocity_mapping)
     origin = _origin(origin)

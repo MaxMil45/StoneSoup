@@ -1,8 +1,10 @@
 """Judge a run, or many runs, without a viewer: is the filter as good as it says?"""
 
+import struct
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import isfinite, nan, sqrt
+from pathlib import Path
 
 import numpy as np
 from scipy.stats import chi2
@@ -127,6 +129,38 @@ def _side(name, frames, updates, labels):
     return result
 
 
+def _recorded(path):
+    """The Score of a recording, or a pair of them for a comparison."""
+    from .reader import open_session
+    from .viewer import read_recording
+
+    try:
+        frames, info = open_session(read_recording(path))
+    except (KeyError, TypeError, IndexError, struct.error) as exc:
+        raise ValueError(f"Invalid recording: {exc}") from exc
+    names = info.get("filters") or [info.get("scenario") or Path(path).stem]
+
+    def side(name, frames, labels):
+        updates = [
+            (frame.time, row.id, row.nis, row.dof, None, None)
+            for frame in frames
+            for row in frame.tracks
+            if not row.flags & 6 and isfinite(row.nis)
+        ]
+        return _side(name, frames, updates, labels)
+
+    if frames[0].pair:
+        return tuple(
+            side(names[i], [f.pair[i] for f in frames if f.pair], info.get(key))
+            for i, key in enumerate(("labels", "compare_labels"))
+        )
+    if frames[0].sigma is not None:  # One run of two filters over the same tracks, such as the radar sample.
+        other = [replace(f, tracks=f.sigma) for f in frames if f.sigma is not None]
+        first, second = names[:2] if len(names) > 1 else (f"{names[0]} EKF", f"{names[0]} UKF")
+        return side(first, frames, info.get("labels")), side(second, other, info.get("labels"))
+    return side(names[0], frames, info.get("labels"))
+
+
 def score(tracker, truths=None, **options):
     """Run a tracker to its end and return a Score, or a pair of them with ``compare=``.
 
@@ -134,7 +168,14 @@ def score(tracker, truths=None, **options):
     the position error, NEES, GOSPA, missed and false tracks and ID switches. For example, in a test:
 
         assert score(tracker).nis.verdict == "consistent"
+
+    ``tracker`` may also be the path of a saved ``.ssr`` recording. A recording keeps the newest update of each
+    track in a scan, as 32-bit numbers, and no ``sensor_id``, so there are no rows by sensor.
     """
+    if isinstance(tracker, (str, Path)):
+        if truths is not None or options:
+            raise TypeError("A recording is scored as it was saved: pass only its path")
+        return _recorded(tracker)
     from .monitor import _settings, _source
     from .reader import decode_message
 
