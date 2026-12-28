@@ -19,11 +19,40 @@ HEAD = struct.Struct("<IBBH")
 _AXIS = {0: 0, 2: 1, 4: 2}
 
 
-def project(detection, mapping=None):
+def default_model(tracker):
+    """The model with which the tracker reads a detection that has none, or None.
+
+    It is the updater's. A hypothesiser has an updater of its own, and what that one predicts is what gets scored.
+    """
+    updaters = [getattr(tracker, "updater", None)]
+    step = getattr(getattr(tracker, "data_associator", None), "hypothesiser", None)
+    while step is not None and len(updaters) < 10:  # A gate wraps another hypothesiser.
+        updaters.append(getattr(step, "updater", None))
+        step = getattr(step, "hypothesiser", None)
+    for updater in reversed(updaters):
+        try:
+            model = getattr(updater, "measurement_model", None)
+        except NotImplementedError:  # A composite updater has one for each part and none of its own.
+            continue
+        if model is not None:
+            return model
+    return None
+
+
+def model_of(detection, default=None):
+    """The model the tracker read this detection with: its own, or else ``default`` if that measures as many values."""
+    model = getattr(detection, "measurement_model", None)
+    if model is not None or default is None:
+        return model
+    size = np.size(np.asarray(getattr(detection, "state_vector", None)))
+    return default if getattr(default, "ndim_meas", size) == size else None
+
+
+def project(detection, mapping=None, default=None):
     """ENU position of a detection as three floats, NaN for a coordinate it does not determine."""
     out = [math.nan] * 3
     axis = {index: i for i, index in enumerate(mapping[::2])} if mapping else _AXIS
-    model = getattr(detection, "measurement_model", None)
+    model = model_of(detection, default)
     if model is None:
         return out
     try:
@@ -50,10 +79,10 @@ def ordered(detections):
     return sorted(detections, key=lambda d: tuple(np.asarray(d.state_vector, dtype=float).ravel()))
 
 
-def pack(detections, links, mapping=None):
+def pack(detections, links, mapping=None, default=None):
     """Pack an ordered scan and, per side, a mapping from a detection object to the track ID that used it."""
     sent = detections[:MAX_DETECTIONS]
-    points = np.array([project(d, mapping) for d in sent], dtype="<f4").reshape(-1, 3)
+    points = np.array([project(d, mapping, default) for d in sent], dtype="<f4").reshape(-1, 3)
     parts = [HEAD.pack(len(sent), len(links), int(len(detections) > len(sent)), 0), points.tobytes()]
     for side in links:
         parts.append(np.array([side.get(id(d), NONE) for d in sent], dtype="<u4").tobytes())
