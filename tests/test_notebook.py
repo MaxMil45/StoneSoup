@@ -29,6 +29,25 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 GOLDEN = REPO_ROOT / "tests" / "fixtures" / "golden.ssr"
 
 
+@pytest.fixture(autouse=True)
+def _viewer_files(tmp_path_factory, monkeypatch):
+    """Use a small stand-in page when the viewer has not been built, as in a plain checkout."""
+    if viewer.has_bundled_viewer():
+        return
+    root = tmp_path_factory.mktemp("viewer")
+    (root / "assets").mkdir()
+    (root / "assets/a.js").write_bytes(b"// viewer")
+    (root / "assets/a.css").write_bytes(b"body{}")
+    (root / "index.html").write_text(
+        '<!doctype html><html><head><meta charset="utf-8"><title>Viewer</title>'
+        '<meta http-equiv="Content-Security-Policy" content="old">'
+        '<script type="module" crossorigin src="./assets/a.js"></script>'
+        '<link rel="stylesheet" crossorigin href="./assets/a.css"></head><body></body></html>',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(viewer, "VIEWER_DIR", root)
+
+
 def _golden_frame() -> bytes:
     """Extract the first frame payload from tests/fixtures/golden.ssr."""
     data = GOLDEN.read_bytes()
