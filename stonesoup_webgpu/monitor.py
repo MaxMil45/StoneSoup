@@ -1006,6 +1006,7 @@ class MonitorHandle:
 
         self._pending: deque = deque(maxlen=2)
         self._widget = None
+        self._recorder = args[4] if len(args) > 4 else None
         self._grace = 2.0
         self._ready = Event()
         self._error = None

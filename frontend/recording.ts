@@ -1,5 +1,17 @@
 export const MAX_RECORDING_BYTES = 32 * 1024 * 1024;
 
+/**
+ * Decode a base64-encoded recording without using fetch("data:..."), which connect-src 'none' blocks.
+ */
+export function decodeBase64(text: string): ArrayBuffer {
+  const cleaned = text.replace(/\s+/g, "");
+  if (!cleaned) throw Error("Empty recording");
+  const binary = atob(cleaned);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes.buffer;
+}
+
 function abortError() {
   return new DOMException("Recording load cancelled", "AbortError");
 }
