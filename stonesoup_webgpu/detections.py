@@ -9,6 +9,7 @@ detection does not prove it is clutter: a tracker may have gated it or left it f
 
 import math
 import struct
+from typing import Any
 
 import numpy as np
 
@@ -86,6 +87,34 @@ def pack(detections, links, mapping=None, default=None):
     parts = [HEAD.pack(len(sent), len(links), int(len(detections) > len(sent)), 0), points.tobytes()]
     for side in links:
         parts.append(np.array([side.get(id(d), NONE) for d in sent], dtype="<u4").tobytes())
+    return b"".join(parts)
+
+
+def pack_used(sides, mapping=None, default=None):
+    """Pack only the detections used by tracks, keeping links for shared detections on the same side."""
+    by_id: dict[int, tuple[Any, list[list[int]]]] = {}
+    for side_index, rows in enumerate(sides):
+        for key, detection in sorted(rows, key=lambda pair: pair[0]):
+            entry = by_id.get(id(detection))
+            if entry is None:
+                slots: list[list[int]] = [[] for _ in sides]
+                by_id[id(detection)] = (detection, slots)
+            else:
+                slots = entry[1]
+            slots[side_index].append(key)
+    expanded: list[tuple[tuple[float, ...], int, Any, list[int]]] = []
+    for detection, slots in by_id.values():
+        vector = np.asarray(detection.state_vector, dtype=float).ravel()
+        order_key = tuple(math.inf if math.isnan(v) else float(v) for v in vector)
+        depth = max(len(s) for s in slots)
+        for k in range(depth):
+            expanded.append((order_key, k, detection, [s[k] if k < len(s) else NONE for s in slots]))
+    expanded.sort(key=lambda item: (item[0], item[1]))
+    sent = expanded[:MAX_DETECTIONS]
+    points = np.array([project(item[2], mapping, default) for item in sent], dtype="<f4").reshape(-1, 3)
+    parts = [HEAD.pack(len(sent), len(sides), int(len(expanded) > len(sent)), 0), points.tobytes()]
+    for side_index in range(len(sides)):
+        parts.append(np.array([item[3][side_index] for item in sent], dtype="<u4").tobytes())
     return b"".join(parts)
 
 

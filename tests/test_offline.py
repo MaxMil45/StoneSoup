@@ -10,6 +10,7 @@ from stonesoup.predictor.kalman import KalmanPredictor
 from stonesoup.types.detection import Detection
 from stonesoup.types.groundtruth import GroundTruthPath, GroundTruthState
 from stonesoup.types.hypothesis import SingleHypothesis
+from stonesoup.types.prediction import GaussianStatePrediction
 from stonesoup.types.state import GaussianState
 from stonesoup.types.track import Track
 from stonesoup.updater.kalman import KalmanUpdater
@@ -162,3 +163,150 @@ def test_wrong_scans_and_mixed_collections_are_explained():
         score([track, 3])
     with pytest.raises(TypeError, match="Compare them with finished tracks"):
         score(track, compare=run()[0])
+
+
+def _det_model():
+    return LinearGaussian(4, [0, 2], np.eye(2) * 25.0)
+
+
+def _update_at(stamp, pos, model=None, detection=None):
+    model = model or _det_model()
+    state_vec = np.array([[pos[0]], [1.0], [pos[1]], [0.0]])
+    pred = GaussianStatePrediction(state_vec, np.diag([25.0, 1.0, 25.0, 1.0]), timestamp=stamp)
+    if detection is None:
+        detection = Detection(np.array([[pos[0]], [pos[1]]]), timestamp=stamp, measurement_model=model)
+    return KalmanUpdater(model).update(SingleHypothesis(pred, detection)), detection
+
+
+def test_finished_tracks_send_detections_by_default_and_respect_flags(tmp_path):
+    track, _ = finished(scans=3)
+    auto_path, = record(track, tmp_path / "auto.ssr")
+    auto_frames, auto_info = open_session(auto_path.read_bytes())
+    assert auto_info["detections"]["max_per_scan"] == 4096
+    assert len(auto_frames) == 4
+    assert auto_frames[0].detections is not None and len(auto_frames[0].detections.points) == 0
+    for f in auto_frames[1:]:
+        assert f.detections is not None and len(f.detections.points) == 1
+        assert int(f.detections.links[0][0]) == f.tracks[0].id
+
+    off_path, = record(track, tmp_path / "off.ssr", detections=False)
+    off_frames, off_info = open_session(off_path.read_bytes())
+    assert "detections" not in off_info
+    assert all(f.detections is None for f in off_frames)
+
+    # Explicit detections=True on finished tracks no longer crashes even when there are no Update states.
+    plain = Track([GaussianState([0.0, 1.0, 0.0, 0.0], np.diag([4.0, 1.0, 4.0, 1.0]), START)], id="plain")
+    on_path, = record(plain, tmp_path / "on.ssr", detections=True)
+    on_frames, _ = open_session(on_path.read_bytes())
+    assert len(on_frames) == 1 and on_frames[0].detections is not None and len(on_frames[0].detections.points) == 0
+
+    with pytest.raises(ValueError, match="extensions=True"):
+        record(track, tmp_path / "bad.ssr", detections=True, extensions=False)
+
+
+def test_finished_track_with_one_detection_and_missing_model(tmp_path):
+    update, det = _update_at(START, (12.0, 34.0))
+    track = Track([update], id="one")
+    path, = record(track, tmp_path / "one.ssr")
+    frames, _ = open_session(path.read_bytes())
+    assert len(frames) == 1
+    d = frames[0].detections
+    assert d is not None and len(d.points) == 1
+    assert d.points[0, :2] == pytest.approx([12.0, 34.0], abs=1e-5)
+    assert np.isnan(d.points[0, 2])
+    assert int(d.links[0][0]) == frames[0].tracks[0].id
+
+    # A detection with no measurement model keeps its link with NaN position.
+    no_model = Detection(np.array([[1.0], [2.0]]), timestamp=START)
+    # Without a model on the updater or detection, monitor refuses layout mismatch; check detections.pack_used directly.
+    from stonesoup_webgpu import detections as dets
+
+    block = dets.pack_used([[(1, no_model)]])
+    pts, links, truncated = dets.unpack(block, [{1}])
+    assert pts.shape == (1, 3) and np.isnan(pts).all() and int(links[0][0]) == 1 and not truncated
+    assert det.timestamp == START
+
+
+def test_finished_track_with_only_missed_scans_at_the_end(tmp_path):
+    u0, _ = _update_at(START, (10.0, 20.0))
+    p1 = GaussianStatePrediction([11.0, 1.0, 20.0, 0.0], np.diag([25.0, 1.0, 25.0, 1.0]), timestamp=START + STEP)
+    p2 = GaussianStatePrediction([12.0, 1.0, 20.0, 0.0], np.diag([30.0, 1.0, 30.0, 1.0]), timestamp=START + 2 * STEP)
+    track = Track([u0, p1, p2], id="coast")
+    path, = record(track, tmp_path / "coast.ssr")
+    frames, _ = open_session(path.read_bytes())
+    assert len(frames) == 3
+    assert len(frames[0].detections.points) == 1
+    assert len(frames[1].detections.points) == 0 and frames[1].tracks[0].flags & 2
+    assert len(frames[2].detections.points) == 0 and frames[2].tracks[0].flags & 2
+
+
+def test_finished_track_that_ended_on_the_first_scan(tmp_path):
+    u0_a, _ = _update_at(START, (0.0, 0.0))
+    u0_b, _ = _update_at(START, (100.0, 0.0))
+    u1_b, _ = _update_at(START + STEP, (101.0, 0.0))
+    short = Track([u0_a], id="short")
+    longer = Track([u0_b, u1_b], id="long")
+    path, = record([short, longer], tmp_path / "early.ssr")
+    frames, _ = open_session(path.read_bytes())
+    assert len(frames) == 2
+    assert len(frames[0].tracks) == 2 and len(frames[0].detections.points) == 2
+    assert {int(v) for v in frames[0].detections.links[0]} == {t.id for t in frames[0].tracks}
+    assert len(frames[1].tracks) == 1 and len(frames[1].detections.points) == 1
+
+
+def test_finished_tracks_with_thousands_of_tracks(tmp_path):
+    model = _det_model()
+    tracks = [Track([_update_at(START, (float(i * 10), 0.0), model)[0]], id=f"t{i}") for i in range(1100)]
+    with pytest.warns(UserWarning, match="1,024"):
+        path, = record(tracks, tmp_path / "many.ssr")
+    frames, _ = open_session(path.read_bytes())
+    assert len(frames) == 1
+    assert len(frames[0].tracks) == 1024
+    assert frames[0].detections is not None and len(frames[0].detections.points) == 1024
+    assert {int(v) for v in frames[0].detections.links[0]} == {t.id for t in frames[0].tracks}
+
+
+def test_finished_tracks_shared_detection_single_and_compare(tmp_path):
+    model = _det_model()
+    shared = Detection(np.array([[50.0], [60.0]]), timestamp=START, measurement_model=model)
+    u1, _ = _update_at(START, (49.0, 60.0), model, detection=shared)
+    u2, _ = _update_at(START, (51.0, 60.0), model, detection=shared)
+    t1, t2 = Track([u1], id="a"), Track([u2], id="b")
+
+    # Single tracker: both tracks keep their link to the shared detection.
+    single_path, = record([t1, t2], tmp_path / "shared_single.ssr")
+    single_frames, _ = open_session(single_path.read_bytes())
+    d = single_frames[0].detections
+    assert d is not None and len(d.points) == 2
+    assert {int(v) for v in d.links[0]} == {t.id for t in single_frames[0].tracks}
+    assert np.allclose(d.points[0, :2], [50.0, 60.0])
+    assert np.allclose(d.points[1, :2], [50.0, 60.0])
+
+    # Comparison: both trackers share one row for the same detection object.
+    cmp_path, = record([t1], tmp_path / "shared_cmp.ssr", compare=[t2])
+    cmp_frames, _ = open_session(cmp_path.read_bytes())
+    cd = cmp_frames[0].detections
+    assert cd is not None and len(cd.points) == 1
+    assert int(cd.links[0][0]) == cmp_frames[0].pair[0].tracks[0].id
+    assert int(cd.links[1][0]) == cmp_frames[0].pair[1].tracks[0].id
+
+
+def test_singular_and_plural_python_messages():
+    from stonesoup_webgpu.fixing import _claims
+    from stonesoup_webgpu.scoring import Consistency, MonteCarlo, Score
+
+    one_update = Consistency.of(3.0, 3, 1)
+    assert "1 update):" in str(one_update)
+    one_score = Score("One", scans=1, nis=one_update, tracks={"T-01": one_update})
+    assert "One: 1 scan, 1 scored track" in str(one_score)
+    two_score = Score("Two", scans=2, nis=Consistency.of(6.0, 6, 2), tracks={"T-01": one_update, "T-02": one_update})
+    assert "Two: 2 scans, 2 scored tracks" in str(two_score)
+    assert str(MonteCarlo([one_score], one_update, np.empty((0, 4)), np.empty((0, 4)))).startswith("1 run\n")
+    assert "1 track-scan where" in _claims(1, 1.0, 1.0, float("nan"), float("nan"))[0]
+    assert "2 track-scans where" in _claims(2, 1.0, 1.0, float("nan"), float("nan"))[0]
+
+
+def test_handle_show_docstring_notes_two_scan_limit():
+    from stonesoup_webgpu.monitor import MonitorHandle
+
+    assert "two scans" in (MonitorHandle.show.__doc__ or "")

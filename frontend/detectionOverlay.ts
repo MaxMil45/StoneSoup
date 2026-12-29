@@ -42,9 +42,10 @@ export function detectionMarks(frame: Frame | undefined, side: number): Mark[] {
 export function detectionSummary(frame: Frame | undefined, side: number) {
   const d = frame?.detections;
   if (!frame || !d) return "";
+  const count = d.links[0].length;
   const linked = Array.from(d.links[Math.min(side, d.links.length - 1)]).filter((v) => v !== UNASSIGNED).length;
   const who = frame.pair ? "tracker " + (side ? "B" : "A") : "the tracker";
-  return `${d.links[0].length} detections, ${linked} used by ${who}${d.truncated ? " (scan cut at 4,096)" : ""}`;
+  return `${count} ${count === 1 ? "detection" : "detections"}, ${linked} used by ${who}${d.truncated ? " (scan cut at 4,096)" : ""}`;
 }
 
 /**

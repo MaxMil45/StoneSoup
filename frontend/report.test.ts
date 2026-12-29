@@ -25,4 +25,6 @@ it("includes both filters and trackers, empty scene components and literal label
   ])
     expect(html).toContain(s);
   expect(html).not.toContain("<i>");
+  expect(html).toContain("4 scans");
+  expect(report([decode(buffer(a))], {})).toContain("1 scan</p>");
 });

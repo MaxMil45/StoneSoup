@@ -427,10 +427,22 @@ def _gate_distance(state, here, scan, points, taken, default=None):
 
 
 class _Encoder:
-    def __init__(self, truth_gate, coast, label, gospa=None, explain=False, mapping=None, strict=False, model=None):
+    def __init__(
+        self,
+        truth_gate,
+        coast,
+        label,
+        gospa=None,
+        explain=False,
+        mapping=None,
+        strict=False,
+        model=None,
+        capture=False,
+    ):
         self.model = model  # The updater's, for detections without their own
         self.mapping = mapping
         self.strict = strict
+        self.capture = capture
         self.near = b""
         self.last: dict = {}  # Track ID -> the newest state already handled
         self.since: dict = {}  # Key -> number of tracks that existed at its last update
@@ -455,6 +467,7 @@ class _Encoder:
         self.dofs = {}  # Key -> DOF of its latest measurement
         self.links = {}
         self.measured = {}  # id(detection) -> track ID that used it in the latest scan
+        self.used: list = []  # (track ID, detection) for every used detection in the latest scan
         self.stream = None
 
     def _skip(self, track, reason):
@@ -515,6 +528,7 @@ class _Encoder:
         truth_dims: dict = {}
         states, scores, coasting, unscored = {}, {}, set(), set()
         used = {}
+        used_rows: list = []
         misses = {}
         predictions = {}
         last = {}
@@ -653,6 +667,8 @@ class _Encoder:
                 self.since[key] = len(ids)
             if measurement is not None and not blended and state.timestamp == stamp:
                 used[id(measurement)] = key
+                if self.capture:
+                    used_rows.append((key, measurement))
             self.shown[track.id] = track.state
             value = self.label(track)
             if isinstance(value, str):
@@ -679,6 +695,8 @@ class _Encoder:
                 warnings.warn(f"monitor() draws the first 1,024 of {len(states)} tracks", stacklevel=2)
             states = {k: v for k, v in states.items() if k in keep}
             used = {k: v for k, v in used.items() if v in keep}
+            if self.capture:
+                used_rows = [(k, d) for k, d in used_rows if k in keep]
         if stream is None:
             # Initial empty scans have no measurement dimension yet.
             packet = HEADER.pack(b"SS01", tick, 0, seconds)
@@ -726,6 +744,7 @@ class _Encoder:
             ):
                 packet += self.scene(states, vectors)
         self.measured = used
+        self.used = used_rows
         self.dims = b"".join(
             struct.pack(
                 "<BBd",
@@ -860,13 +879,15 @@ def _frames(
     updates=None,
 ):
     from .envelope import envelope
+    from .recording import Replay
 
     if truths is not None and not callable(truths) and not isinstance(truths, GroundTruthReader):
         if iter(truths) is truths:
             truths = tuple(truths)
     explain = explain and extensions is not False
+    from_replay = isinstance(tracker, Replay)
     a, b = (
-        _Encoder(truth_gate, coast, label, gospa, explain, mapping, strict, dets.default_model(t))
+        _Encoder(truth_gate, coast, label, gospa, explain, mapping, strict, dets.default_model(t), bool(detections))
         for t in (tracker, compare)
     )
     if updates is not None:
@@ -887,9 +908,17 @@ def _frames(
             if a.skipped or "skipped" in metadata:
                 metadata["skipped"] = a.skipped
             metadata["labels"] = a.labels.copy()
-        ordered_scan = dets.ordered(scan) if detections else None
+        ordered_scan = dets.ordered(scan) if detections and not from_replay else None
         if compare is None:
-            extra = {"dets": dets.pack(ordered_scan, [a.measured], mapping, a.model)} if detections else {}
+            extra = (
+                {
+                    "dets": dets.pack_used([a.used], mapping, a.model)
+                    if from_replay
+                    else dets.pack(ordered_scan, [a.measured], mapping, a.model)
+                }
+                if detections
+                else {}
+            )
             if a.causes:
                 extra["diag"] = a.causes
             if a.near:
@@ -911,7 +940,11 @@ def _frames(
         causes, near = a.causes or b.causes, a.near or b.near
         if (detections or _needs_dims(a.dims + b.dims, truths) or causes or near) if extensions is None else extensions:
             extra = (
-                {"dets": dets.pack(ordered_scan, [a.measured, b.measured], mapping, a.model or b.model)}
+                {
+                    "dets": dets.pack_used([a.used, b.used], mapping, a.model or b.model)
+                    if from_replay
+                    else dets.pack(ordered_scan, [a.measured, b.measured], mapping, a.model or b.model)
+                }
                 if detections
                 else {}
             )
@@ -983,7 +1016,10 @@ class MonitorHandle:
             self.wait()  # Propagate startup failures in the calling cell.
 
     def show(self):
-        """Subscribe one notebook view. Replacing it closes the previous comm."""
+        """Subscribe one notebook view. Replacing it closes the previous comm.
+
+        Slow views keep only the newest two scans, then show stop or error after draining.
+        """
         from .notebook import live_widget
 
         if self._widget is not None:
@@ -1388,7 +1424,7 @@ def _settings(
     gospa_order=1.0,
     origin=None,
     extensions=None,
-    detections=False,
+    detections=None,
     story=None,
     overlays=None,
     position_mapping=None,
@@ -1397,7 +1433,7 @@ def _settings(
     fix=None,
 ):
     """Check the options monitor(), record() and score() share, and return the arguments of _source."""
-    from .recording import as_tracker
+    from .recording import Replay, as_tracker
 
     tracker, compare = as_tracker(tracker), as_tracker(compare)
     if compare is None:
@@ -1418,6 +1454,12 @@ def _settings(
     gospa = (float(cutoff), float(gospa_order)) if scene_metrics else None
     if detections and extensions is False:
         raise ValueError("detections=True needs extensions=True: the dets block lives in the SSX1 envelope")
+    if detections is None:
+        detections = (
+            extensions is not False
+            and isinstance(tracker, Replay)
+            and (tracker.has_detections() or (isinstance(compare, Replay) and compare.has_detections()))
+        )
     mapping = _mapping(position_mapping, velocity_mapping)
     origin = _origin(origin)
     story = normalize_story(story)
@@ -1470,7 +1512,7 @@ def monitor(
     gospa_order: float = 1.0,
     origin=None,
     extensions=None,
-    detections=False,
+    detections=None,
     story=None,
     overlays=None,
     position_mapping=None,
@@ -1496,7 +1538,8 @@ def monitor(
     wrap each message, or False to disable wrapping and diagnosis (then all NEES bounds are 6D).
     With detections=True (which wraps each message too) each message also carries the optional dets block: the
     scan's detections as ENU points (NaN for coordinates they do not determine, at most 4,096 per scan) and which track of each tracker used
-    each one. The tracker's detector is read once per scan: a single tracker's detector is wrapped while
+    each one. Finished tracks send the detections from their Update states automatically unless detections=False or
+    extensions=False. The tracker's detector is read once per scan: a single tracker's detector is wrapped while
     the monitor runs, and with compare the detector is read once and both trackers receive the same scan.
     By default this blocks. In Jupyter, pass block=False for a MonitorHandle
     with url, viewer_url, running, stop() and wait().

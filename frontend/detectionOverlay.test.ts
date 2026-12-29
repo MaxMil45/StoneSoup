@@ -38,4 +38,29 @@ describe("detectionMarks", () => {
     expect(detectionMarks(big, 0)).toHaveLength(MAX_DRAWN);
     expect(detectionSummary(big, 1)).toBe(`${n} detections, 0 used by tracker B (scan cut at 4,096)`);
   });
+  it("uses singular for one detection and handles empty scans and shared points", () => {
+    const one = {
+      ...frame,
+      pair: undefined,
+      detections: { points: new Float32Array([1, 2, 0]), links: [new Uint32Array([frame.tracks[0].id])], truncated: false },
+    };
+    expect(detectionSummary(one, 0)).toBe("1 detection, 1 used by the tracker");
+    const empty = {
+      ...frame,
+      pair: undefined,
+      detections: { points: new Float32Array(0), links: [new Uint32Array(0)], truncated: false },
+    };
+    expect(detectionMarks(empty, 0)).toEqual([]);
+    expect(detectionSummary(empty, 0)).toBe("0 detections, 0 used by the tracker");
+    const shared = {
+      ...frame,
+      pair: undefined,
+      detections: {
+        points: new Float32Array([5, 6, 0, 5, 6, 0]),
+        links: [new Uint32Array([frame.tracks[0].id, frame.tracks[1].id])],
+        truncated: false,
+      },
+    };
+    expect(detectionMarks(shared, 0).map((m) => m.link?.id)).toEqual([frame.tracks[0].id, frame.tracks[1].id]);
+  });
 });

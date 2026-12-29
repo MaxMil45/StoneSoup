@@ -5,7 +5,9 @@ import warnings
 from collections.abc import Collection
 from pathlib import Path
 
+from stonesoup.types.multihypothesis import MultipleHypothesis
 from stonesoup.types.track import Track
+from stonesoup.types.update import Update
 from stonesoup_webgpu_codec import pack_recording
 
 # What the viewer opens: 1,600 frames within 32 MiB, with room for the metadata.
@@ -100,6 +102,20 @@ class Replay:
         self.times = sorted({s.timestamp for t in self.tracks for s in t.states if s.timestamp is not None})
         self.shown = {}
         self.position = [0] * len(self.tracks)
+
+    def has_detections(self):
+        """True when any state carries a single-detection hypothesis."""
+        for track in self.tracks:
+            for state in track.states:
+                hypothesis = getattr(state, "hypothesis", None)
+                if (
+                    isinstance(state, Update)
+                    and hypothesis
+                    and not isinstance(hypothesis, MultipleHypothesis)
+                    and getattr(hypothesis, "measurement", None) is not None
+                ):
+                    return True
+        return False
 
     @property
     def detector(self):

@@ -37,7 +37,10 @@ class Consistency:
     def __str__(self):
         if not self.count:
             return "not scored"
-        return f"{self.ratio:.2f} (95% {self.low:.2f}-{self.high:.2f}, {self.count} updates): {self.verdict}"
+        return (
+            f"{self.ratio:.2f} (95% {self.low:.2f}-{self.high:.2f}, {self.count} "
+            f"{'update' if self.count == 1 else 'updates'}): {self.verdict}"
+        )
 
 
 @dataclass
@@ -64,7 +67,11 @@ class Score:
     _nees: dict = field(default_factory=dict, repr=False)
 
     def __str__(self):
-        lines = [f"{self.name}: {self.scans} scans, {len(self.tracks)} scored tracks", f"  NIS/DOF   {self.nis}"]
+        lines = [
+            f"{self.name}: {self.scans} {'scan' if self.scans == 1 else 'scans'}, "
+            f"{len(self.tracks)} scored {'track' if len(self.tracks) == 1 else 'tracks'}",
+            f"  NIS/DOF   {self.nis}",
+        ]
         if isfinite(self.alert_rate):
             lines.append(f"  Alerts    {self.alert_rate:.1%} of track-scans (a correct filter: about 5%)")
         if len(self.sensors) > 1:
@@ -151,7 +158,8 @@ def _open(path):
         raise ValueError("The recording is damaged or incomplete") from exc
     wanted = info.get("frame_count")
     if type(wanted) is int and wanted > len(frames):
-        raise ValueError(f"The recording is incomplete: it has {len(frames):,} of its {wanted:,} scans")
+        unit = "scan" if wanted == 1 else "scans"
+        raise ValueError(f"The recording is incomplete: it has {len(frames):,} of its {wanted:,} {unit}")
     return frames, info
 
 
@@ -205,7 +213,7 @@ def score(tracker, truths=None, **options):
     from .monitor import _settings, _source
     from .reader import decode_message
 
-    settings = _settings(tracker, truths=truths, **{**options, "extensions": True})
+    settings = _settings(tracker, truths=truths, **{"detections": False, **options, "extensions": True})
     logs: tuple[list, list] = ([], [])
     info, packets = _source(**settings, updates=logs)
     frames = [decode_message(packet) for packet, *_ in packets]
@@ -241,7 +249,7 @@ class MonteCarlo:
         return self._inside(self.anees)
 
     def __str__(self):
-        lines = [f"{len(self.runs)} runs", f"  NIS/DOF   {self.nis}"]
+        lines = [f"{len(self.runs)} {'run' if len(self.runs) == 1 else 'runs'}", f"  NIS/DOF   {self.nis}"]
         for name, rows, inside in (("ANIS", self.anis, self.anis_inside), ("ANEES", self.anees, self.anees_inside)):
             if len(rows):
                 worst = rows[np.argmax(rows[:, 1])]

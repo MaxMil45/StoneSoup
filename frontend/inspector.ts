@@ -217,6 +217,7 @@ export function inspect(frame: Frame) {
     );
   }
   el("count").textContent = String(tracks.length);
+  el("countWord").textContent = tracks.length === 1 ? "track" : "tracks";
   slider.value = String(cursor);
   const at = el("time").textContent = frame.time.toFixed(2) + " s";
   const total = state.recorded ? history.frames.at(-1)!.time.toFixed(2) + " s" : "";
@@ -244,7 +245,7 @@ export function inspect(frame: Frame) {
     const cutoff = (setup as { cutoff_m?: unknown } | undefined)?.cutoff_m;
     el("scene").textContent = "GOSPA " + gospa.toFixed(1) + " m" +
       (typeof cutoff === "number" ? " (cut-off " + Number(cutoff.toPrecision(4)) + " m)" : "") + "  ·  " + missed + " MISSED  ·  " +
-      wrong + " FALSE  ·  " + switches + " ID SWITCHES";
+      wrong + " FALSE  ·  " + switches + (switches === 1 ? " ID SWITCH" : " ID SWITCHES");
   }
   if (frame.pair) trackerSummary(frame.pair);
   else if (frame.sigma && !actual) {
@@ -281,7 +282,7 @@ export function inspect(frame: Frame) {
       ? "ANEES  EKF " + average(frame.ekf) + " / UKF " + average(frame.sigma)
       : "ANEES " + average(tracks);
     el("bounds").textContent =
-      "95% " + stats.count + (frame.sigma ? " TRACKS  " : " MATCHED  ") +
+      "95% " + stats.count + (frame.sigma ? (stats.count === 1 ? " TRACK  " : " TRACKS  ") : " MATCHED  ") +
       stats.bounds.map(format).join("-");
   }
   if (actual && frame.sigma) {
