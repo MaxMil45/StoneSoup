@@ -1264,7 +1264,7 @@ def _noise_range(study, result):
             for (scan, _), one in sorted(run.items()):
                 left[scan] -= 1
                 total += one.log_likelihood if begin <= scan < end else 0.0
-            table[key] = total + float(left[begin:end].sum()) * log(max(left.sum(), 0.5) / len(scans) / area)
+            table[key] = total + float(left[begin:end].sum()) * log(max(float(left.sum()), 0.5) / len(scans) / area)
             if not isfinite(table[key]):
                 raise _NoRange("the likelihood of some factors is not a number")
         return table[key]
