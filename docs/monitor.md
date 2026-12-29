@@ -186,25 +186,59 @@ Use **Save HTML report** in the inspector to download a standalone snapshot of t
 
 ### In Jupyter
 
-For recording review, install `pip install "stonesoup-webgpu[notebook]"` from a release with bundled assets. In a source checkout also run `python scripts/stage_viewer.py`. In a notebook cell use
+To replay a saved recording inside a notebook cell, no extra package, server or network access is needed (in a source checkout run `python scripts/stage_viewer.py` first):
 
 ```python
 from stonesoup_webgpu import show
 show("radar.ssr")
 ```
 
-The kernel reads up to 32 MiB and sends the recording through the widget channel. Each cell has its own sandboxed viewer. No viewer server is needed. Saved notebook widget state may include the recording. Without anywidget or the bundled viewer, the fallback embeds the hosted page and requires manually opening a browser-local file.
+You can also pass a finished `MonitorHandle` that was started with `record="run.ssr"` (`handle = monitor(tracker, block=False, record="run.ssr"); handle.wait(); show(handle)`). Each call returns a self-contained sandboxed iframe (`sandbox="allow-scripts allow-downloads"`, no `allow-same-origin`) with the bundled viewer and base64-encoded recording, so it keeps working after the kernel stops and when the notebook is reopened. Two players in one notebook have separate nonces, origins and storage. Without WebGPU the viewer switches to the 2D view from above automatically.
 
-| Environment | Recording widget result |
+To share a replay as one HTML file that opens with a double click (no server, no network, up to the full 32 MiB recording limit):
+
+```python
+show("radar.ssr", save="radar.html")
+```
+
+or from the command line:
+
+```bash
+stonesoup-webgpu export radar.ssr -o radar.html
+```
+
+Without `-o`, `export` writes next to the input with `.html`.
+
+**Size limits:** `show()` warns above 2 MiB of recording data (about 2.8 MiB as HTML) and refuses above 8 MiB (`max_bytes=...` overrides it), pointing to `save=` and `stonesoup-webgpu export` so a notebook does not grow unexpectedly. Measured standalone HTML sizes for the sample recordings:
+
+| Recording | `.ssr` size | Standalone `.html` |
+|---|---|---|
+| `crossing.ssr` | 36.5 KB | 220.7 KB |
+| `dropout.ssr` | 77.3 KB | 275.1 KB |
+| `manoeuvre.ssr` | 203.0 KB | 442.7 KB |
+| `latency.ssr` | 272.9 KB | 535.9 KB |
+| `compare.ssr` | 606.1 KB | 980.1 KB |
+| `approach.ssr` | 657.5 KB | 1,048.7 KB |
+| `harbour.ssr` | 1,501.5 KB | 2,174.0 KB |
+| `turn.ssr` | 3,435.6 KB | 4,752.8 KB |
+| `radar.ssr` | 5,497.4 KB | 7,501.9 KB |
+
+Without the bundled viewer assets, `show()` falls back to the hosted page and never embeds private recording data. Damaged, empty, cut-off or over-limit recordings raise `ValueError`.
+
+| Environment | Self-contained `show()` status |
 |---|---|
-| JupyterLab 4.7.0, anywidget 0.11.0, Windows, Chromium | Passed with only the Jupyter server reachable. Two cells loaded compare and radar independently. Seeking radar to 19.15 s left compare at 0.00 s. |
-| VS Code notebooks | Untested |
+| Local Chromium `file://` (900×500, 1280×800, two sandboxed iframes) | Opened and passed with zero network requests: play, pause, scrub, track select, 2D fallback, isolated players, damaged payload notice. |
+| JupyterLab | Checked from docs only (renders trusted HTML outputs via `rendermime`; untrusted notebooks sanitize HTML/scripts with DOMPurify). |
+| Classic Notebook | Checked from docs only (renders HTML/JS outputs when the notebook is trusted; sanitizes when untrusted). |
+| VS Code notebooks | Checked from docs only (runs outputs inside isolated webview iframes gated by Workspace Trust). |
 | Colab | Untested |
+
+The previous `anywidget`-based `show()` was tested in JupyterLab 4.7.0 with anywidget 0.11.0 on Windows in Chromium; `handle.show()` below still uses `anywidget` for live streaming.
 
 For live monitoring, use the handle below. Its `hosted_url` remains available when the embedded local viewer cannot be displayed.
 
 Run the [example notebook](https://github.com/MaxMil45/StoneSoup/blob/main/examples/notebook.ipynb) with a local kernel.
-With the notebook extra and bundled assets, display `handle.show()` for live binary frames through the kernel. One view per handle is supported. Rerunning replaces the comm. Slow views retain the newest two scans, then display stop or error after draining. JupyterLab 4.7.0 with anywidget 0.11.0 on Windows passed live delivery, replacement (the prior comm closed) and stop notification in Chromium with only the Jupyter server reachable. VS Code and Colab are untested.
+With `pip install "stonesoup-webgpu[notebook]"` and bundled assets, display `handle.show()` for live binary frames through the kernel. One view per handle is supported. Rerunning replaces the comm. Slow views retain the newest two scans, then display stop or error after draining. JupyterLab 4.7.0 with anywidget 0.11.0 on Windows passed live delivery, replacement (the prior comm closed) and stop notification in Chromium with only the Jupyter server reachable. VS Code and Colab are untested.
 
 Display the handle to see the viewer. If the browser blocks the embed, use the **Open viewer** link.
 In a later cell, call `handle.stop()` to release the port (a scan in progress has `timeout=2.0` seconds to finish) or `handle.wait()` to wait for completion.

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { openSession } from "./frame.ts";
 import {
+  decodeBase64,
   isAbortError,
   LiveDecodeTracker,
   MAX_RECORDING_BYTES,
@@ -154,6 +155,23 @@ describe("SessionLoadGuard", () => {
     expect(load.signal.aborted).toBe(true);
     expect(guard.isCurrent(load.token)).toBe(false);
     expect(guard.active).toBe(false);
+  });
+});
+
+describe("decodeBase64", () => {
+  it("decodes base64-encoded SSR1 recordings including whitespace", () => {
+    const raw = ssr1([ss01(0, 0, [{ id: 1 }])]);
+    const b64 = Buffer.from(raw).toString("base64");
+    const wrapped = b64.slice(0, 20) + "\n  " + b64.slice(20);
+    const { frames } = openSession(decodeBase64(wrapped));
+    expect(frames).toHaveLength(1);
+    expect(frames[0].tracks[0].id).toBe(1);
+  });
+
+  it("rejects empty and malformed base64 payloads", () => {
+    expect(() => decodeBase64("")).toThrow("Empty recording");
+    expect(() => decodeBase64("   \n")).toThrow("Empty recording");
+    expect(() => decodeBase64("!!!not-base64!!!")).toThrow();
   });
 });
 

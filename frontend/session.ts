@@ -3,6 +3,7 @@ import { openSession, saveSession } from "./frame.ts";
 import { showSource } from "./metadata.ts";
 import { seek } from "./playback.ts";
 import {
+  decodeBase64,
   isAbortError,
   MAX_RECORDING_BYTES,
   readBoundedResponse,
@@ -71,6 +72,7 @@ export function initSession() {
   function commitSession(buf: ArrayBuffer, start: DeepLink = {}) {
     // Decode completely before mutating the active review, so failures keep the previous review intact.
     const session = openSession(buf, state.ukf);
+    if (!session.frames.length) throw Error("This recording has no scans");
     history.frames = session.frames;
     state.fileMetadata = session.metadata;
     state.recorded = true;
@@ -149,14 +151,28 @@ export function initSession() {
 
   load = openRecording;
 
-  // ?recording=<url> opens a shared session on load, e.g. a raw GitHub file.
+  // Embedded replay data or postMessage delivery from a notebook parent frame.
   if (viewerMode === "widget") {
-    const receive = (event: MessageEvent) => {
-      if (event.source !== window.parent || !(event.data instanceof ArrayBuffer)) return;
-      window.removeEventListener("message", receive);
-      void loadSession(new Blob([event.data]));
-    };
-    window.addEventListener("message", receive);
+    const embedded = document.getElementById("embedded-recording");
+    if (embedded) {
+      const text = embedded.textContent ?? "";
+      embedded.remove();
+      try {
+        void loadSession(new Blob([decodeBase64(text)]));
+      } catch (e) {
+        if (!state.renderFailed) {
+          el("notice").textContent = "Cannot open session. " + e;
+          el("notice").hidden = false;
+        }
+      }
+    } else {
+      const receive = (event: MessageEvent) => {
+        if (event.source !== window.parent || !(event.data instanceof ArrayBuffer)) return;
+        window.removeEventListener("message", receive);
+        void loadSession(new Blob([event.data]));
+      };
+      window.addEventListener("message", receive);
+    }
   }
   const shared = viewerMode === "file"
     ? "/recording.ssr" : new URLSearchParams(location.search).get("recording");

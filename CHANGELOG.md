@@ -6,6 +6,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
+- `show()` now returns a self-contained replay player inside a sandboxed iframe (`allow-scripts allow-downloads`, no `allow-same-origin`) with the bundled viewer and base64-encoded recording embedded, so it needs no `anywidget`, server or network access and keeps working after the kernel stops. It also accepts a finished `MonitorHandle` recorded with `record=`. `show(source, save="run.html")` and `stonesoup-webgpu export run.ssr [-o run.html]` save the same player as one standalone HTML file (up to 32 MiB). Notebook embedding warns above 2 MiB and refuses above 8 MiB (`max_bytes=` overrides it).
 - `monitor()`, `record()` and `score()` accept a run that is already over: a `Track`, or a set or list of them such as `tracker.tracks`. They used to stop with an error such as "cannot unpack non-iterable GaussianStateUpdate object" unless the tracks were wrapped in `Replay()`. For such a run `monitor()` stays open until Ctrl+C or `handle.stop()` by default.
 - `truths` accepts a single `GroundTruthPath`, and a tracker may yield `(time, track)` with a single track.
 

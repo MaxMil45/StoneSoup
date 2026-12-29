@@ -13,10 +13,13 @@ export const keyTaken = (e: KeyboardEvent) => e.ctrlKey || e.metaKey || e.altKey
   !!document.querySelector("dialog[open]") || !!(e.target as Element | null)?.closest?.("select, input, textarea");
 
 // Per-browser conveniences. Storage can be blocked, and the viewer works the same without it.
+// Embedded notebook/replay and kernel views stay isolated from shared storage (including on file://).
 export function remember(key: string, value: string) {
+  if (viewerMode === "widget" || viewerMode === "kernel") return;
   try { localStorage.setItem("stonesoup-" + key, value); } catch { /* blocked */ }
 }
 export function recall(key: string) {
+  if (viewerMode === "widget" || viewerMode === "kernel") return null;
   try { return localStorage.getItem("stonesoup-" + key); } catch { return null; }
 }
 

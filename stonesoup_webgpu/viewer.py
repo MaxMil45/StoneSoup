@@ -120,6 +120,18 @@ def _score_files(parser, files, check):
     return int(check and failed)
 
 
+def _export_file(parser, source: Path, output: Path | None) -> int:
+    from .notebook import show
+
+    target = output if output is not None else source.with_suffix(".html")
+    try:
+        saved = show(source, save=target)
+    except (OSError, ValueError, OverflowError) as exc:
+        parser.error(str(exc))
+    print(f"Wrote {saved} ({saved.stat().st_size:,} bytes)")
+    return 0
+
+
 def cli():
     import argparse
     import asyncio
@@ -130,6 +142,9 @@ def cli():
     view.add_argument("file", type=Path)
     view.add_argument("--port", type=int, default=0)
     view.add_argument("--no-browser", action="store_true")
+    export = commands.add_parser("export", help="save a recording as one standalone HTML file")
+    export.add_argument("file", type=Path)
+    export.add_argument("-o", "--output", type=Path, default=None, help="output HTML path (default: FILE.html)")
     judge = commands.add_parser("score", help="say whether the tracker in a recording is as good as it claims")
     judge.add_argument("files", type=Path, nargs="+", metavar="file")
     judge.add_argument(
@@ -138,6 +153,8 @@ def cli():
     args = parser.parse_args()
     if args.command == "score":
         raise SystemExit(_score_files(parser, args.files, args.check))
+    if args.command == "export":
+        raise SystemExit(_export_file(parser, args.file, args.output))
     try:
         viewer_dir()
         asyncio.run(_view(read_recording(args.file), args.port, not args.no_browser))
