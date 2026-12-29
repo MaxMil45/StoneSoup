@@ -8,6 +8,7 @@ import struct
 import sys
 import warnings
 from collections import deque
+from datetime import datetime
 from html import escape
 from math import isfinite, pi, sqrt
 from queue import SimpleQueue
@@ -21,9 +22,11 @@ from scipy.optimize import linear_sum_assignment
 from scipy.spatial.distance import cdist
 from stonesoup.models.measurement.linear import LinearGaussian
 from stonesoup.reader.base import GroundTruthReader
+from stonesoup.types.groundtruth import GroundTruthPath
 from stonesoup.types.multihypothesis import MultipleHypothesis
 from stonesoup.types.prediction import Prediction
 from stonesoup.types.state import GaussianState, ParticleState
+from stonesoup.types.track import Track
 from stonesoup.types.update import Update
 from stonesoup_webgpu_codec import normalize_overlays, normalize_story
 
@@ -768,7 +771,37 @@ class _Encoder:
         return SCENE.pack(b"SM01", distance, local, missed, false, switches)
 
 
+def _validate_source(tracker):
+    """Say what is wrong before a server starts, for something that can't be read scan by scan."""
+    if hasattr(tracker, "__iter__") or hasattr(tracker, "__getitem__"):
+        return
+    if isinstance(tracker, type) or not callable(tracker):
+        kind = tracker.__name__ if isinstance(tracker, type) else type(tracker).__name__
+        hint = f"not {kind}"
+    else:
+        hint = f"not a function. Call it: {getattr(tracker, '__name__', 'tracker')}()"
+    raise TypeError(f"Expected a tracker that yields (time, tracks), or finished tracks, {hint}")
+
+
+def _scan(item):
+    """One (time, tracks) pair as a tracker yields it. A single track counts as a set of one."""
+    try:
+        stamp, tracks = item
+    except (TypeError, ValueError):
+        stamp = tracks = None
+    if not isinstance(stamp, datetime):
+        raise TypeError(
+            f"Expected the tracker to yield (time, tracks) with a datetime, but it yielded a {type(item).__name__}"
+            + (f" that starts with a {type(stamp).__name__}" if stamp is not None else "")
+        )
+    return stamp, {tracks} if isinstance(tracks, Track) else tracks
+
+
 def _validate_pair(tracker, compare):
+    from .recording import Replay
+
+    if isinstance(tracker, Replay) and not isinstance(compare, Replay):
+        raise TypeError("Finished tracks have no detections for a second tracker. Compare them with finished tracks")
     if getattr(tracker, "detector", None) is None:
         raise TypeError("Comparison requires a detector on the first tracker")
     for item in (tracker, compare):
@@ -782,7 +815,7 @@ def _scans(tracker, compare, capture=False, peek=False):
         # The gate explanation uses the scan if it can be read. detections=True insists on it.
         tap = Tap(tracker) if capture or (peek and getattr(tracker, "detector", None) is not None) else None
         try:
-            for stamp, tracks in tracker:
+            for stamp, tracks in map(_scan, tracker):
                 yield stamp, (tracks,), tap.scan if tap else None
         finally:
             if tap:
@@ -1164,7 +1197,10 @@ def _source(
         "filters": [name],
         "producer": {"name": name},
     }
-    if compare is not None:
+    if compare is None:
+        # Rows carry the filter code 1, which the viewer would call EKF whatever the filter is.
+        info["filter_labels"] = {"1": name}
+    else:
         labels = [
             re.sub(r"[^a-zA-Z0-9 _.-]", "", label).strip()[:14] or fallback
             for label, fallback in zip((name, compare_name), "AB")
@@ -1239,7 +1275,11 @@ async def _run(settings, port, allow_origins, linger=False, recorder=None, *, ha
             if finished:
                 info["status"] = "finished"
                 if linger:
-                    print("The tracker finished. The viewer stays open until Ctrl+C.", flush=True)
+                    end = "Ctrl+C" if handle is None else "stop()"
+                    print(
+                        f"The tracker finished. The viewer stays open until {end}. Play there starts it again.",
+                        flush=True,
+                    )
                     try:
                         await stopping.wait()
                     except asyncio.CancelledError:
@@ -1357,6 +1397,13 @@ def _settings(
     fix=None,
 ):
     """Check the options monitor(), record() and score() share, and return the arguments of _source."""
+    from .recording import as_tracker
+
+    tracker, compare = as_tracker(tracker), as_tracker(compare)
+    if compare is None:
+        _validate_source(tracker)
+    if isinstance(truths, GroundTruthPath):
+        truths = (truths,)
     if truth_gate is not None and (not isfinite(truth_gate) or truth_gate <= 0):
         raise ValueError("truth_gate must be positive and finite")
     if not isfinite(rate_hz) or rate_hz <= 0:
@@ -1434,6 +1481,10 @@ def monitor(
     fix=None,
 ):
     """Broadcast one scan per tick on loopback until the tracker ends.
+
+    ``tracker`` is anything that yields (time, tracks). A run that is already over works too: pass its track, or a
+    set or list of tracks. Its scans are over before a page can open, so the viewer then stays available until
+    Ctrl+C or stop(), unless linger=False.
 
     A viewer that opens late first gets the scans so far (the last 1,600 within 32 MiB). With linger=True the
     viewer stays available after the tracker ends, until Ctrl+C or stop(). That is the default for a blocking call
@@ -1518,7 +1569,9 @@ def monitor(
         strict=strict,
         fix=fix,
     )
-    linger = linger if linger is not None else block and sys.stdin is not None and sys.stdin.isatty()
+    if linger is None:
+        finished = settings["tracker"] is not tracker  # Finished tracks were wrapped in a Replay.
+        linger = finished or (block and sys.stdin is not None and sys.stdin.isatty())
     recorder = None
     if record is not None:
         from .recording import Recorder

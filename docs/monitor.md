@@ -30,6 +30,12 @@ tracker = MultiTargetTracker(initiator=..., deleter=..., detector=...,
 monitor(tracker, name="My tracker")  # streams ws://127.0.0.1:8765
 ```
 
+If the run is already over, pass its tracks instead: one `Track`, or a set or list of them such as `tracker.tracks`. `record()` and `score()` take them too. Collect the tracks yourself if some were deleted on the way, because `tracker.tracks` has only those that are left.
+
+```python
+monitor(track, truths=truth)  # one Track and its GroundTruthPath
+```
+
 For a complete runnable example with clutter, GNN association, initiation and deletion, run `python examples/stonesoup_tracker.py` from the repository.
 
 - **Feed:** the tracker runs in a worker thread. All viewers share one live feed, paced at `rate_hz` (default 20), and frame time follows the tracker's timestamps.
@@ -52,7 +58,7 @@ For a complete runnable example with clutter, GNN association, initiation and de
 - **State order:** `[x, vx, y, vy, z, vz]` in local ENU metres and m/s. For another layout pass `position_mapping`, the state indices of x, y (and z): `(0, 3)` for a constant-acceleration `[x, vx, ax, y, vy, ay]`, `(0, 2)` for a constant-turn `[x, vx, y, vy, w]`. `velocity_mapping` defaults to the index after each position. The mapping also applies to both trackers and to truth with enough components. A state whose measurement model shows another layout is refused with the mapping to pass. Four-dimensional `[x, vx, y, vy]` states are drawn with zero altitude and unit vertical variance.
 - **Track IDs:** Stone Soup track IDs map to stable integer IDs for the session.
 - **Endpoints:** With one tracker, `/` and `/compare` receive the same single-filter frames.
-- **Ground truth:** pass `monitor(tracker, truths=truth)` with the same ground-truth simulator used by the detector. The monitor reads its current paths without advancing it. A collection of `GroundTruthPath` objects or a callable `truths(timestamp)` returning paths also works. Use the same state order and dimensions as the tracker.
+- **Ground truth:** pass `monitor(tracker, truths=truth)` with the same ground-truth simulator used by the detector. The monitor reads its current paths without advancing it. One `GroundTruthPath`, a collection of them or a callable `truths(timestamp)` returning paths also works. Use the same state order and dimensions as the tracker.
 - **Association:** only exact scan-timestamp matches qualify: both the track state and the ground-truth state must be stamped at the scan time (`state.timestamp == stamp`). An update that fell between scans (`state.timestamp < stamp`) is still drawn with its NIS/ANIS, but is left unmatched (no truth row and no cross-time NEES) and releases any previous match. Consecutive on-stamp rows keep their previous path within the association gate (default 200 m, with a warning when the targets are closer together than that). Set `truth_gate` to a positive, finite distance in metres for both trackers. The monitor reports it as `truth_gate_m` in `/metadata`. Remaining on-stamp tracks and paths are matched one-to-one within that gate, maximizing match count then minimizing total Euclidean position distance. Coasting predictions are stamped at the scan time and retain eligibility. An omitted or off-stamp track releases its match.
 - **Scene metrics:** with `truths`, each scan whose emitted tracks are all stamped at the scan time (including empty scans) also reports GOSPA (alpha 2, cut-off `gospa_cutoff` metres, default `truth_gate`, order `gospa_order` in `[1, 10]`, default `1`; Stone Soup users normally use `1` or `2`; `gospa_cutoff` at most `1e30`, and a frame whose GOSPA would not fit in a float32 raises an error) over 3-D positions, plus missed truths, false tracks and ID switches. If any emitted track in a scan falls between scans, the `SM01` trailer is withheld for that scan instead of scoring across time or dropping active tracks from the estimate set, leaving a gap in the **GOSPA** plot and blank scene columns in CSV. Assignment solves `(min(d, c) / c)^p` once in float64; for `p <= 10`, a cost only underflows when `d < c * 1e-30`, so any mis-ordering among such pairs changes localisation by under `c * 1e-30` and cannot change missed or false counts (all such pairs lie inside the cut-off). When two assignments tie on total distance, the localisation and missed and false counts can differ between them. An ID switch is a truth linked to a different track than the last track it was linked to on a scored scan. The inspector shows the counts, the **GOSPA** plot mode draws the last 100 scans and the track CSV adds the four values. Pass `scene_metrics=False` to leave out the trailer. That removes only the trailer: viewers older than 0.2.0 still reject rows that carry no NIS (flag bit 2, NaN scores), empty scans and SSP1 frames, so use a 0.2.0 viewer for those. The monitor reports the settings as `gospa` in `/metadata`.
 - **NEES:** matched tracks gain a truth overlay and NEES. ANEES and its 95% interval use the matched count. Association and gating can bias scores. A 2D track (`[x, vx, y, vy]`) is scored on its four components against 4-dimensional limits. For this the monitor wraps scans that have a 2D state or truth in the [SSX1 envelope](https://github.com/MaxMil45/StoneSoup/blob/main/docs/formats.md#ssx1-opt-in-envelope). A track and truth of different dimensions have no NEES. `extensions=False` always sends bare frames, and the limits are then 6-dimensional for every track, which is wrong for 2D ones.
@@ -61,17 +67,17 @@ For a complete runnable example with clutter, GNN association, initiation and de
 
 Scans with no tracks appear as an empty scene. A scan with more than 1,024 tracks shows the 1,024 oldest.
 
-By default, `monitor` blocks until the tracker finishes. From a terminal it then keeps the viewer available until Ctrl+C, so a short simulation can still be looked at. `linger=False` ends with the tracker, and `linger=True` stays open in a script or with `block=False` too. A viewer that opens late first gets the scans so far (the last 1,600, within 32 MiB). When a new run starts on the same port, the viewer drops the old one, so save a session you want to keep.
+By default, `monitor` blocks until the tracker finishes. From a terminal it then keeps the viewer available until Ctrl+C, so a short simulation can still be looked at. `linger=False` ends with the tracker, and `linger=True` stays open in a script or with `block=False` too. When you pass finished tracks it stays open by default everywhere, until Ctrl+C or `handle.stop()`, because their scans are over before a page can open. When a run has finished, **Play** at its last scan starts it again. A viewer that opens late first gets the scans so far (the last 1,600, within 32 MiB). When a new run starts on the same port, the viewer drops the old one, so save a session you want to keep.
 
 ### Record, score and replay without a viewer
 
 ```python
-from stonesoup_webgpu import Replay, monitor, monte_carlo, record, score
+from stonesoup_webgpu import monitor, monte_carlo, record, score
 
 record(tracker, "run.ssr", truths=truth)      # writes run.ssr, and run-2.ssr after 1,600 scans or 32 MiB
 print(score(tracker, truths=truth))           # NIS with a verdict, per track and sensor, and the truth metrics
-monitor(Replay(tracks))                       # tracks from a run that is already over
-monitor(Replay(tracks_a), compare=Replay(tracks_b))
+monitor(tracks)                               # tracks from a run that is already over
+monitor(tracks_a, compare=tracks_b)
 print(monte_carlo(lambda seed: make_tracker(seed), runs=50))
 ```
 
@@ -80,7 +86,7 @@ A tracker can be read once, so make a new one for each call. All of them take th
 - **Score:** `score()` divides the summed NIS by the summed DOF, so 1 is right, above the 95% range is "overconfident" and below it "too cautious". Over a long run the range is narrow, so look at the ratio as well as the verdict. `score(tracker).nis.verdict` works in a test. Give detections a `metadata["sensor_id"]` to see each sensor's own ratio in `score.sensors`. With `compare` it returns two scores.
 - **Score a recording:** `score("run.ssr")` and `stonesoup-webgpu score run.ssr` judge a saved run without the tracker. With `--check` the command exits with 1 when a run is overconfident or has nothing to score, so a CI job can record a run and fail on it. A file that can't be read, or that is incomplete, exits with 2. Several files, such as the parts of a long run, are each scored on their own. A recording keeps the newest update of each track in a scan, as 32-bit numbers, and no `sensor_id`, so a score can differ slightly from that of the live run and has no rows by sensor.
 - **Monte Carlo:** `make(seed)` returns a tracker or `(tracker, truths)`, with noise that depends on the seed. `anis` and `anees` have a row per scan time (seconds, ratio, low, high), and about 95% of the rows should be in their range. The NEES of one run gets no range, because its errors are correlated in time.
-- **Replay:** every distinct time in the tracks is a scan. A track is shown from its first state to its last, and is left out of scans at which it has no state.
+- **Finished tracks:** `monitor()`, `record()` and `score()` wrap them in a `Replay`, which you can also make yourself with `Replay(tracks)`. Finished tracks can only be compared with other finished tracks, because they keep no scans for a second tracker. Every distinct time in the tracks is a scan. A track is shown from its first state to its last, and is left out of scans at which it has no state.
 
 ### Try the fix
 

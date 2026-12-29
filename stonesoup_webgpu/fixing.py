@@ -853,7 +853,7 @@ class _Study:
             pristine = deepcopy(tracker, {id(tracker.detector): tracker.detector})
         except TypeError as error:
             raise TypeError(f"try_fix() reruns copies of the tracker, and this one can't be copied: {error}") from error
-        scans, self.settings["truths"] = _record(tracker.detector, truths)
+        scans, self.settings["truths"] = _record(tracker.detector, self.settings["truths"])
         if not scans:
             raise ValueError("The detector has no scans. If it was read before, make a new one or pass a recorded list")
         scans = _named(pristine, scans)
@@ -1264,7 +1264,7 @@ def _noise_range(study, result):
             for (scan, _), one in sorted(run.items()):
                 left[scan] -= 1
                 total += one.log_likelihood if begin <= scan < end else 0.0
-            table[key] = total + float(left[begin:end].sum()) * log(max(left.sum(), 0.5) / len(scans) / area)
+            table[key] = total + float(left[begin:end].sum()) * log(max(float(left.sum()), 0.5) / len(scans) / area)
             if not isfinite(table[key]):
                 raise _NoRange("the likelihood of some factors is not a number")
         return table[key]

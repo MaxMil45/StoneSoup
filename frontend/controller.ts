@@ -1,4 +1,4 @@
-import { type Frame, type HistoryBuffer, review } from "./history.ts";
+import { type Frame, type HistoryBuffer, review, runOver } from "./history.ts";
 import { history as defaultHistory, state as defaultState } from "./state.ts";
 
 export const DEFAULT_STEP_MS = 50;
@@ -153,13 +153,16 @@ export class ViewerController {
     this.lastCursor = this.history.cursor;
 
     const cursor = this.history.cursor;
-    if (playing && frames !== this.history.live && cursor === frames.length - 1)
+    const over = !this.state.recorded && runOver(this.history.live, this.state.liveMetadata);
+    if (playing && (frames !== this.history.live || over) && cursor === frames.length - 1)
       this.hooks.playback(false);
 
     const status = this.state.recorded
       ? "RECORDING"
       : !this.state.connected
         ? "OFFLINE"
+        : over && cursor === frames.length - 1
+          ? "FINISHED"
         : !playing
           ? "PAUSED"
           : cursor < frames.length - 1

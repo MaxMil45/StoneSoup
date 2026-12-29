@@ -1,4 +1,4 @@
-import type { decode } from "./frame.ts";
+import type { decode, Metadata } from "./frame.ts";
 export type Frame = ReturnType<typeof decode>;
 
 // Allow for decoded JS arrays and objects as well as the wire payload.
@@ -50,6 +50,12 @@ export class HistoryBuffer {
     this.cursor = Math.max(0, this.frames.length - 1);
     this.playing = true;
   }
+}
+
+// True when a live run has ended and its last scan is here. A late viewer gets the scans after the metadata.
+export function runOver(live: Frame[], metadata: Metadata) {
+  const last = live.at(-1);
+  return metadata.status === "finished" && !!last && !(Number(metadata.tick) > last.seq);
 }
 
 // A contiguous run above the bound forms one event. Keep the highest ANIS.

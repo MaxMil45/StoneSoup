@@ -2,6 +2,7 @@
 
 import json
 import warnings
+from collections.abc import Collection
 from pathlib import Path
 
 from stonesoup.types.track import Track
@@ -57,7 +58,7 @@ def record(tracker, path, **options):
 
     Takes the options of ``monitor()`` that describe the run (``truths``, ``compare``, ``name`` and so on). There is
     no server and no pacing. The viewer opens at most 1,600 scans or 32 MiB, so a longer run continues in
-    ``run-2.ssr``, ``run-3.ssr`` and so on.
+    ``run-2.ssr``, ``run-3.ssr`` and so on. ``tracker`` may also be a finished track or a collection of them.
     """
     from .monitor import _settings, _source
 
@@ -73,6 +74,19 @@ def record(tracker, path, **options):
     return recorder.paths
 
 
+def as_tracker(source):
+    """``source`` itself, or a Replay when it is a finished Track or a collection of them, such as ``tracker.tracks``."""
+    if isinstance(source, Track):
+        return Replay([source])
+    if not isinstance(source, Collection) or not any(isinstance(item, Track) for item in source):
+        return source
+    tracks = list(source)
+    for item in tracks:
+        if not isinstance(item, Track):
+            raise TypeError(f"Expected only tracks, but this collection also has a {type(item).__name__}")
+    return Replay(tracks)
+
+
 class Replay:
     """Play finished tracks back scan by scan, for ``monitor()``, ``record()`` and ``score()``.
 
@@ -82,7 +96,7 @@ class Replay:
     """
 
     def __init__(self, tracks):
-        self.tracks = list(tracks)
+        self.tracks = [tracks] if isinstance(tracks, Track) else list(tracks)
         self.times = sorted({s.timestamp for t in self.tracks for s in t.states if s.timestamp is not None})
         self.shown = {}
         self.position = [0] * len(self.tracks)
