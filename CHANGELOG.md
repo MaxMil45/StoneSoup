@@ -4,6 +4,21 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- `monitor()`, `record()` and `score()` accept a run that is already over: a `Track`, or a set or list of them such as `tracker.tracks`. They used to stop with an error such as "cannot unpack non-iterable GaussianStateUpdate object" unless the tracks were wrapped in `Replay()`. For such a run `monitor()` stays open until Ctrl+C or `handle.stop()` by default.
+- `truths` accepts a single `GroundTruthPath`, and a tracker may yield `(time, track)` with a single track.
+
+### Changed
+
+- The line under the verdict names the tracker as you did with `name`. It used to say "EKF" for every tracker of `monitor()`.
+- Something that is not a tracker, such as a function that was not called, is refused before the viewer starts, and a tracker that yields something other than `(time, tracks)` is told so.
+
+### Fixed
+
+- Play at the end of a finished live run starts it again. It used to do nothing. The status then says "FINISHED" instead of "LIVE".
+- A second tracker compared with finished tracks is refused. It used to get empty scans without a word.
+
 ## [0.4.0] - 2026-12-28
 
 ### Added

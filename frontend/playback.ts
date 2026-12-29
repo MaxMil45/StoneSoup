@@ -1,5 +1,6 @@
 import { button, el, keyTaken, slider } from "./dom.ts";
 import { showSource } from "./metadata.ts";
+import { runOver } from "./history.ts";
 import { cancelPendingLoad } from "./session.ts";
 import { history, state } from "./state.ts";
 
@@ -15,9 +16,9 @@ export function playback(on: boolean) {
   el("pause").ariaLabel = on ? "Pause" : "Play";
 }
 
-// The play button. At the end of a recording there is nothing left to play, so it starts again.
+// The play button. At the end of a recording or a finished run there is nothing left to play, so it starts again.
 export function togglePlay() {
-  if (!history.playing && state.recorded && history.cursor >= history.frames.length - 1) seek(0);
+  if (!history.playing && (state.recorded || !state.connected || runOver(history.live, state.liveMetadata)) && history.cursor >= history.frames.length - 1) seek(0);
   playback(!history.playing);
 }
 

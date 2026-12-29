@@ -1,4 +1,5 @@
 """record(), score(), Replay and monte_carlo() need no viewer."""
+import time
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -13,7 +14,7 @@ from stonesoup.types.state import GaussianState
 from stonesoup.types.track import Track
 from stonesoup.updater.kalman import KalmanUpdater
 
-from stonesoup_webgpu import Replay, monte_carlo, record, recording, score
+from stonesoup_webgpu import Replay, monitor, monte_carlo, record, recording, score
 from stonesoup_webgpu.reader import open_session
 
 START = datetime(2026, 1, 1)
@@ -93,3 +94,71 @@ def test_finished_tracks_replay_with_the_scores_of_the_live_run():
     assert again.nis.ratio == pytest.approx(live.nis.ratio)
     first, second = score(Replay(tracks), compare=Replay(tracks), compare_name="Same")
     assert first.nis == second.nis and second.name == "Same"
+
+
+def finished(seed=0, **options):
+    tracker, (truth,) = run(seed, **options)
+    *_, (_, tracks) = tracker
+    return next(iter(tracks)), truth
+
+
+def test_finished_tracks_need_no_wrapper(tmp_path):
+    track, truth = finished()
+    wrapped = score(Replay([track]), [truth])
+    for tracks in (track, [track], {track}, (track,), Replay(track)):
+        result = score(tracks, truth)
+        assert result.nis == wrapped.nis and result.rmse == wrapped.rmse and result.scans == 41
+    other = finished(1)[0]
+    assert [side.scans for side in score(track, compare={other})] == [41, 41]
+    path, = record(track, tmp_path / "run.ssr", truths=truth, name="Mine")
+    frames, info = open_session(path.read_bytes())
+    assert len(frames) == 41 and info["filter_labels"] == {"1": "Mine"}
+
+
+def test_a_tracker_may_yield_one_track():
+    tracker, truths = run()
+    assert score((time, next(iter(tracks))) for time, tracks in tracker).nis == score(run()[0]).nis
+
+
+def test_finished_tracks_stay_open_for_a_viewer_until_stopped(capsys):
+    track, _ = finished(scans=3)
+    handle = monitor(track, port=0, rate_hz=1000, block=False)
+    for _ in range(100):
+        if handle._info.get("status") == "finished":
+            break
+        time.sleep(0.05)
+    assert handle._info["status"] == "finished" and handle.running
+    handle.stop()
+    assert not handle.running and "until stop()" in capsys.readouterr().out
+    handle = monitor(track, port=0, rate_hz=1000, block=False, linger=False)
+    handle._thread.join(5)
+    assert not handle.running
+
+
+def test_an_empty_run_is_not_an_error():
+    for source in ([], set(), iter(()), Track()):
+        assert score(source).nis.verdict == "not scored"
+
+
+@pytest.mark.parametrize("source, words", [
+    (lambda: None, r"Call it: <lambda>\(\)"),
+    (KalmanPredictor(MOTION), "not KalmanPredictor"),
+    (KalmanPredictor, "not KalmanPredictor"),
+    (None, "not NoneType"),
+])
+def test_something_that_is_no_tracker_is_refused_before_a_server_starts(source, words, capsys):
+    with pytest.raises(TypeError, match=words):
+        monitor(source, port=0)
+    assert "Viewer" not in capsys.readouterr().out
+
+
+def test_wrong_scans_and_mixed_collections_are_explained():
+    track = finished(scans=2)[0]
+    with pytest.raises(TypeError, match="yielded a set"):
+        score(iter([{track}]))
+    with pytest.raises(TypeError, match="starts with a float"):
+        score(iter([(1.0, {track})]))
+    with pytest.raises(TypeError, match="also has a int"):
+        score([track, 3])
+    with pytest.raises(TypeError, match="Compare them with finished tracks"):
+        score(track, compare=run()[0])

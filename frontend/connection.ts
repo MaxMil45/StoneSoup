@@ -3,6 +3,7 @@ import { decode } from "./frame.ts";
 import { type Frame } from "./history.ts";
 import { mergeLabels, showSource } from "./metadata.ts";
 import { LiveDecodeTracker } from "./recording.ts";
+import { playback } from "./playback.ts";
 import { history, state } from "./state.ts";
 import { clean } from "./text.ts";
 import { yieldToLive } from "./tour.ts";
@@ -56,6 +57,7 @@ export function connect() {
         if (typeof data.session_id === "string") {
           if (session && session !== data.session_id) {
             history.restart(joined);
+            playback(history.playing); // A new run is followed again, also after one that was over.
             state.autoFit = true;
             slider.max = String(Math.max(0, history.frames.length - 1));
           }
@@ -83,7 +85,7 @@ export function connect() {
   ws.onclose = (event) => {
     state.connected = false;
     const reason = clean(event.reason, 120);
-    if (reason === "finished") ended = "The run finished. Scrub back through it, or save the session";
+    if (reason === "finished") ended = "The run finished. Play it again, scrub back through it, or save the session";
     else if (reason === "stopped") ended = "The monitor was stopped. Scrub back through the run, or save the session";
     else if (reason.startsWith("failed: ")) ended = "The tracker stopped with an error: " + reason.slice(8);
     if (!state.renderFailed && !state.recorded && !state.touring) {

@@ -32,7 +32,10 @@ from stonesoup_webgpu import monitor
 monitor(tracker)
 # or, with the true positions:       monitor(tracker, truths=ground_truth)
 # or two trackers, same detections:  monitor(tracker_a, compare=tracker_b)
+# or a run that is already over:     monitor(track), or a set or list of tracks
 ```
+
+The last form fits a loop of your own that fills a `Track`, as in Stone Soup's first tutorials. The scans take a moment to pass at 20 a second. After the last one, Play shows the run again from its start.
 
 States are `[x, vx, y, vy, z, vz]` or `[x, vx, y, vy]` in metres and m/s, Gaussian or particle. Everything stays on your computer. **Save session** or `record(tracker, "run.ssr")` writes a recording that anyone can open in a browser, and `print(score(tracker))` says in one line whether the filter is overconfident. `stonesoup-webgpu score run.ssr --check` does the same for a recording and fails when it is, for use in CI. When there is an alert, `print(try_fix(tracker))` reruns the tracker on the same detections with the change that the alert suggests, and says whether that explains it. It needs a tracker with a `detector`, as Stone Soup's own have, and not a generator like the example below. [All the options](https://github.com/MaxMil45/StoneSoup/blob/main/docs/monitor.md), including Jupyter, remote machines and how the scores are computed.
 

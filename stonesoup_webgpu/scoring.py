@@ -195,7 +195,7 @@ def score(tracker, truths=None, **options):
 
         assert score(tracker).nis.verdict == "consistent"
 
-    ``tracker`` may also be the path of a saved ``.ssr`` recording. A recording keeps the newest update of each
+    ``tracker`` may also be a finished track or a collection of them, or the path of a saved ``.ssr`` recording. A recording keeps the newest update of each
     track in a scan, as 32-bit numbers, and no ``sensor_id``, so there are no rows by sensor.
     """
     if isinstance(tracker, (str, Path)):
