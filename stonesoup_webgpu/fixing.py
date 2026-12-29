@@ -687,7 +687,7 @@ def _claims(count, before, after, error_before, error_after):
         return ["  The claimed position uncertainty can't be compared: no detection was used by a track in both runs."]
     lines = [
         f"  Claimed position uncertainty: {before:.3g} m before, {after:.3g} m after (one standard deviation, over the "
-        f"{count} track-scans where both runs used the same detection)."
+        f"{count} {'track-scan' if count == 1 else 'track-scans'} where both runs used the same detection)."
     ]
     if isnan(error_before):
         lines.append("  There is no truth to compare it with, so these figures don't show which run is closer.")
@@ -1185,7 +1185,9 @@ class _Study:
             result.reason += " It is relative to the other sensors, and theirs could be the clocks that are off."
         # The verdict rests on all these scans together, and the viewer's alert on up to ten updates of one track.
         if result.verdict == EXPLAINS and (left := len({i for i, _ in _alerts(frames) if first <= i <= last})):
-            result.reason += f" An alert is left on {left} of these {last - first + 1} scans."
+            span = last - first + 1
+            where = "this 1 scan" if span == 1 else f"these {span} scans"
+            result.reason += f" An alert is left on {left} of {where}."
         return result
 
 

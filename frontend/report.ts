@@ -76,7 +76,8 @@ export function report(frames: Frame[], meta: Metadata) {
     escape(meta.scenario ?? "Unknown source") +
     " - " +
     frames.length +
-    " scans</p><p>Plots follow scan order. Orange lines show reference bounds. Legacy NEES assumes six dimensions. Gates can bias the sample. Regularised scores are approximate.</p>";
+    (frames.length === 1 ? " scan" : " scans") +
+    "</p><p>Plots follow scan order. Orange lines show reference bounds. Legacy NEES assumes six dimensions. Gates can bias the sample. Regularised scores are approximate.</p>";
   const groups = new Map<
     string,
     {
