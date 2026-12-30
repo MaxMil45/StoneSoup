@@ -1,9 +1,20 @@
 name: CI
 on:
   push:
-    branches: ["**"]  # Tags are checked by release.yml, which calls this workflow.
+    branches: [main]  # Other branches are checked by their pull request, and tags by release.yml, which calls this.
   pull_request:
   workflow_call:
+  workflow_dispatch:  # For a branch without a pull request.
+
+# A newer push replaces the run of an older one. A release is never stopped midway.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  # pytest runs one process for each core, so the maths libraries get one thread each.
+  OPENBLAS_NUM_THREADS: 1
+  OMP_NUM_THREADS: 1
 
 jobs:
   lint:
@@ -63,7 +74,7 @@ jobs:
       - run: npm run test:coverage
         working-directory: frontend
       - run: python scripts/check_radar.py
-      - run: pytest --cov=stonesoup_webgpu --cov-report=term-missing
+      - run: pytest -n auto --dist worksteal --cov=stonesoup_webgpu --cov-report=term-missing
 
   # Minimum and latest supported Python and Stone Soup on Linux, plus representative
   # Windows and macOS runs (verify already covers Linux + Python 3.11 + latest Stone Soup).
@@ -99,7 +110,7 @@ jobs:
       - name: Print tested versions
         run: python -c "import sys, importlib.metadata as m; print('Python', sys.version.split()[0], 'stonesoup', m.version('stonesoup'))"
       - run: python examples/seeded.py --record demo.ssr
-      - run: pytest
+      - run: pytest -n auto --dist worksteal
 
   smoke:
     runs-on: ubuntu-latest

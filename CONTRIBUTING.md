@@ -38,7 +38,7 @@ Run all four before you open a pull request. CI runs the same ones.
 
 | Where | Command | What it covers |
 |---|---|---|
-| repository root | `pytest` | the producer, the monitor, the wire formats and the pinned packet hashes (`--cov=stonesoup_webgpu` reports coverage) |
+| repository root | `pytest` | the producer, the monitor, the wire formats and the pinned packet hashes (`-n auto` runs them on every core, as CI does, and `--cov=stonesoup_webgpu` reports coverage) |
 | repository root | `ruff check stonesoup_webgpu tests`, `ruff format --check stonesoup_webgpu`, `mypy stonesoup_webgpu` | Python lint, formatting and static type checks (after `pip install -e ".[test,lint]"`) |
 | `frontend` | `npm run lint` | ESLint on top of strict TypeScript |
 | `frontend` | `npm run build` | `tsc --noEmit`, then the production bundle |

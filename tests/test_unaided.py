@@ -195,11 +195,14 @@ def test_a_sensor_that_saw_nothing_in_the_stretch_has_no_change_to_judge():
 
 def test_truth_finds_the_sensor_whose_clock_is_off():
     # The alert starts with a scan of the sensor whose clock is right.
-    make_ = lambda: make("late, 2 sensors", TUNE[2], 10022)  # noqa: E731
-    fix = study(*make_()).judge(None)
+    fix = study(*make("late, 2 sensors", TUNE[2], 10022)).judge(None)
     assert (fix.verdict, fix.cause, fix.sensor) == (EXPLAINS, "clock", "one"), fix
     assert fix.change.size[0] == pytest.approx(0.75, abs=0.1) and fix.errors[1] < fix.errors[0] / 2
-    assert study(make_()[0]).judge(None).verdict == UNSURE
+
+
+def test_without_truth_the_sensor_whose_clock_is_off_is_not_named():
+    # The same trial as above, on its own so that the two can run side by side.
+    assert study(make("late, 2 sensors", TUNE[2], 10022)[0]).judge(None).verdict == UNSURE
 
 
 def test_the_lead_counts_no_change_and_leaves_out_what_was_not_tried(staged):
