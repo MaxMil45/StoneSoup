@@ -104,6 +104,7 @@ monitor(before, compare=after, truths=truth, name="Before", compare_name="After"
 ```text
 Harbour radar, likely cause 'bearing': this fix explains it
   With this change to the bearing offset the misses match the claims, and it fits better than the others: -10.1 deg (95% -10.8 to -9.45) from scan 14. An alert is left on 2 of these 35 scans.
+  How often this check is right was measured on simulated data only.
   Whole run          before                after
   NIS/DOF            6.54 overconfident    1.05 consistent
   Alerts             63.1%                 4.2%

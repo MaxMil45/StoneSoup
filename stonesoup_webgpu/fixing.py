@@ -655,6 +655,7 @@ class Fix:
         if self.cause and self.searched:
             cause = f"cause '{self.cause}' found by trying each change, not named by the viewer"
         lines = [f"{self.before.name}, {cause}: {self.verdict}", f"  {self.reason}"]
+        lines.append("  How often this check is right was measured on simulated data only.")
         rows = [
             ("NIS/DOF", lambda s: f"{s.nis.ratio:.2f} {s.nis.verdict}"),
             ("Alerts", lambda s: f"{s.alert_rate:.1%}"),
