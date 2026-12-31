@@ -65,6 +65,7 @@ def test_fix_passed_to_record_round_trips_in_ssr2(tmp_path):
 
 def test_position_change_matches_truth_across_reordered_tracks():
     from types import SimpleNamespace as Row
+
     from scripts.audit_recordings import position_change
 
     def side(points):
