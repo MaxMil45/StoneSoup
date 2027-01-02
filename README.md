@@ -128,7 +128,7 @@ Phone and tablet layouts were checked at 360 × 640, 390 × 844, 844 × 390 and 
 
 <a id="in-jupyter"></a><a id="live-mode"></a><a id="radar-comparison"></a><a id="state-consistency"></a><a id="review-a-track"></a><a id="run-locally"></a>
 
-- [Guided examples](https://maxmil45.github.io/StoneSoup/docs/gallery.html): links to chosen moments in the recordings, and [the sample recordings](https://github.com/MaxMil45/StoneSoup/blob/main/docs/samples.md) with their numbers.
+- [Guided examples](https://maxmil45.github.io/StoneSoup/docs/gallery.html): links to chosen moments in the recordings, [the sample recordings](https://github.com/MaxMil45/StoneSoup/blob/main/docs/samples.md) with their numbers, and [worked examples in a notebook](https://github.com/MaxMil45/StoneSoup/blob/main/examples/notebook.ipynb) using `show(tracks)` and `show(fix)` on real ships and aircraft.
 - [Monitoring a Stone Soup tracker](https://github.com/MaxMil45/StoneSoup/blob/main/docs/monitor.md): every option, comparing two trackers, Jupyter, remote machines.
 - [Using the viewer](https://github.com/MaxMil45/StoneSoup/blob/main/docs/viewer.md): controls, readouts, sharing a session as a link, offline use, how NEES and ANEES are computed.
 - [Running the demos](https://github.com/MaxMil45/StoneSoup/blob/main/docs/demos.md): the bundled simulations, live mode, the radar comparison and live aircraft from ADS-B.

@@ -159,6 +159,12 @@ def _document(recording: bytes | None = None, *, title: str | None = None) -> st
 
 
 class _HostedViewer:
+    def __repr__(self) -> str:
+        return (
+            "Bundled viewer assets were not found, so this recording was not embedded. Install a published wheel "
+            "or run python scripts/stage_viewer.py, then run this cell again."
+        )
+
     def _repr_html_(self):
         return (
             "<p>Bundled viewer assets were not found, so this recording was not embedded. "
@@ -178,14 +184,23 @@ class ReplayView:
     title: str = "Stone Soup recording"
     frames: int = 0
 
+    def __repr__(self) -> str:
+        scans = "1 scan" if self.frames == 1 else f"{self.frames} scans"
+        return (
+            f"Stone Soup replay ({self.title}, {scans}). "
+            "To view the interactive player, trust this notebook or run this cell again."
+        )
+
     def _repr_html_(self) -> str:
         safe_title = html.escape(self.title, quote=True)
         safe_srcdoc = html.escape(self.viewer, quote=True)
+        fallback = html.escape(repr(self))
         return (
             f'<iframe title="{safe_title}" sandbox="allow-scripts allow-downloads" '
             f'srcdoc="{safe_srcdoc}" width="100%" height="{self.height}" '
             'style="width:100%;height:'
-            f'{self.height}px;border:1px solid rgba(128,128,128,0.3);border-radius:6px;display:block"></iframe>'
+            f'{self.height}px;border:1px solid rgba(128,128,128,0.3);border-radius:6px;display:block">'
+            f"{fallback}</iframe>"
         )
 
     def save(self, path: str | Path) -> Path:

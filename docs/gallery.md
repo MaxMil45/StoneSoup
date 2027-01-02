@@ -8,6 +8,8 @@ Three to start with:
 - [A bug in the timestamps](../?recording=samples/latency.ssr&frame=92&tracker=a): every scan is stamped a little late, and the alert finds it.
 - [A real aircraft turning towards Heathrow](../?recording=samples/approach.ssr&frame=25&tracker=a): the largest surprise in the recording's turns.
 
+For a runnable end-to-end walkthrough on real ships and aircraft with `score()`, `try_fix()`, `show(tracks)` and `show(fix)`, see [examples/notebook.ipynb](https://github.com/MaxMil45/StoneSoup/blob/main/examples/notebook.ipynb) and [examples/semi_real.py](https://github.com/MaxMil45/StoneSoup/blob/main/examples/semi_real.py).
+
 ## All the examples
 
 1. [A linear model and an unmodelled turn](#1-a-linear-model-and-an-unmodelled-turn)
