@@ -228,7 +228,7 @@ try {
   await page.click("#ukf");
   await page.waitForFunction(() => document.querySelector("#pick").options.length === 0);
   await page.locator("input[type=range]").fill("100");
-  await page.waitForFunction(() => document.querySelector("#state").textContent.includes("Tracker B"));
+  await page.waitForFunction(() => document.querySelector("#state").textContent.includes("High Q"));
   await page.click("#ekf");
   // Wrap one synthetic demo packet in SSR2 with stale scores and an untrusted label.
   const sample = readFileSync("../examples/turn.ssr");
@@ -819,11 +819,11 @@ try {
     // It plays by itself up to the alert.
     await intro.waitForFunction(() => document.querySelector("#tourTitle").textContent === "Sure to 6 m, wrong by 38 m", null, { timeout: 60000 });
     await intro.waitForFunction(() => document.querySelector("#time").textContent === "35.00 s", null, { timeout: 60000 });
-    assert.match(await intro.textContent("#state"), /Tracker A.*ANIS over limit/);
+    assert.match(await intro.textContent("#state"), /Constant velocity.*ANIS over limit/);
     await intro.waitForFunction(() => /5\.8 m.*38\.1 m/.test(document.querySelector("#tourBars").textContent));
     await intro.click(primary);
     assert.equal(await intro.textContent("#tourTitle"), "Same measurements, honest answer");
-    await intro.waitForFunction(() => /Tracker B.*ANIS within limit/.test(document.querySelector("#state").textContent));
+    await intro.waitForFunction(() => /Turn-aware.*ANIS within limit/.test(document.querySelector("#state").textContent));
     assert.equal(await intro.textContent("#time"), "35.00 s");
     await intro.focus(primary);
     await intro.keyboard.press("Enter");

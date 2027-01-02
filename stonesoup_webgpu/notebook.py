@@ -9,10 +9,14 @@ import os
 import re
 import secrets
 import struct
+import sys
+import tempfile
 import warnings
 from base64 import b64encode
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from .viewer import has_bundled_viewer, read_recording, viewer_dir
 
@@ -24,6 +28,35 @@ MAX_INLINE_BYTES = 8 * 1024 * 1024
 
 _STYLE_CLOSE = re.compile(r"</style", re.IGNORECASE)
 _TITLE_TAG = re.compile(r"<title>.*?</title>", re.DOTALL | re.IGNORECASE)
+_RECORD_OPTIONS = frozenset(
+    {
+        "truths",
+        "name",
+        "compare",
+        "compare_name",
+        "truth_gate",
+        "coast",
+        "label",
+        "attribution",
+        "scene_metrics",
+        "gospa_cutoff",
+        "gospa_order",
+        "origin",
+        "extensions",
+        "detections",
+        "story",
+        "overlays",
+        "position_mapping",
+        "velocity_mapping",
+        "strict",
+        "fix",
+    }
+)
+_LIVE_TRACKER_MESSAGE = (
+    "show() does not run a live or unfinished tracker. "
+    "Use monitor(tracker) to watch it live, record(tracker, 'run.ssr') to save it first, "
+    "or pass finished tracks such as tracker.tracks."
+)
 
 
 def _validate_recording(data: bytes) -> tuple[int, dict]:
@@ -162,10 +195,84 @@ class ReplayView:
         return target
 
 
-def _resolve_source(source) -> tuple[bytes, Path | None, str]:
-    from .monitor import MonitorHandle
+def _loaded_type(module_name: str, attr_name: str):
+    """Return a class from an already-imported module without pulling in heavy dependencies."""
+    module = sys.modules.get(module_name)
+    return getattr(module, attr_name, None) if module is not None else None
 
-    if isinstance(source, MonitorHandle):
+
+def _is_live_tracker(source: object) -> bool:
+    return (
+        isinstance(source, Iterator)
+        or callable(source)
+        or hasattr(source, "update_tracker")
+        or hasattr(source, "detector")
+    )
+
+
+def _to_replay(source: object, *, role: str = "tracks"):
+    """Convert a finished Track, collection of Tracks, or Replay into a Replay.
+
+    Returns ``None`` for unrelated values that are not tracks or live trackers.
+    """
+    replay_cls = _loaded_type("stonesoup_webgpu.recording", "Replay")
+    if replay_cls is not None and isinstance(source, replay_cls):
+        return source
+
+    track_cls = _loaded_type("stonesoup.types.track", "Track")
+    if track_cls is not None and isinstance(source, track_cls):
+        from .recording import as_tracker
+
+        return as_tracker(source)
+
+    if isinstance(source, Collection) and not isinstance(source, (str, bytes, bytearray, Mapping)):
+        items = list(source)
+        if not items:
+            raise ValueError(
+                f"No {role} to show. Pass a Track or a collection of tracks with at least one timestamped state."
+            )
+        if track_cls is not None and any(isinstance(item, track_cls) for item in items):
+            from .recording import as_tracker
+
+            return as_tracker(items)
+
+    if _is_live_tracker(source):
+        raise TypeError(_LIVE_TRACKER_MESSAGE)
+    return None
+
+
+def _record_to_bytes(source: object, options: dict[str, Any], *, empty_message: str) -> bytes:
+    """Serialize finished tracks or a Fix rerun with ``record()`` in a temporary directory."""
+    from .recording import record
+
+    with tempfile.TemporaryDirectory(prefix="stonesoup-show-") as tmpdir:
+        paths = record(source, Path(tmpdir) / "run.ssr", **options)
+        if not paths:
+            raise ValueError(empty_message)
+        if len(paths) > 1:
+            warnings.warn(
+                f"This run spans {len(paths)} recordings; showing only the first {MAX_FRAMES} scans. "
+                "Use record(tracks, 'run.ssr') to save every part.",
+                stacklevel=4,
+            )
+        return paths[0].read_bytes()
+
+
+def _resolve_source(source: object, options: dict[str, Any]) -> tuple[bytes, Path | None, str]:
+    unknown = sorted(set(options) - _RECORD_OPTIONS)
+    if unknown:
+        raise TypeError(f"show() got unexpected keyword argument(s): {', '.join(unknown)}")
+
+    if isinstance(source, (str, os.PathLike)):
+        if options:
+            raise TypeError("Recording options only apply to finished tracks or a Fix, not a saved recording.")
+        path = Path(source)
+        return read_recording(path), path, f'show("{path}", save="replay.html") or `stonesoup-webgpu export "{path}"`'
+
+    handle_cls = _loaded_type("stonesoup_webgpu.monitor", "MonitorHandle")
+    if handle_cls is not None and isinstance(source, handle_cls):
+        if options:
+            raise TypeError("Recording options only apply to finished tracks or a Fix, not a MonitorHandle.")
         if source.running:
             raise ValueError(
                 "Monitor is still running. Call handle.wait() or handle.stop(), or use handle.show() for the live view."
@@ -186,13 +293,57 @@ def _resolve_source(source) -> tuple[bytes, Path | None, str]:
                 stacklevel=3,
             )
         path = paths[0]
-        return read_recording(path), path, str(path)
+        return (
+            read_recording(path),
+            path,
+            f'show("{path}", save="replay.html") or `stonesoup-webgpu export "{path}"`',
+        )
 
-    if isinstance(source, (str, os.PathLike)):
-        path = Path(source)
-        return read_recording(path), path, str(path)
+    fix_cls = _loaded_type("stonesoup_webgpu.fixing", "Fix")
+    if fix_cls is not None and isinstance(source, fix_cls):
+        if options.get("compare") is not None or options.get("fix") is not None:
+            raise ValueError("A Fix already holds its own runs and metadata; do not pass compare or fix.")
+        tracks = getattr(source, "_tracks", ())
+        if not tracks:
+            raise ValueError("This Fix has no recorded run to show.")
+        if len(tracks) < 2:
+            from .fixing import _Rerun
 
-    raise TypeError(f"Expected a recording path or a recorded MonitorHandle, not {type(source).__name__}.")
+            warnings.warn("No change was made for this Fix, so showing only the original run.", stacklevel=3)
+            run = _Rerun(*tracks[0])
+            default_name = (getattr(getattr(source, "before", None), "name", "") or "").strip() or "Before"
+            record_opts: dict[str, Any] = {"name": default_name, **options, "fix": source}
+        else:
+            run, after = source.replays
+            record_opts = {"name": "Before", "compare_name": "After", **options, "compare": after, "fix": source}
+        data = _record_to_bytes(
+            run,
+            record_opts,
+            empty_message="No scans to show: this Fix has no recorded scans.",
+        )
+        return data, None, 'show(fix, save="fix.html")'
+
+    replay = _to_replay(source)
+    if replay is not None:
+        record_opts = dict(options)
+        if record_opts.get("compare") is not None:
+            compare_replay = _to_replay(record_opts["compare"], role="tracks to compare")
+            if compare_replay is None:
+                raise TypeError(
+                    "Expected compare to be finished tracks (a Track, a collection of them, or a Replay), "
+                    f"not {type(record_opts['compare']).__name__}."
+                )
+            record_opts["compare"] = compare_replay
+        data = _record_to_bytes(
+            replay,
+            record_opts,
+            empty_message="No scans to show: the tracks have no timestamped states.",
+        )
+        return data, None, 'show(tracks, save="replay.html")'
+
+    raise TypeError(
+        f"Expected a recording path, a recorded MonitorHandle, finished tracks, or a Fix, not {type(source).__name__}."
+    )
 
 
 def _format_size(num_bytes: int) -> str:
@@ -206,25 +357,37 @@ def show(
     overwrite: bool = True,
     max_bytes: int = MAX_INLINE_BYTES,
     height: int = 560,
+    **options: Any,
 ):
     """Return a self-contained replay player for a notebook cell, or save it as one HTML file.
 
-    ``source`` is a path to an ``.ssr`` recording or a finished ``MonitorHandle`` started with
-    ``record="run.ssr"``. The notebook output embeds the bundled viewer and recording in a
-    sandboxed iframe with no network access, no server and no extra runtime dependency, so it
-    keeps working after the kernel stops and when the notebook is reopened.
+    ``source`` can be:
+
+    - a path to an ``.ssr`` recording;
+    - a finished ``MonitorHandle`` started with ``record="run.ssr"``;
+    - finished tracks: a ``Track``, a set or list of them such as ``tracker.tracks``, or a ``Replay``;
+    - a ``Fix`` returned by ``try_fix()``, shown as a comparison of the run before and after the
+      change (or only the original run when no change was made).
+
+    When ``source`` is finished tracks or a ``Fix``, recording options from ``record()`` such as
+    ``truths``, ``name``, ``compare``, ``compare_name``, ``position_mapping``, ``label`` and
+    ``story`` are passed through. Live or unfinished trackers are refused without running them.
+
+    The notebook output embeds the bundled viewer and recording in a sandboxed iframe with no
+    network access, no server and no extra runtime dependency, so it keeps working after the
+    kernel stops and when the notebook is reopened.
 
     To avoid bloating notebooks, recordings larger than ``max_bytes`` (default 8 MiB raw,
     about 10.8 MiB as HTML) are refused unless ``save`` is given, and recordings above 2 MiB
-    emit a warning. Pass ``save="run.html"`` (or run ``stonesoup-webgpu export run.ssr``) to
-    write a standalone HTML file up to the full 32 MiB recording limit.
+    emit a warning. Pass ``save="run.html"`` (or run ``stonesoup-webgpu export run.ssr`` for a
+    saved file) to write a standalone HTML file up to the full 32 MiB recording limit.
     """
     if isinstance(height, bool) or not isinstance(height, int) or height <= 0:
         raise ValueError("height must be a positive integer")
     if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
         raise ValueError("max_bytes must be a positive integer")
 
-    data, source_path, label = _resolve_source(source)
+    data, source_path, export_hint = _resolve_source(source, options)
     frames, metadata = _validate_recording(data)
     title = _clean_title(metadata)
 
@@ -242,7 +405,6 @@ def show(
     if not has_bundled_viewer():
         return _HostedViewer()
 
-    export_hint = f'show("{label}", save="replay.html") or `stonesoup-webgpu export "{label}"`'
     if len(data) > max_bytes:
         raise ValueError(
             f"Recording is {_format_size(len(data))}, above the {_format_size(max_bytes)} notebook limit. "

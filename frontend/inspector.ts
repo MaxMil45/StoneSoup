@@ -54,14 +54,17 @@ function choose(sigma: boolean) {
   state.revision++;
 }
 
+function pairName(i: number) {
+  const { filters } = state.recorded ? state.fileMetadata : state.liveMetadata;
+  const name = Array.isArray(filters) && filters[i];
+  return typeof name === "string" && name.trim() ? name : "";
+}
+
 let summaryMarkup = "";
 function trackerSummary(pair: NonNullable<Frame["pair"]>) {
-  const { filters } = state.recorded ? state.fileMetadata : state.liveMetadata;
   const withTruth = pair.some((side) => side.truth && side.tracks.length);
   const columns = pair.map(({ tracks, truth, scene }, i): [string, string][] => {
-    const name = Array.isArray(filters) && filters[i];
-    button(i ? "ukf" : "ekf").textContent =
-      typeof name === "string" && name.trim() ? name : "AB"[i];
+    button(i ? "ukf" : "ekf").textContent = pairName(i) || "AB"[i];
     const alerts = tracks.filter(t => t.flags & 1).length;
     const lines: [string, string][] = [["Alerts", alerts ? "\u26a0 " + alerts : "0"], ["Tracks", String(tracks.length)]];
     if (withTruth) {
@@ -316,7 +319,7 @@ export function inspect(frame: Frame) {
   pick.value = String(state.selected);
   const { text: score, isAlert } = describeAlert(t.flags);
   el("state").textContent =
-    (frame.pair ? "Tracker " + (state.ukf ? "B" : "A") : filterName(t.type, (state.recorded ? state.fileMetadata : state.liveMetadata).filter_labels)) +
+    (frame.pair ? pairName(state.ukf ? 1 : 0) || "Tracker " + (state.ukf ? "B" : "A") : filterName(t.type, (state.recorded ? state.fileMetadata : state.liveMetadata).filter_labels)) +
     " \u00b7 " + score.replace(/^[\u25cf\u25cb\u25cc]\s*/, "").replace(/(Over|Within) limit/, (m) => "ANIS " + m.toLowerCase());
   el("state").classList.toggle("warn", isAlert);
   const judged = verdict(t, !!actual);
