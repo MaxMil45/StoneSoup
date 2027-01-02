@@ -14,7 +14,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ### Changed
 
 - Public names in `stonesoup_webgpu/__init__.py` now load on first use (PEP 562), so `import stonesoup_webgpu` and `from stonesoup_webgpu import show` no longer import `scipy` or `stonesoup` upfront. Importing `stonesoup_webgpu.monitor` before or after `from stonesoup_webgpu import monitor` keeps the public `monitor()` function intact.
-
+- In a comparison, the line under the verdict names the tracker on show, such as "Before" or "After". It used to say "Tracker A" or "Tracker B" even when the two had names.
 - The line under the verdict names the tracker as you did with `name`. It used to say "EKF" for every tracker of `monitor()`.
 - Something that is not a tracker, such as a function that was not called, is refused before the viewer starts, and a tracker that yields something other than `(time, tracks)` is told so.
 

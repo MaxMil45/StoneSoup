@@ -133,3 +133,17 @@ def test_star_import_sibling_submodule_reload_and_pickle():
         """
     )
     assert result.stdout.strip() == "ok"
+
+
+def test_submodules_stay_available_as_attributes():
+    result = _run_fresh(
+        """
+        import stonesoup_webgpu as pkg
+
+        for name in ("detections", "diagnosis", "fixing", "notebook", "recording", "scoring", "stream", "viewer"):
+            assert name in dir(pkg)
+            assert getattr(pkg, name).__name__ == f"stonesoup_webgpu.{name}"
+        print("ok")
+        """
+    )
+    assert result.stdout.strip() == "ok"

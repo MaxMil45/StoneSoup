@@ -34,6 +34,9 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "viewer_dir": ("viewer", "viewer_dir"),
 }
 
+# Submodules that `import stonesoup_webgpu` has always made available as attributes.
+_SUBMODULES = frozenset({"detections", "diagnosis", "fixing", "notebook", "recording", "scoring", "stream", "viewer"})
+
 __all__ = [
     "monitor",
     "record",
@@ -63,6 +66,8 @@ class _LazyPackage(types.ModuleType):
 
 
 def __getattr__(name: str) -> Any:
+    if name in _SUBMODULES:
+        return importlib.import_module(f".{name}", __name__)
     target = _EXPORTS.get(name)
     if target is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -74,7 +79,7 @@ def __getattr__(name: str) -> Any:
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
+    return sorted(set(globals()) | set(__all__) | _SUBMODULES)
 
 
 sys.modules[__name__].__class__ = _LazyPackage
