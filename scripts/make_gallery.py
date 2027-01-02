@@ -341,6 +341,8 @@ Three to start with:
 
 {start_here()}
 
+For a runnable end-to-end walkthrough on real ships and aircraft with `score()`, `try_fix()`, `show(tracks)` and `show(fix)`, see [examples/notebook.ipynb](https://github.com/MaxMil45/StoneSoup/blob/main/examples/notebook.ipynb) and [examples/semi_real.py](https://github.com/MaxMil45/StoneSoup/blob/main/examples/semi_real.py).
+
 ## All the examples
 
 {contents(sections)}

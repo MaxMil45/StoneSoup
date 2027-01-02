@@ -2,7 +2,7 @@
 
 [Python API reference](api.html)
 
-[Open the viewer](../) or download [radar](../samples/radar.ssr), [comparison](../samples/compare.ssr) and [turn](../samples/turn.ssr) recordings. For Python examples install the wheel, then download the linked scripts into one directory.
+[Open the viewer](../) or download [radar](../samples/radar.ssr), [comparison](../samples/compare.ssr) and [turn](../samples/turn.ssr) recordings. For a step-by-step walkthrough on real ships and aircraft using `score()`, `try_fix()`, `show(tracks)` and `show(fix)`, open [examples/notebook.ipynb](https://github.com/MaxMil45/StoneSoup/blob/main/examples/notebook.ipynb) (backed by [examples/semi_real.py](https://github.com/MaxMil45/StoneSoup/blob/main/examples/semi_real.py)). For Python examples install the wheel, then download the linked scripts into one directory.
 
 ## What you are looking at
 
