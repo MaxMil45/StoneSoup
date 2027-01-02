@@ -309,6 +309,7 @@ footer { border-top: 1px solid var(--line); padding-block: 10px; }
 #pause { min-width: 38px; }
 #previous, #next { font: 20px/1 var(--mono); color: var(--warn); padding: 6px 10px; }
 #live { color: var(--a); }
+#live:disabled { display: none; }
 .timeline { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .timeline input { height: 18px; }
 .timeline .lane { position: relative; height: 18px; min-width: 0; margin: 0 8px; padding: 0; overflow: hidden; background: var(--surface); border: 1px solid var(--line); }
@@ -359,7 +360,7 @@ footer { border-top: 1px solid var(--line); padding-block: 10px; }
   .tools { left: 0; right: 0; top: 0; max-width: none; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; padding: 8px 12px; scrollbar-width: none; }
   .tools button { flex: none; min-height: 38px; }
   #narration { left: 12px; bottom: 10px; width: calc(100% - 24px); }
-  #motion, #narration:has(#caption.active) #story p, #live:disabled { display: none; }
+  #motion, #narration:has(#caption.active) #story p { display: none; }
   #caption { gap: 6px; }
   #verdictBar { display: block; font-weight: 600; min-height: 38px; background: var(--surface); }
   #verdictBar.bad { color: var(--bad); border-color: var(--bad); }
@@ -392,6 +393,10 @@ footer { border-top: 1px solid var(--line); padding-block: 10px; }
   .help { display: none; }
   .def { inset: auto 16px 16px; top: auto; translate: none; width: auto; }
 }
+@media (max-width: 700px) {
+  header:has(#samples[hidden]) :is(#scenario, .spacer) { display: block; }
+  .touring header #scenario { display: none; }
+}
 @media (max-height: 500px) {
   aside#inspector { inset: 0 0 0 auto; width: min(360px, 92vw); height: auto; border-radius: 0; }
   #narration { max-width: 46%; }
@@ -404,4 +409,9 @@ footer { border-top: 1px solid var(--line); padding-block: 10px; }
   .timeline { order: 0; flex: 1; }
   #clock { flex: none; }
   .timeline .lane { display: none; }
+}
+@media (min-width: 701px) and (max-height: 500px) {
+  header :is(#scenario, .spacer) { display: block; }
+  .touring header #scenario { display: none; }
+  #samples { flex: 0 1 210px; width: 210px; }
 }

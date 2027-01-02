@@ -4,8 +4,8 @@ import { button, canvas, el, height, showScale } from "./dom.ts";
 import { ellipse2d, type Ellipse2D } from "./ellipse.ts";
 import { detectionMarks, noteDrawn } from "./detectionOverlay.ts";
 import { parseSensors } from "./sensors.ts";
-import { overlayLines, parseOverlays, style } from "./overlays.ts";
-import { graticule, graticuleStep, parseOrigin } from "./ground.ts";
+import { overlayLines, parseOverlays, style, type Line } from "./overlays.ts";
+import { graticule, graticuleStep, parseOrigin, type Origin } from "./ground.ts";
 import { type Frame } from "./history.ts";
 import { clean, isDemo, nameOf, trackLabels } from "./metadata.ts";
 import { createDomLabelMetrics, createLabelPlacer, firstInView, renderLabelTags, type LabelKind, type LabelSpec } from "./labels.ts";
@@ -29,13 +29,66 @@ export function createCanvas2DRenderer(): ViewerRenderer {
   }
   const placer = createLabelPlacer();
   let lastTags = "";
+  let dirty = true;
+  let lastFrame: Frame | undefined;
+  let lastCursor = -1;
+  let lastSelected = NaN;
+  let lastRange = NaN;
+  let lastTx = NaN, lastTy = NaN, lastTz = NaN;
+  let lastSx = NaN, lastSy = NaN;
+  let lastW = 0, lastH = 0, lastDpr = 0;
+  let lastTruth = state.showTruth, lastDetections = state.showDetections;
+  let lastTrails = state.trails, lastFollow = state.following;
+  let lastCvd = state.cvdPalette, lastTouring = state.touring;
+  let lastLabelChoice = state.labelChoice;
+  let lastLight = false;
+  let lastMeta: unknown;
+  let rawOrigin: unknown, cachedOrigin: Origin | undefined;
+  let rawOverlay: unknown, cachedOverlays: Line[] = [];
+  let rawSensors: unknown, cachedSensors: ReturnType<typeof parseSensors> = [];
 
   return {
-    render(frame: Frame | undefined) {
+    render(frame: Frame | undefined, _now: number, forceScene: boolean) {
+      if (forceScene) dirty = true;
       const w = canvas.clientWidth,
         h = canvas.clientHeight,
         dpr = devicePixelRatio || 1;
       if (!w || !h) return;
+
+      const light = typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: light)").matches;
+      const meta = state.recorded ? state.fileMetadata : state.liveMetadata;
+      const focus = frame?.tracks.find((t) => t.id === state.selected);
+      if (state.following && focus && (frame !== lastFrame || state.following !== lastFollow || state.selected !== lastSelected)) {
+        cam.target = pos(focus.mean);
+      }
+
+      if (
+        !dirty &&
+        frame === lastFrame &&
+        history.cursor === lastCursor &&
+        state.selected === lastSelected &&
+        cam.range === lastRange &&
+        cam.target[0] === lastTx &&
+        cam.target[1] === lastTy &&
+        cam.target[2] === lastTz &&
+        cam.shift[0] === lastSx &&
+        cam.shift[1] === lastSy &&
+        w === lastW &&
+        h === lastH &&
+        dpr === lastDpr &&
+        state.showTruth === lastTruth &&
+        state.showDetections === lastDetections &&
+        state.trails === lastTrails &&
+        state.following === lastFollow &&
+        state.cvdPalette === lastCvd &&
+        state.touring === lastTouring &&
+        state.labelChoice === lastLabelChoice &&
+        light === lastLight &&
+        meta === lastMeta
+      ) {
+        return;
+      }
+
       const pw = Math.round(w * dpr),
         ph = Math.round(h * dpr);
       if (canvas.width !== pw || canvas.height !== ph) {
@@ -43,8 +96,6 @@ export function createCanvas2DRenderer(): ViewerRenderer {
         canvas.height = ph;
       }
 
-      const focus = frame?.tracks.find((t) => t.id === state.selected);
-      if (state.following && focus) cam.target = pos(focus.mean);
       // Top-down East/North basis so drag/keyboard pan and zoom work naturally.
       cam.right = [1, 0, 0];
       cam.up = [0, 1, 0];
@@ -57,7 +108,6 @@ export function createCanvas2DRenderer(): ViewerRenderer {
       const toX = (east: number) => cx + (east - cam.target[0]) * scale;
       const toY = (north: number) => cy - (north - cam.target[1]) * scale;
 
-      const light = typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: light)").matches;
       const bg = light ? "#f3f7fa" : "#08121c";
       const gridColor = light ? "rgba(36, 66, 86, 0.14)" : "rgba(64, 155, 196, 0.18)";
       const axisColor = light ? "rgba(36, 66, 86, 0.35)" : "rgba(102, 230, 218, 0.35)";
@@ -118,9 +168,14 @@ export function createCanvas2DRenderer(): ViewerRenderer {
       ctx.lineTo(w, toY(0));
       ctx.stroke();
 
-      // Optional lat/lon graticule when metadata has origin.
-      const meta = state.recorded ? state.fileMetadata : state.liveMetadata;
-      const origin = parseOrigin(meta.origin);
+      // Cache parsed origin, overlays and sensors while metadata stays the same.
+      const nextOrigin = meta.origin;
+      const originChanged = nextOrigin !== rawOrigin;
+      if (originChanged) {
+        rawOrigin = nextOrigin;
+        cachedOrigin = parseOrigin(rawOrigin);
+      }
+      const origin = cachedOrigin;
       const labelSpecs: LabelSpec[] = [];
       const addLabel = (key: string, text: string, x: number, y: number, ox = 0, oy = 0, cls: LabelKind = "track", priority = 0, color?: string) =>
         labelSpecs.push({ key, text, x, y, ox, oy, cls, priority, color });
@@ -146,7 +201,11 @@ export function createCanvas2DRenderer(): ViewerRenderer {
       }
 
       // Overlays under the tracks: runways heaviest, the coast in its own hue.
-      overlayLines(parseOverlays(meta.overlays, origin), origin).forEach(({ kind, name, xy }, oi) => {
+      if (originChanged || meta.overlays !== rawOverlay) {
+        rawOverlay = meta.overlays;
+        cachedOverlays = overlayLines(parseOverlays(rawOverlay, origin), origin);
+      }
+      cachedOverlays.forEach(({ kind, name, xy }, oi) => {
         const { rgb, alpha, width } = style[kind];
         ctx.strokeStyle = `rgba(${rgb.map((v) => Math.round(v * 255 * (light ? 0.55 : 1)))},${alpha})`;
         ctx.lineWidth = width;
@@ -160,7 +219,12 @@ export function createCanvas2DRenderer(): ViewerRenderer {
       ctx.lineWidth = 1;
 
       // Sensor markers: position only, so no coverage is drawn.
-      parseSensors(meta).forEach((sensor, si) => {
+      const nextSensors = meta.sensors ?? meta.measurement_model;
+      if (nextSensors !== rawSensors) {
+        rawSensors = nextSensors;
+        cachedSensors = parseSensors(meta);
+      }
+      cachedSensors.forEach((sensor, si) => {
         const sx = toX(sensor.x), sy = toY(sensor.y);
         ctx.strokeStyle = nominal;
         ctx.beginPath();
@@ -339,6 +403,28 @@ export function createCanvas2DRenderer(): ViewerRenderer {
         ? renderLabelTags(placer.place(labelSpecs, w, h, createDomLabelMetrics(tagsEl)))
         : (placer.reset(), "");
       if (markup !== lastTags) tagsEl.innerHTML = lastTags = markup;
+      dirty = false;
+      lastFrame = frame;
+      lastCursor = history.cursor;
+      lastSelected = state.selected;
+      lastRange = cam.range;
+      lastTx = cam.target[0];
+      lastTy = cam.target[1];
+      lastTz = cam.target[2];
+      lastSx = cam.shift[0];
+      lastSy = cam.shift[1];
+      lastW = w;
+      lastH = h;
+      lastDpr = dpr;
+      lastTruth = state.showTruth;
+      lastDetections = state.showDetections;
+      lastTrails = state.trails;
+      lastFollow = state.following;
+      lastCvd = state.cvdPalette;
+      lastTouring = state.touring;
+      lastLabelChoice = state.labelChoice;
+      lastLight = light;
+      lastMeta = meta;
     },
   };
 }

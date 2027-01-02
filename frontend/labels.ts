@@ -161,7 +161,25 @@ export function renderLabelTags(placed: PlacedLabel[]) {
 }
 
 // Measure with the computed CSS font and padding inside #tags so 150% text scaling fits accurately.
+// Styles and measured string widths are cached per #tags element to avoid creating a canvas and
+// forcing synchronous style recalculation on every rendered frame.
+const MAX_WIDTH_CACHE = 2048;
+type CachedMetrics = {
+  dpr: number;
+  width: number;
+  height: number;
+  metrics: LabelMetrics;
+};
+const metricsCache = new WeakMap<HTMLElement, CachedMetrics>();
+
 export function createDomLabelMetrics(tagsEl: HTMLElement): LabelMetrics {
+  const dpr = typeof devicePixelRatio === "number" ? devicePixelRatio : 1;
+  const cw = tagsEl.clientWidth;
+  const ch = tagsEl.clientHeight;
+  const cached = metricsCache.get(tagsEl);
+  if (cached && cached.dpr === dpr && cached.width === cw && cached.height === ch) {
+    return cached.metrics;
+  }
   const ctx = document.createElement("canvas").getContext("2d");
   if (!ctx) return defaultMetrics;
   const styles = new Map<LabelKind, { font: string; padX: number; h: number }>();
@@ -188,12 +206,25 @@ export function createDomLabelMetrics(tagsEl: HTMLElement): LabelMetrics {
   } finally {
     probe.remove();
   }
-  return {
+  const widthCache = new Map<string, number>();
+  let activeFont = "";
+  const metrics: LabelMetrics = {
     width: (text, cls) => {
+      const key = cls + "\0" + text;
+      const hit = widthCache.get(key);
+      if (hit !== undefined) return hit;
       const s = styles.get(cls)!;
-      ctx.font = s.font;
-      return Math.ceil(ctx.measureText(text).width) + s.padX;
+      if (activeFont !== s.font) {
+        ctx.font = s.font;
+        activeFont = s.font;
+      }
+      const value = Math.ceil(ctx.measureText(text).width) + s.padX;
+      if (widthCache.size >= MAX_WIDTH_CACHE) widthCache.clear();
+      widthCache.set(key, value);
+      return value;
     },
     height: (cls) => styles.get(cls)!.h,
   };
+  metricsCache.set(tagsEl, { dpr, width: cw, height: ch, metrics });
+  return metrics;
 }
