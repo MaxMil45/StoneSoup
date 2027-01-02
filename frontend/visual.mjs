@@ -34,13 +34,18 @@ try {
     canvas.style.width = "960px";
     canvas.style.height = "640px";
   });
+  // An unchanged scene is not redrawn, so change the size and back to make every capture a fresh drawing.
   const capture = async () =>
     Buffer.from(
       await page.evaluate(async () => {
-        await new Promise((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(resolve)),
-        );
-        return document.querySelector("canvas").toDataURL().split(",")[1];
+        const canvas = document.querySelector("canvas");
+        for (const width of ["961px", "960px"]) {
+          canvas.style.width = width;
+          await new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          );
+        }
+        return canvas.toDataURL().split(",")[1];
       }),
       "base64",
     );
