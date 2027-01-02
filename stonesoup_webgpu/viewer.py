@@ -120,12 +120,14 @@ def _score_files(parser, files, check):
     return int(check and failed)
 
 
-def _export_file(parser, source: Path, output: Path | None) -> int:
+def _export_file(parser, source: Path, output: Path | None, force: bool = False) -> int:
     from .notebook import show
 
     target = output if output is not None else source.with_suffix(".html")
     try:
-        saved = show(source, save=target)
+        saved = show(source, save=target, overwrite=force)
+    except FileExistsError:
+        parser.error(f"{target} already exists. Pass --force to overwrite it, or choose another path with -o.")
     except (OSError, ValueError, OverflowError) as exc:
         parser.error(str(exc))
     print(f"Wrote {saved} ({saved.stat().st_size:,} bytes)")
@@ -145,6 +147,7 @@ def cli():
     export = commands.add_parser("export", help="save a recording as one standalone HTML file")
     export.add_argument("file", type=Path)
     export.add_argument("-o", "--output", type=Path, default=None, help="output HTML path (default: FILE.html)")
+    export.add_argument("-f", "--force", action="store_true", help="overwrite an existing output file")
     judge = commands.add_parser("score", help="say whether the tracker in a recording is as good as it claims")
     judge.add_argument("files", type=Path, nargs="+", metavar="file")
     judge.add_argument(
@@ -154,7 +157,7 @@ def cli():
     if args.command == "score":
         raise SystemExit(_score_files(parser, args.files, args.check))
     if args.command == "export":
-        raise SystemExit(_export_file(parser, args.file, args.output))
+        raise SystemExit(_export_file(parser, args.file, args.output, args.force))
     try:
         viewer_dir()
         asyncio.run(_view(read_recording(args.file), args.port, not args.no_browser))

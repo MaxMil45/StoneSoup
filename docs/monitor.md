@@ -208,7 +208,7 @@ or from the command line:
 stonesoup-webgpu export radar.ssr -o radar.html
 ```
 
-Without `-o`, `export` writes next to the input with `.html`.
+Without `-o`, `export` writes next to the input with `.html`. It refuses to overwrite an existing file unless you pass `-f` or `--force`.
 
 **Size limits:** `show()` warns above 2 MiB of recording data (about 2.8 MiB as HTML) and refuses above 8 MiB (`max_bytes=...` overrides it), pointing to `save=` and `stonesoup-webgpu export` so a notebook does not grow unexpectedly. Measured standalone HTML sizes for the sample recordings:
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import html
 import json
 import os
@@ -202,6 +203,7 @@ def show(
     source: str | os.PathLike[str] | object,
     *,
     save: str | os.PathLike[str] | None = None,
+    overwrite: bool = True,
     max_bytes: int = MAX_INLINE_BYTES,
     height: int = 560,
 ):
@@ -230,8 +232,11 @@ def show(
         target = Path(save)
         if source_path is not None and target.resolve() == source_path.resolve():
             raise ValueError("Output HTML path must be different from the input recording")
+        if target.is_dir():
+            raise IsADirectoryError(errno.EISDIR, "This is a folder, not a file", str(target))
         viewer_dir()
-        target.write_text(_document(data, title=title), encoding="utf-8")
+        with target.open("w" if overwrite else "x", encoding="utf-8") as out:
+            out.write(_document(data, title=title))
         return target
 
     if not has_bundled_viewer():

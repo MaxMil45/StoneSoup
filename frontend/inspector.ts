@@ -317,7 +317,7 @@ export function inspect(frame: Frame) {
   const { text: score, isAlert } = describeAlert(t.flags);
   el("state").textContent =
     (frame.pair ? "Tracker " + (state.ukf ? "B" : "A") : filterName(t.type, (state.recorded ? state.fileMetadata : state.liveMetadata).filter_labels)) +
-    " \u00b7 " + score.replace(/(Over|Within) limit/, (m) => "ANIS " + m.toLowerCase());
+    " \u00b7 " + score.replace(/^[\u25cf\u25cb\u25cc]\s*/, "").replace(/(Over|Within) limit/, (m) => "ANIS " + m.toLowerCase());
   el("state").classList.toggle("warn", isAlert);
   const judged = verdict(t, !!actual);
   const [low, high] = band(t);

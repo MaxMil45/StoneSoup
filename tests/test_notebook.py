@@ -303,6 +303,31 @@ def test_cli_export_writes_standalone_html_and_guards_errors(tmp_path, capsys):
     assert _extract_embedded_bytes(out.read_text(encoding="utf-8")) == src.read_bytes()
     assert 'srcdoc="' not in out.read_text(encoding="utf-8")
 
+    # Refuses to overwrite an existing output file without --force.
+    out.write_text("KEEP ME", encoding="utf-8")
+    with patch.object(sys, "argv", ["stonesoup-webgpu", "export", str(src)]):
+        with pytest.raises(SystemExit) as exc:
+            viewer.cli()
+    assert exc.value.code == 2
+    assert "--force" in capsys.readouterr().err
+    assert out.read_text(encoding="utf-8") == "KEEP ME"
+
+    # Overwrites when --force is explicitly given.
+    with patch.object(sys, "argv", ["stonesoup-webgpu", "export", str(src), "--force"]):
+        with pytest.raises(SystemExit) as exc:
+            viewer.cli()
+    assert exc.value.code == 0
+    assert _extract_embedded_bytes(out.read_text(encoding="utf-8")) == src.read_bytes()
+
+    # Refuses a directory target cleanly.
+    folder = tmp_path / "dir_out"
+    folder.mkdir()
+    with patch.object(sys, "argv", ["stonesoup-webgpu", "export", str(src), "-o", str(folder)]):
+        with pytest.raises(SystemExit) as exc:
+            viewer.cli()
+    assert exc.value.code == 2
+    assert "folder" in capsys.readouterr().err
+
     with patch.object(sys, "argv", ["stonesoup-webgpu", "export", str(src), "-o", str(src)]):
         with pytest.raises(SystemExit) as exc:
             viewer.cli()

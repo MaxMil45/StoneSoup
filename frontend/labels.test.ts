@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { createLabelPlacer, firstInView, type PlacedLabel } from "./labels.ts";
+import { describe, expect, it, vi } from "vitest";
+import { createDomLabelMetrics, createLabelPlacer, firstInView, type PlacedLabel } from "./labels.ts";
 
 function overlaps(a: PlacedLabel, b: PlacedLabel) {
   return !(
@@ -142,5 +142,66 @@ describe("firstInView", () => {
     expect(x).toBe(2);
     expect(y).toBeCloseTo(2);
     expect(firstInView([[2, -10], [2, -1]], view, 200, 100)).toBeUndefined();
+  });
+});
+
+describe("DOM label metrics caching", () => {
+  it("reuses probed styles and measured widths until size or DPR changes", () => {
+    const measureText = vi.fn((text: string) => ({
+      width: text.length * 7,
+      fontBoundingBoxAscent: 9,
+      fontBoundingBoxDescent: 3,
+    }));
+    const ctx = { font: "", measureText };
+    const createElement = vi.fn((tag: string) => {
+      if (tag === "canvas") return { getContext: () => ctx };
+      return {
+        className: "",
+        style: { cssText: "" },
+        setAttribute: vi.fn(),
+        remove: vi.fn(),
+      };
+    });
+    const getComputedStyle = vi.fn(() => ({
+      fontWeight: "400",
+      fontSize: "12px",
+      fontFamily: "monospace",
+      lineHeight: "15",
+      getPropertyValue: () => "0px",
+    }));
+    const tagsEl = {
+      clientWidth: 800,
+      clientHeight: 600,
+      appendChild: vi.fn(),
+    } as unknown as HTMLElement;
+
+    vi.stubGlobal("document", { createElement });
+    vi.stubGlobal("getComputedStyle", getComputedStyle);
+    vi.stubGlobal("devicePixelRatio", 1);
+    try {
+      const m1 = createDomLabelMetrics(tagsEl);
+      const m2 = createDomLabelMetrics(tagsEl);
+      expect(m2).toBe(m1);
+      expect(createElement).toHaveBeenCalledTimes(2); // 1 canvas + 1 probe
+      expect(getComputedStyle).toHaveBeenCalledTimes(4);
+
+      const callsAfterProbe = measureText.mock.calls.length;
+      expect(m1.width("T-01", "track")).toBe(m1.width("T-01", "track"));
+      expect(measureText.mock.calls.length).toBe(callsAfterProbe + 1);
+
+      // Resize invalidates the cached probe.
+      (tagsEl as unknown as { clientWidth: number }).clientWidth = 900;
+      const m3 = createDomLabelMetrics(tagsEl);
+      expect(m3).not.toBe(m1);
+      expect(createElement).toHaveBeenCalledTimes(4);
+
+      // DPR change invalidates the cached probe.
+      vi.stubGlobal("devicePixelRatio", 2);
+      const m4 = createDomLabelMetrics(tagsEl);
+      expect(m4).not.toBe(m3);
+      expect(createElement).toHaveBeenCalledTimes(6);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

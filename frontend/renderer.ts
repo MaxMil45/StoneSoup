@@ -37,6 +37,7 @@ export async function createWebGPURenderer(
     screen = buffer(32, GPUBufferUsage.UNIFORM);
 
   const uniforms = new Float32Array(16);
+  const screenData = new Float32Array(8);
   let sceneDirty = true, lastYaw = NaN, lastPitch = NaN, lastRange = NaN,
     lastTarget = cam.target, lastWidth = 0, lastHeight = 0, lastTruth = state.showTruth, lastDetections = state.showDetections,
     lastTrails = state.trails, lastFollow = state.following;
@@ -184,9 +185,15 @@ export async function createWebGPURenderer(
         showScale(focal / cam.range);
         const { offset, gridChanged } = buildScene(frame, focus, w, h, eye, forward, focal);
         if (gridChanged) device.queue.writeBuffer(mesh, 0, lines, 0, scene.fixed);
-        device.queue.writeBuffer(screen, 0, new Float32Array([
-          canvas.width, canvas.height, 0.55 * dpr, 0, cam.origin[0], cam.origin[1], 0, scene.reach,
-        ]));
+        screenData[0] = canvas.width;
+        screenData[1] = canvas.height;
+        screenData[2] = 0.55 * dpr;
+        screenData[3] = 0;
+        screenData[4] = cam.origin[0];
+        screenData[5] = cam.origin[1];
+        screenData[6] = 0;
+        screenData[7] = scene.reach;
+        device.queue.writeBuffer(screen, 0, screenData);
         if (scene.lineSize > scene.fixed)
           device.queue.writeBuffer(mesh, scene.fixed * 4, lines, scene.fixed, scene.lineSize - scene.fixed);
         if (offset) device.queue.writeBuffer(data, 0, values, 0, offset);
