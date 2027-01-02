@@ -6,17 +6,19 @@ import re
 import struct
 import sys
 import warnings
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 import pytest
+from stonesoup.types.groundtruth import GroundTruthPath, GroundTruthState
 from stonesoup.types.state import GaussianState
 from stonesoup.types.track import Track
 from stonesoup_webgpu_codec import pack_recording
 
-from stonesoup_webgpu import monitor, show, viewer
+from stonesoup_webgpu import Replay, monitor, show, viewer
+from stonesoup_webgpu.fixing import EXPLAINS, HIDES, UNSURE, Fix
 from stonesoup_webgpu.notebook import (
     MAX_INLINE_BYTES,
     WARN_INLINE_BYTES,
@@ -24,6 +26,8 @@ from stonesoup_webgpu.notebook import (
     _document,
     _validate_recording,
 )
+from stonesoup_webgpu.reader import open_session
+from stonesoup_webgpu.scoring import Score
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GOLDEN = REPO_ROOT / "tests" / "fixtures" / "golden.ssr"
@@ -340,3 +344,323 @@ def test_cli_export_writes_standalone_html_and_guards_errors(tmp_path, capsys):
         with pytest.raises(SystemExit) as exc:
             viewer.cli()
     assert exc.value.code == 2
+
+
+def _make_track(track_id: str, times: list[datetime], *, dim: int = 4, offset: float = 0.0, name: str | None = None):
+    cov = np.diag([4.0, 1.0, 4.0, 1.0] if dim == 4 else [4.0, 1.0, 4.0, 1.0, 4.0, 1.0])
+    states = []
+    for k, stamp in enumerate(times):
+        vec = [offset + k * 2.0, 2.0, offset, 0.0] if dim == 4 else [offset + k * 2.0, 2.0, offset, 0.0, 10.0, 0.0]
+        states.append(GaussianState(vec, cov, stamp))
+    metadata = {"name": name} if name is not None else {}
+    return Track(states, id=track_id, init_metadata=metadata)
+
+
+def test_show_tracks_single_collection_replay_and_no_mutation(tmp_path):
+    start = datetime(2026, 1, 1)
+    t1 = _make_track("t1", [start], dim=4)
+    single_view = show(t1, name="Single state")
+    assert isinstance(single_view, ReplayView)
+    assert single_view.frames == 1
+    assert single_view.title == "Single state \u00b7 StoneSoup replay"
+    frames, meta = open_session(single_view.recording)
+    assert len(frames) == 1 and len(frames[0].tracks) == 1
+    assert meta["scenario"] == "Single state"
+
+    # Tracks with different start and end times inside an input set that must not change.
+    t2 = _make_track("t2", [start + timedelta(seconds=k) for k in range(3)], dim=4, offset=50.0)
+    t3 = _make_track("t3", [start + timedelta(seconds=k) for k in range(2, 5)], dim=4, offset=-50.0)
+    input_set = {t2, t3}
+    snapshot_ids = {t.id for t in input_set}
+    snapshot_lens = {t.id: len(t.states) for t in input_set}
+
+    view = show(input_set, name="Set run")
+    assert view.frames == 5
+    assert {t.id for t in input_set} == snapshot_ids
+    assert {t.id: len(t.states) for t in input_set} == snapshot_lens
+
+    frames, _ = open_session(view.recording)
+    assert [len(f.tracks) for f in frames] == [1, 1, 2, 1, 1]
+
+    # Replay instance and list/tuple also work, and compare= works with finished tracks.
+    replay_view = show(Replay([t2, t3]), name="Replay run")
+    assert replay_view.frames == 5
+    cmp_view = show([t2], compare=[t3], name="Run A", compare_name="Run B")
+    _, cmp_meta = open_session(cmp_view.recording)
+    assert cmp_meta["comparison"] == "trackers"
+    assert cmp_meta["filters"] == ["Run A", "Run B"]
+
+    # Standalone HTML export works for tracks.
+    saved = show([t2, t3], save=tmp_path / "tracks.html")
+    assert saved == tmp_path / "tracks.html"
+    saved_frames, saved_meta = open_session(_extract_embedded_bytes(saved.read_text(encoding="utf-8")))
+    assert len(saved_frames) == 5
+    assert saved_meta["frame_count"] == 5
+
+
+def test_show_tracks_empty_and_untimestamped_are_rejected():
+    for empty in (set(), [], (), frozenset()):
+        with pytest.raises(ValueError, match="No tracks to show"):
+            show(empty)
+
+    with pytest.raises(ValueError, match="No scans to show"):
+        show(Replay([]))
+    with pytest.raises(ValueError, match="No scans to show"):
+        show(Track())
+    with pytest.raises(ValueError, match="No scans to show"):
+        show(Track([GaussianState([0.0, 1.0, 0.0, 0.0], np.eye(4), timestamp=None)]))
+
+    t = _make_track("t1", [datetime(2026, 1, 1)])
+    with pytest.raises(TypeError, match="Expected only tracks"):
+        show([t, "not a track"])
+    with pytest.raises(ValueError, match="No tracks to compare"):
+        show([t], compare=[])
+    with pytest.raises(TypeError, match="Expected compare to be finished tracks"):
+        show([t], compare=[1, 2])
+    with pytest.raises(TypeError, match="Expected a recording path"):
+        show([1, 2, 3])
+    with pytest.raises(TypeError, match="Expected a recording path"):
+        show(b"SSR1xxxx")
+
+
+def test_show_tracks_2d_position_mapping_and_partial_truth():
+    start = datetime(2026, 1, 1)
+    times = [start + timedelta(seconds=k) for k in range(3)]
+    # Constant-acceleration layout [x, vx, ax, y, vy, ay] with position_mapping=(0, 3).
+    cov = np.diag([4.0, 1.0, 0.5, 4.0, 1.0, 0.5])
+    ca_track = Track(
+        [GaussianState([k * 2.0, 2.0, 0.0, 10.0, 0.0, 0.0], cov, stamp) for k, stamp in enumerate(times)],
+        id="ca",
+    )
+    second = Track(
+        [GaussianState([k * 2.0, 2.0, 0.0, 200.0, 0.0, 0.0], cov, stamp) for k, stamp in enumerate(times)],
+        id="no-truth",
+    )
+    # Truth exists only for the first track and only on the first two scans.
+    truth = GroundTruthPath(
+        [GroundTruthState([k * 2.0, 2.0, 0.0, 10.0, 0.0, 0.0], timestamp=stamp) for k, stamp in enumerate(times[:2])],
+        id="gt-ca",
+    )
+
+    view = show([ca_track, second], truths=truth, position_mapping=(0, 3), name="CA 2D")
+    frames, _ = open_session(view.recording)
+    assert len(frames) == 3
+    for idx in (0, 1):
+        assert frames[idx].truth is not None
+        matched = sum(1 for row in frames[idx].truth if row is not None and np.isfinite(row[0]))
+        assert matched == 1
+    assert frames[2].truth is None or sum(1 for row in frames[2].truth if row is not None and np.isfinite(row[0])) == 0
+
+
+def test_show_tracks_escapes_script_tags_and_rejects_live_trackers(tmp_path):
+    evil = "</script><script>alert(1)</script>"
+    start = datetime(2026, 1, 1)
+    t1 = _make_track("t1", [start], name=evil)
+    t2 = _make_track("t2", [start], offset=20.0, name=evil)
+
+    view = show([t1], name=evil)
+    assert "<script>alert(1)</script>" not in view.viewer
+    assert "&lt;/script&gt;" in re.search(r"<title>(.*?)</title>", view.viewer).group(1)
+    embed = view._repr_html_()
+    assert "<script>alert(1)</script>" not in embed
+
+    cmp_view = show([t1], compare=[t2], name=evil, compare_name=evil)
+    assert "<script>alert(1)</script>" not in cmp_view.viewer
+
+    # Live generator must never be advanced.
+    started = False
+
+    def live_gen():
+        nonlocal started
+        started = True
+        yield start, {t1}
+
+    gen = live_gen()
+    with pytest.raises(TypeError, match="monitor\\(tracker\\).*record\\(tracker.*tracker\\.tracks"):
+        show(gen, save=tmp_path / "never.html")
+    assert not started
+    assert not (tmp_path / "never.html").exists()
+
+    # Live tracker object with detector/update_tracker must never be run.
+    class FakeTracker:
+        @property
+        def detector(self):
+            raise AssertionError("detector must not be accessed")
+
+        def update_tracker(self, time, detections):
+            raise AssertionError("update_tracker must not be called")
+
+    with pytest.raises(TypeError, match="does not run a live"):
+        show(FakeTracker())
+
+    with pytest.raises(TypeError, match="does not run a live"):
+        show([t1], compare=live_gen())
+    assert not started
+
+    with pytest.raises(TypeError, match="does not run a live"):
+        show(live_gen)
+
+
+def test_show_tracks_cleans_up_temp_dir_and_honours_options(tmp_path, monkeypatch):
+    import tempfile
+
+    created: list[Path] = []
+    real_tmpdir = tempfile.TemporaryDirectory
+
+    def tracking_tmpdir(*args, **kwargs):
+        cm = real_tmpdir(*args, **kwargs)
+        created.append(Path(cm.name))
+        return cm
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", tracking_tmpdir)
+    start = datetime(2026, 1, 1)
+    t1 = _make_track("t1", [start])
+
+    show(t1)
+    assert created and not created[-1].exists()
+
+    # Error inside record() must still remove the temporary directory.
+    with pytest.raises(ValueError, match="truth_gate"):
+        show(t1, truth_gate=-1)
+    assert len(created) == 2 and not created[-1].exists()
+
+    # Recording options passed with a path or MonitorHandle are rejected cleanly.
+    path = tmp_path / "run.ssr"
+    path.write_bytes(GOLDEN.read_bytes())
+    with pytest.raises(TypeError, match="not a saved recording"):
+        show(path, name="nope")
+
+    handle = monitor(t1, port=0, rate_hz=1000, block=False, linger=False, record=tmp_path / "h.ssr")
+    handle.wait()
+    with pytest.raises(TypeError, match="not a MonitorHandle"):
+        show(handle, truths=[])
+
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
+        show(t1, not_a_real_option=True)
+
+
+def test_show_size_limits_for_tracks_and_fix_do_not_fake_file_path(monkeypatch):
+    monkeypatch.setattr("stonesoup_webgpu.notebook.WARN_INLINE_BYTES", 200)
+    monkeypatch.setattr("stonesoup_webgpu.notebook.MAX_INLINE_BYTES", 500)
+    start = datetime(2026, 1, 1)
+    times = [start + timedelta(seconds=k) for k in range(3)]
+    t1 = _make_track("t1", times)
+
+    with pytest.warns(UserWarning) as caught:
+        view = show(t1, max_bytes=10_000)
+    assert isinstance(view, ReplayView)
+    msg = str(caught[0].message)
+    assert 'show(tracks, save="replay.html")' in msg
+    assert "stonesoup-webgpu export" not in msg
+    assert "run.ssr" not in msg
+
+    with pytest.raises(ValueError) as exc:
+        show(t1, max_bytes=500)
+    assert 'show(tracks, save="replay.html")' in str(exc.value)
+    assert "stonesoup-webgpu export" not in str(exc.value)
+    assert "run.ssr" not in str(exc.value)
+
+    fix = Fix(
+        cause=None,
+        verdict=UNSURE,
+        reason="No alert.",
+        before=Score("Demo"),
+        _tracks=((times, [t1]),),
+    )
+    with pytest.warns(UserWarning, match="No change was made"), pytest.raises(ValueError) as fix_exc:
+        show(fix, max_bytes=500)
+    assert 'show(fix, save="fix.html")' in str(fix_exc.value)
+    assert "stonesoup-webgpu export" not in str(fix_exc.value)
+    assert "run.ssr" not in str(fix_exc.value)
+
+
+def test_show_fix_with_and_without_change(tmp_path):
+    start = datetime(2026, 1, 1)
+    times = [start + timedelta(seconds=k) for k in range(3)]
+    t1 = _make_track("t1", times)
+    t2 = _make_track("t1", times, offset=5.0)
+
+    # Fix with no recorded run is refused cleanly.
+    with pytest.raises(ValueError, match="no recorded run"):
+        show(Fix(cause=None, verdict=UNSURE, reason="empty", before=Score("Empty")))
+
+    # Fix with no change warns plainly and does not invent a second run.
+    no_change = Fix(
+        cause=None,
+        verdict=UNSURE,
+        reason="The run has no alert.",
+        before=Score("Steady run"),
+        _tracks=((times, [t1]),),
+    )
+    with pytest.warns(UserWarning, match="No change was made"):
+        single_view = show(no_change)
+    _, single_meta = open_session(single_view.recording)
+    assert "comparison" not in single_meta
+    assert single_meta["scenario"] == "Steady run"
+    assert single_meta["fix"]["verdict"] == UNSURE
+    assert single_meta["fix"]["after"] is None
+    assert single_meta["fix"]["session_id"] == single_meta["session_id"]
+
+    # Honest verdicts remain intact in comparison mode with neutral labels.
+    evil = "</script><script>alert(1)</script>"
+    for verdict in (HIDES, UNSURE, EXPLAINS):
+        fix = Fix(
+            cause="bearing",
+            verdict=verdict,
+            reason=f"Reason {evil}",
+            before=Score(f"Run {evil}"),
+            after=Score(f"Run {evil}"),
+            _tracks=((times, [t1]), (times, [t2])),
+        )
+        view = show(fix)
+        _, meta = open_session(view.recording)
+        assert meta["comparison"] == "trackers"
+        assert meta["filters"] == ["Before", "After"]
+        assert meta["scenario"] == "Before vs After"
+        assert meta["fix"]["verdict"] == verdict
+        assert meta["fix"]["session_id"] == meta["session_id"]
+        assert "<script>alert(1)</script>" not in view.viewer
+
+    # Rejects compare=/fix= overrides on a Fix.
+    two_run = Fix(
+        cause="bearing",
+        verdict=EXPLAINS,
+        reason="Explains it.",
+        before=Score("Radar"),
+        after=Score("Radar"),
+        _tracks=((times, [t1]), (times, [t2])),
+    )
+    with pytest.raises(ValueError, match="already holds"):
+        show(two_run, compare=[t1])
+    with pytest.raises(ValueError, match="already holds"):
+        show(two_run, fix=two_run)
+
+    # Standalone HTML export works for a Fix.
+    saved = show(two_run, save=tmp_path / "fix.html")
+    assert saved == tmp_path / "fix.html"
+    saved_frames, saved_meta = open_session(_extract_embedded_bytes(saved.read_text(encoding="utf-8")))
+    assert len(saved_frames) == 3
+    assert saved_meta["comparison"] == "trackers"
+    assert saved_meta["filters"] == ["Before", "After"]
+    assert saved_meta["fix"]["verdict"] == EXPLAINS
+    assert saved_meta["fix"]["session_id"] == saved_meta["session_id"]
+
+
+def test_show_fix_real_try_fix_result(tmp_path):
+    from scripts.check_fixes import CASES, TUNE, scenario
+    from stonesoup_webgpu import try_fix
+
+    _, radar, _ = TUNE
+    tracker, truths = scenario(10013, radar, **CASES["bearing 10 sd"][1])
+    fix = try_fix(tracker, truths, cause="bearing", truth_gate=1e6, name="Harbour radar")
+    assert fix.verdict == EXPLAINS
+
+    saved = show(fix, truths=truths, truth_gate=1e6, save=tmp_path / "real_fix.html")
+    raw = _extract_embedded_bytes(saved.read_text(encoding="utf-8"))
+    frames, meta = open_session(raw)
+    assert frames
+    assert meta["comparison"] == "trackers"
+    assert meta["filters"] == ["Before", "After"]
+    assert meta["fix"]["verdict"] == EXPLAINS
+    assert meta["fix"]["cause"] == "bearing"
+    assert meta["fix"]["session_id"] == meta["session_id"]

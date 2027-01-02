@@ -93,10 +93,12 @@ A tracker can be read once, so make a new one for each call. All of them take th
 `try_fix()` makes the change that an alert's likely cause suggests, reruns the tracker on the same detections and says whether that explains the alert.
 
 ```python
-from stonesoup_webgpu import monitor, try_fix
+from stonesoup_webgpu import monitor, show, try_fix
 
 fix = try_fix(tracker, truths=truth, name="Harbour radar")
 print(fix)
+show(fix, truths=truth)  # notebook comparison, or show(fix, truths=truth, save="fix.html")
+# Or live in a browser:
 before, after = fix.replays
 monitor(before, compare=after, truths=truth, name="Before", compare_name="After", fix=fix)
 ```
@@ -194,7 +196,13 @@ from stonesoup_webgpu import show
 show("radar.ssr")
 ```
 
-You can also pass a finished `MonitorHandle` that was started with `record="run.ssr"` (`handle = monitor(tracker, block=False, record="run.ssr"); handle.wait(); show(handle)`). Each call returns a self-contained sandboxed iframe (`sandbox="allow-scripts allow-downloads"`, no `allow-same-origin`) with the bundled viewer and base64-encoded recording, so it keeps working after the kernel stops and when the notebook is reopened. Two players in one notebook have separate nonces, origins and storage. Without WebGPU the viewer switches to the 2D view from above automatically.
+You can also pass:
+
+- a finished `MonitorHandle` that was started with `record="run.ssr"` (`handle = monitor(tracker, block=False, record="run.ssr"); handle.wait(); show(handle)`);
+- finished tracks directly: a `Track`, a set or list of them such as `tracker.tracks`, or a `Replay`, with `record()` options such as `truths=`, `name=`, `compare=`, `position_mapping=` and `label=` (`show(tracks, truths=truth)`);
+- a `Fix` returned by `try_fix()` (`show(fix, truths=truth)`), shown as a **Before** vs **After** comparison with the verdict and reason. If no change was made, `show(fix)` warns and shows only the original run without inventing a second one.
+
+Live or unfinished trackers are refused without running them: use `monitor(tracker)` to watch live, `record(tracker, "run.ssr")` to save first, or pass `tracker.tracks`. Each call returns a self-contained sandboxed iframe (`sandbox="allow-scripts allow-downloads"`, no `allow-same-origin`) with the bundled viewer and base64-encoded recording, so it keeps working after the kernel stops and when the notebook is reopened. Two players in one notebook have separate nonces, origins and storage. Without WebGPU the viewer switches to the 2D view from above automatically.
 
 To share a replay as one HTML file that opens with a double click (no server, no network, up to the full 32 MiB recording limit):
 
