@@ -49,30 +49,40 @@ def test_notebook_runs_from_clean_kernel():
     code_cells = [cell for cell in executed["cells"] if cell["cell_type"] == "code"]
     assert len(code_cells) == 5
 
-    # Cell 1: harbour ships score and show(tracks)
+    # Cell 1: harbour ships before (anonymous GNN) and after (keyed by MMSI)
     harbour_text = _outputs_text(code_cells[1])
-    assert "Harbour ships:" in harbour_text
+    assert "Before (anonymous GNN): 1039/1374" in harbour_text
+    assert "After (keyed by MMSI): 0/1336" in harbour_text
     assert "NIS/DOF" in harbour_text
     assert any(
         "text/html" in out.get("data", {})
         and ("<iframe" in "".join(out["data"]["text/html"]) or "stonesoup" in "".join(out["data"]["text/html"]).lower())
         for out in code_cells[1].get("outputs", [])
     )
+    assert "trust this notebook or run this cell again" in harbour_text
 
-    # Cell 2: semi-real bearing fault and show(fix)
-    fault_text = _outputs_text(code_cells[2])
-    assert "Fault added before try_fix(): +6.0 deg bearing offset from scan 14 (seed 2027)." in fault_text
-    assert "bearing offset" in fault_text
-    assert "+6 deg" in fault_text
-    assert "from scan 14" in fault_text
-    assert "it only hides it" in fault_text
+    # Cell 2: frozen 30-run trial summary, offset seed 1 and healthy seed 1
+    trial_text = _outputs_text(code_cells[2])
+    assert "EWG72U, DIBEC, VIR118, BAW80W" in trial_text
+    assert "Offset case, seed 1 (no cause named):" in trial_text
+    assert "Healthy control, seed 1 (no cause named):" in trial_text
+    assert (
+        "recorded paths, simulated sensor, added fault, 10 seeds, 4 aircraft: too few to be a reliability figure"
+        in trial_text
+    )
+    assert "9/10" in trial_text and "8/10" in trial_text and "10/10" in trial_text
+    assert "can't tell" in trial_text
     assert any(
         "text/html" in out.get("data", {})
         and ("<iframe" in "".join(out["data"]["text/html"]) or "stonesoup" in "".join(out["data"]["text/html"]).lower())
         for out in code_cells[2].get("outputs", [])
     )
 
-    # Cell 3: healthy control declines
-    healthy_text = _outputs_text(code_cells[3])
-    assert "can't tell" in healthy_text
-    assert "too cautious" in healthy_text
+    # Cell 3: plain-float bearing offset with no cause named
+    bearing_text = _outputs_text(code_cells[3])
+    assert "Semi-real radar (+6.0 deg)" in bearing_text
+    assert "can't tell" in bearing_text
+
+    # Cell 4: runnable snippet on notebook's own tracks
+    own_text = _outputs_text(code_cells[4])
+    assert "Harbour check: NIS/DOF =" in own_text

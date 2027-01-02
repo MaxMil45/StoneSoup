@@ -99,6 +99,14 @@ def test_self_contained_replay_works_without_anywidget(tmp_path, monkeypatch):
     assert "connect-src &#x27;none&#x27;" in embed
     assert not re.search(r'<(?:script|link|img|iframe)[^>]+(?:src|href)="https?:', view.viewer, re.I)
 
+    plain = repr(view)
+    assert "Stone Soup replay" in plain
+    assert "trust this notebook or run this cell again" in plain
+    assert "embedded-recording" not in plain and "<!doctype" not in plain.lower()
+    assert html.escape(plain) in embed
+    assert embed.index(html.escape(plain)) > embed.index("<iframe")
+    assert embed.endswith("</iframe>")
+
     saved = view.save(tmp_path / "out.html")
     assert saved == tmp_path / "out.html"
     assert saved.read_text(encoding="utf-8") == view.viewer

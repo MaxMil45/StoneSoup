@@ -15,6 +15,7 @@ from stonesoup.models.measurement.base import MeasurementModel
 from stonesoup.models.measurement.linear import LinearGaussian
 from stonesoup.models.transition.base import TransitionModel
 from stonesoup.reader.base import GroundTruthReader
+from stonesoup.types.angle import Angle
 from stonesoup.types.multihypothesis import MultipleHypothesis
 from stonesoup.types.state import GaussianState
 from stonesoup.types.track import Track
@@ -322,7 +323,12 @@ def _edit(scans, change):
                 models[id(model)] = _scaled(model, size[0]) if kind == "measurement" else _moved(model, size)
             out.measurement_model = models[id(model)]
             return out
-        vector = detection.state_vector.astype(object if type(model) in RADARS else float)
+        keep_angles = (
+            type(model) in RADARS
+            and detection.state_vector.dtype == object
+            and any(isinstance(item, Angle) for item in detection.state_vector.ravel())
+        )
+        vector = detection.state_vector.astype(object if keep_angles else float)
         for row, value in zip({"shift": (0, 1), "bearing": (-2,), "range": (-1,)}[kind], size):
             vector[row, 0] = vector[row, 0] - value
         out.state_vector = vector

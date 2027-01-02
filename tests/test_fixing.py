@@ -338,3 +338,32 @@ def test_the_report_shows_a_real_improvement():
     count, before, after, error_before, error_after = fix.matched
     assert count > 100 and error_after < error_before / 4 and after < 1.2 * before
     assert f"Claimed position uncertainty: {before:.3g} m before, {after:.3g} m after" in str(fix)
+
+
+def test_radar_offset_edit_keeps_plain_floats_and_angle_types():
+    from datetime import datetime, timezone
+
+    from stonesoup.models.measurement.nonlinear import CartesianToBearingRange
+    from stonesoup.types.angle import Bearing
+    from stonesoup.types.detection import Detection
+
+    radar = CartesianToBearingRange(4, (0, 2), np.diag([np.radians(1.0) ** 2, 20.0**2]))
+    now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    plain = Detection([0.5, 1000.0], timestamp=now, measurement_model=radar)
+    plain_obj = Detection(
+        np.array([[np.float64(0.5)], [np.float64(1000.0)]], dtype=object), timestamp=now, measurement_model=radar
+    )
+    angled = Detection([Bearing(0.5), 1000.0], timestamp=now, measurement_model=radar)
+
+    scans = [(now, [plain, plain_obj, angled])]
+    _, edited = _edit(scans, Change("bearing", (0.1,), start=0))[0]
+
+    for det in edited[:2]:
+        assert det.state_vector.dtype == np.float64
+        # Without the fix, casting plain floats to object crashes pol2cart with no callable cos method.
+        assert np.all(np.isfinite(radar.inverse_function(det)))
+        assert float(det.state_vector[0, 0]) == pytest.approx(0.4)
+    assert edited[2].state_vector.dtype == object
+    assert isinstance(edited[2].state_vector[0, 0], Bearing)
+    assert np.all(np.isfinite(radar.inverse_function(edited[2])))
+    assert float(edited[2].state_vector[0, 0]) == pytest.approx(0.4)
