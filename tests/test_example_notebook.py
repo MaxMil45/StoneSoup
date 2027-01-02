@@ -59,7 +59,8 @@ def test_notebook_runs_from_clean_kernel():
         and ("<iframe" in "".join(out["data"]["text/html"]) or "stonesoup" in "".join(out["data"]["text/html"]).lower())
         for out in code_cells[1].get("outputs", [])
     )
-    assert "trust this notebook or run this cell again" in harbour_text
+    # A source checkout without a built viewer shows its own note, which ends the same way.
+    assert "run this cell again" in harbour_text
 
     # Cell 2: frozen 30-run trial summary, offset seed 1 and healthy seed 1
     trial_text = _outputs_text(code_cells[2])

@@ -159,6 +159,12 @@ def _document(recording: bytes | None = None, *, title: str | None = None) -> st
 
 
 class _HostedViewer:
+    def __repr__(self) -> str:
+        return (
+            "Bundled viewer assets were not found, so this recording was not embedded. Install a published wheel "
+            "or run python scripts/stage_viewer.py, then run this cell again."
+        )
+
     def _repr_html_(self):
         return (
             "<p>Bundled viewer assets were not found, so this recording was not embedded. "
