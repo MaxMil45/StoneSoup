@@ -35,6 +35,7 @@ What is recorded and what is simulated:
 from __future__ import annotations
 
 import argparse
+import copy
 import math
 import sys
 from collections import defaultdict
@@ -69,11 +70,12 @@ import harbour  # noqa: E402
 from adsb_live import CREDIT as ADSB_CREDIT  # noqa: E402
 from adsb_live import enu  # noqa: E402
 
-from stonesoup_webgpu import score, try_fix  # noqa: E402
+from stonesoup_webgpu import Replay, score, try_fix  # noqa: E402
 from stonesoup_webgpu.fixing import EXPLAINS, HIDES  # noqa: E402
 
 HARBOUR_SIGMA = 10.0  # metres, 1 SD position noise for the harbour AIS example
 HARBOUR_Q = float(harbour.Q_B)  # 0.2 (m/s^2)^2/Hz, same as harbour.py's harbour tuning
+HARBOUR_COAST = 120.0  # seconds a silent ship stays in the player; reports are at least 61 s apart
 
 # Frozen 30-run semi-real trial parameters (position sensor, no cause named).
 TRIAL_SIGMA = 25.0
@@ -203,13 +205,45 @@ def run_harbour_by_mmsi(scans=None, sensor=None, *, process_q: float = HARBOUR_Q
                 north = float(detection.state_vector[1, 0])
                 prior = GaussianState(
                     [east, 0.0, north, 0.0],
-                    np.diag([1e4, 10.0, 1e4, 10.0]) ** 2,
+                    np.diag([HARBOUR_SIGMA, 10.0, HARBOUR_SIGMA, 10.0]) ** 2,
                     timestamp=detection.timestamp,
                 )
                 track = Track([prior], id=mmsi, init_metadata={"name": detection.metadata["name"]})
                 ships[mmsi] = (prior, track)
                 tracks.add(track)
     return tracks, origin, overlays, attribution
+
+
+def harbour_replay(tracks, scans, *, process_q: float = HARBOUR_Q) -> Replay:
+    """Return a copy of the keyed tracks for the player, with one frame per 30 s scan.
+
+    Ships report at their own times, so a replay of every distinct time would show only the few ships that
+    reported at that instant. In this copy a report is drawn at the end of its scan with its score unchanged,
+    and a ship that did not report is predicted forward until it has been silent for ``HARBOUR_COAST`` seconds.
+    The tracks passed in are not changed.
+    """
+    motion = CombinedLinearGaussianTransitionModel([ConstantVelocity(process_q)] * 2)
+    predictor = KalmanPredictor(motion)
+    stamps = [stamp for stamp, _ in scans]
+    shown = []
+    for track in tracks:
+        reports = list(track.states)
+        states, used = [], 0
+        for stamp in stamps:
+            first = used
+            while used < len(reports) and reports[used].timestamp < stamp:
+                used += 1
+            if used == 0:
+                continue
+            last = reports[used - 1]
+            if used > first:
+                drawn = copy.copy(last)
+                drawn.timestamp = stamp
+                states.append(drawn)
+            elif (stamp - last.timestamp).total_seconds() <= HARBOUR_COAST:
+                states.append(predictor.predict(last, timestamp=stamp))
+        shown.append(Track(states, id=track.id, init_metadata=dict(track.metadata)))
+    return Replay(shown)
 
 
 class KnownTracks:

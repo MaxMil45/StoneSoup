@@ -86,3 +86,35 @@ def test_notebook_runs_from_clean_kernel():
     # Cell 4: runnable snippet on notebook's own tracks
     own_text = _outputs_text(code_cells[4])
     assert "Harbour check: NIS/DOF =" in own_text
+
+
+def test_trial_table_matches_a_fresh_run(monkeypatch):
+    # The notebook prints a stored table, so rerun all 30 trials to catch it going out of date.
+    monkeypatch.syspath_prepend(str(ROOT / "examples"))
+    import semi_real
+
+    assert semi_real.run_trial() == semi_real.TRIAL_TABLE
+
+
+def test_ships_start_with_the_uncertainty_of_their_first_report(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "examples"))
+    import semi_real
+
+    tracks, *_ = semi_real.run_harbour_by_mmsi()
+    assert semi_real.count_ship_swaps(tracks) == (0, 1336)
+    for track in tracks:
+        assert track[0].covar[0, 0] == track[0].covar[2, 2] == semi_real.HARBOUR_SIGMA**2
+
+
+def test_harbour_replay_shows_the_fleet_and_keeps_the_scores(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "examples"))
+    import semi_real
+
+    from stonesoup_webgpu import score
+
+    scans, sensor, *_ = semi_real.load_harbour_scans()
+    tracks, *_ = semi_real.run_harbour_by_mmsi(scans, sensor)
+    frames = [len(shown) for _, shown in semi_real.harbour_replay(tracks, scans)]
+    assert len(frames) == 40 and min(frames[5:]) > 100
+    before, drawn = score(tracks).nis, score(semi_real.harbour_replay(tracks, scans)).nis
+    assert drawn.ratio == pytest.approx(before.ratio)
